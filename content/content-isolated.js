@@ -6675,7 +6675,8 @@
             : null;
           const rowButtons = Array.from(row.querySelectorAll('button, [role="button"]'));
           const mobileExpandBtn = row.querySelector('[data-testid^="positions-mobile-toggle-"]') ||
-            row.querySelector('.trade-positions-mobile-chevron-btn') || null;
+            row.querySelector('.trade-positions-mobile-chevron-btn') ||
+            row.querySelector('button[aria-expanded]') || null;
           const tpSlTrigger =
             row.querySelector('[data-testid="position-tpsl"]') ||
             row.querySelector('.trade-positions-mobile-tpsl-chip') ||
@@ -6830,6 +6831,36 @@
 
   let hypernovaTpSlActionInFlight = false;
 
+  async function collapseAutoExpandedMobilePositionCard(symbol, savedScrollY = null) {
+    const isCardExpanded = (info) => Boolean(
+      info &&
+      info.isMobileCard &&
+      (
+        info.tpSlTrigger ||
+        info.closeTrigger ||
+        (info.mobileExpandBtn && info.mobileExpandBtn.getAttribute && info.mobileExpandBtn.getAttribute('aria-expanded') === 'true')
+      )
+    );
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const fresh = findHypernovaPositionRowBySymbol(symbol);
+        if (!isCardExpanded(fresh)) break;
+        if (fresh && fresh.mobileExpandBtn) {
+          dispatchHypernovaClick(fresh.mobileExpandBtn);
+        }
+        const collapsed = await waitForHypernovaCondition(() => {
+          const next = findHypernovaPositionRowBySymbol(symbol);
+          return !next || !isCardExpanded(next);
+        }, 320, 40);
+        if (collapsed) break;
+        await new Promise(r => setTimeout(r, 120));
+      }
+      if (typeof savedScrollY === 'number' && Number.isFinite(savedScrollY) && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        try { window.scrollTo(0, savedScrollY); } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
   async function submitHypernovaTpSlModalValue({ symbol, kind, valueStr, isBe = false, isClear = false, pnlStr = '', isAutoTrail = false, trailReason = '' }) {
     if (hypernovaTpSlActionInFlight) return;
     // Safety guard: Auto-Trail never steals focus if user has Cortex Settings or another exchange dialog open
@@ -6844,6 +6875,8 @@
       }
     }
     hypernovaTpSlActionInFlight = true;
+    let didAutoExpandMobileCard = false;
+    const savedScrollY = (typeof window !== 'undefined' && Number.isFinite(window.scrollY)) ? window.scrollY : null;
     const venueLabel = getChartVisualsHostDisplayName();
     const notifyResult = (ok, extra = {}) => {
       postToMainWorlds({
@@ -6856,6 +6889,7 @@
       await ensureHypernovaPositionsTabActive();
       let rowInfo = findHypernovaPositionRowBySymbol(symbol);
       if (rowInfo && rowInfo.isMobileCard && !rowInfo.tpSlTrigger && rowInfo.mobileExpandBtn) {
+        didAutoExpandMobileCard = true;
         dispatchHypernovaClick(rowInfo.mobileExpandBtn);
         rowInfo = await waitForHypernovaCondition(() => {
           const next = findHypernovaPositionRowBySymbol(symbol);
@@ -6982,6 +7016,9 @@
     } catch (e) {
       notifyResult(false, { reason: 'exception' });
     } finally {
+      if (didAutoExpandMobileCard) {
+        await collapseAutoExpandedMobilePositionCard(symbol, savedScrollY);
+      }
       hypernovaTpSlActionInFlight = false;
     }
   }
@@ -7007,9 +7044,12 @@
   async function executeHypernovaClosePositionAction(payload) {
     const symbol = payload.symbol || '';
     const venueLabel = getChartVisualsHostDisplayName();
+    let didAutoExpandMobileCard = false;
+    const savedScrollY = (typeof window !== 'undefined' && Number.isFinite(window.scrollY)) ? window.scrollY : null;
     await ensureHypernovaPositionsTabActive();
     let rowInfo = findHypernovaPositionRowBySymbol(symbol);
     if (rowInfo && rowInfo.isMobileCard && !rowInfo.closeTrigger && rowInfo.mobileExpandBtn) {
+      didAutoExpandMobileCard = true;
       dispatchHypernovaClick(rowInfo.mobileExpandBtn);
       rowInfo = await waitForHypernovaCondition(() => {
         const next = findHypernovaPositionRowBySymbol(symbol);
@@ -7029,9 +7069,15 @@
       } else {
         showToast(`Triggered ${venueLabel} Close for ${symbol || 'active trade'}`);
       }
+      if (didAutoExpandMobileCard) {
+        setTimeout(() => collapseAutoExpandedMobilePositionCard(symbol, savedScrollY), 250);
+      }
       setTimeout(() => syncHypernovaPositionsToMainWorld(true), 600);
       setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1500);
       return;
+    }
+    if (didAutoExpandMobileCard) {
+      await collapseAutoExpandedMobilePositionCard(symbol, savedScrollY);
     }
     showToast(`Use ${venueLabel}'s Close button to exit ${symbol || 'position'}`);
   }

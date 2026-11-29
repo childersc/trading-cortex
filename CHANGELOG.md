@@ -1,6 +1,18 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.171`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.172`) are documented in this file.
+
+---
+
+## [v1.1.172] — 2026-11-29
+
+### 🔧 Fixed Mobile Position Card Staying Expanded Over Chart After Moving Stop Loss / Take Profit
+- **Root Cause (`content/content-isolated.js`)**: On mobile, moving SL/TP/BE or running Auto-Trail temporarily clicks Hypernova's mobile position card toggle (`mobileExpandBtn`) to access the hidden `TP/SL` edit trigger inside the card, then submitted the modal without ever collapsing the card back—leaving the full mobile position details card (`Position Value`, `Mark Price`, `Margin`, `Fees`, `Close Position`) expanded and covering most of the chart.
+- **Fix**:
+  - Added `collapseAutoExpandedMobilePositionCard(symbol, savedScrollY)` and tracked `didAutoExpandMobileCard` in both `submitHypernovaTpSlModalValue()` (inside `finally`, so it always runs on both success and rejection) and `executeHypernovaClosePositionAction()`.
+  - Automatically collapses the mobile position card right back down (with a modal-teardown retry guard and `window.scrollTo` restoration) while never touching cards the user manually expanded themselves.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added async VM test verifying mobile card auto-collapse, retry if the first click is absorbed during modal close, no-op on already-collapsed cards, and viewport scroll restoration.
 
 ---
 

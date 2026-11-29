@@ -1571,4 +1571,50 @@ function extractBlock(src, startMarker, endMarker) {
   console.log('✓ Mobile right-edge collapsible pull-out tabs (Entry PnL-only pill + TP/SL tabs + swipe/drag gestures) verified');
 }
 
-console.log('All Hypernova Chart Visuals tests passed!');
+// 14. Auto-collapse mobile Positions card after Cortex temporarily expands it to submit TP/SL or Close
+{
+  const collapseBlock = extractBlock(
+    isolatedSrc,
+    'async function collapseAutoExpandedMobilePositionCard(',
+    'async function submitHypernovaTpSlModalValue('
+  );
+  let cardExpanded = true;
+  let clickCount = 0;
+  let restoredScrollY = null;
+  const mockToggleBtn = {
+    getAttribute: (k) => (k === 'aria-expanded' ? (cardExpanded ? 'true' : 'false') : null)
+  };
+  const collapseCtx = {
+    setTimeout,
+    window: { scrollTo: (x, y) => { restoredScrollY = y; } },
+    findHypernovaPositionRowBySymbol: () => ({
+      isMobileCard: true,
+      tpSlTrigger: cardExpanded ? {} : null,
+      closeTrigger: cardExpanded ? {} : null,
+      mobileExpandBtn: mockToggleBtn
+    }),
+    dispatchHypernovaClick: () => {
+      clickCount++;
+      // Simulate first click absorbed during modal teardown, second click collapses card cleanly
+      if (clickCount >= 2) cardExpanded = false;
+    },
+    waitForHypernovaCondition: async (fn) => Boolean(fn())
+  };
+  vm.runInNewContext(`${collapseBlock}\nthis.collapseAutoExpandedMobilePositionCard = collapseAutoExpandedMobilePositionCard;`, collapseCtx);
+
+  Promise.resolve(collapseCtx.collapseAutoExpandedMobilePositionCard('NVDA', 120)).then(() => {
+    assert.strictEqual(cardExpanded, false, 'Auto-expanded mobile position card must be collapsed back after TP/SL submission');
+    assert.strictEqual(clickCount, 2, 'Should retry collapse click if modal teardown absorbed the first click');
+    assert.strictEqual(restoredScrollY, 120, 'Should restore mobile viewport scroll position after collapsing');
+    // Verify already-collapsed card is a no-op (never accidentally re-expands!)
+    return collapseCtx.collapseAutoExpandedMobilePositionCard('NVDA', 120).then(() => {
+      assert.strictEqual(clickCount, 2, 'Already-collapsed mobile card must not be clicked again');
+      assert.strictEqual(isolatedSrc.includes('if (didAutoExpandMobileCard) {') && isolatedSrc.includes('await collapseAutoExpandedMobilePositionCard(symbol, savedScrollY);'), true, 'submitHypernovaTpSlModalValue finally block must auto-collapse mobile card');
+      console.log('✓ Mobile position card auto-collapse after TP/SL submission (with retry + scroll restore) verified');
+      console.log('All Hypernova Chart Visuals tests passed!');
+    });
+  }).catch(err => {
+    console.error(err);
+    process.exit(1);
+  });
+}
