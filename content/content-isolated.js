@@ -4806,6 +4806,29 @@
       if (event.data.message) {
         showToast(event.data.message);
       }
+    } else if (type === 'VEST_TV_COPY_PRICE_CLIPBOARD') {
+      if (isTopWindow && event.data.payload) {
+        const { priceText, displayPrice, copiedInFrame } = event.data.payload;
+        if (priceText && !copiedInFrame) {
+          try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              navigator.clipboard.writeText(String(priceText)).catch(() => {});
+            } else {
+              const ta = document.createElement('textarea');
+              ta.value = String(priceText);
+              ta.setAttribute('readonly', '');
+              ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+              document.body.appendChild(ta);
+              ta.select();
+              try { document.execCommand('copy'); } catch (e) {}
+              ta.remove();
+            }
+          } catch (e) {}
+        }
+        if (displayPrice || priceText) {
+          showToast(`📋 Copied price $${displayPrice || priceText}`);
+        }
+      }
     } else if (type === 'VEST_TICKER_UPDATE') {
       const prevInst = currentInstrument;
       if (event.data.instrument) currentInstrument = event.data.instrument;

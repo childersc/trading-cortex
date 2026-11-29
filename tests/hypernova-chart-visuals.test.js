@@ -1441,7 +1441,50 @@ function extractBlock(src, startMarker, endMarker) {
   const idx1d = mainSrc.indexOf('// 1d. On-Chart Price Alerts');
   const idxPos = mainSrc.indexOf('// 2. Active Position Overlay');
   assert.ok(idx1d > 0 && idxPos > idx1d, '1d. On-Chart Price Alerts must execute BEFORE 2. Active Position Overlay so alerts work while flat');
-  console.log('✓ Audible Trade Outcome Alerts (SL/TP) & On-Chart Price Alerts (config, templates, classifier, trigger engine, UI & chart menu) verified');
+
+  // 12e. Mobile Long-Hold Context Menu & TradingView '+' Drawer / Menu (Copy Price + Set Cortex Alert)
+  const copyParseBlock = extractBlock(
+    mainSrc,
+    'function formatChartPriceForCopy(',
+    'function copyChartPriceToClipboard('
+  );
+  const fmtDisplayBlock = extractBlock(
+    mainSrc,
+    'function formatHypernovaDisplayPrice(',
+    'function formatHypernovaDollarAmount('
+  );
+  const mobilePriceCtx = {};
+  vm.runInNewContext(
+    `${fmtDisplayBlock}
+     ${copyParseBlock}
+     this.formatChartPriceForCopy = formatChartPriceForCopy;
+     this.parsePriceFromTradingViewMenuText = parsePriceFromTradingViewMenuText;`,
+    mobilePriceCtx
+  );
+  assert.strictEqual(mobilePriceCtx.parsePriceFromTradingViewMenuText('Draw Horizontal Line at 3,659.05'), 3659.05);
+  assert.strictEqual(mobilePriceCtx.parsePriceFromTradingViewMenuText('Draw Horizontal Line at $68,500'), 68500);
+  assert.strictEqual(mobilePriceCtx.parsePriceFromTradingViewMenuText('Add alert at 0.08422'), 0.08422);
+  assert.strictEqual(mobilePriceCtx.parsePriceFromTradingViewMenuText('Reset chart view'), null);
+  assert.strictEqual(mobilePriceCtx.formatChartPriceForCopy(3659.05), '3659.05', 'Copied price must omit commas for clean pasting into numeric order inputs');
+  assert.strictEqual(mobilePriceCtx.formatChartPriceForCopy(68500), '68500.00');
+
+  const requiredMobileMenuTokens = [
+    "activeChartApi.subscribe('onPlusClick'",
+    'function openMobileLongHoldPriceMenu(',
+    'function copyChartPriceToClipboard(',
+    'vest-tv-mobile-price-menu',
+    'data-mpm-action="copy"',
+    'data-mpm-action="alert"',
+    'li[class*="item-"]',
+    'data-vest-copy-price-cmi',
+    'Copy Price $',
+    'VEST_TV_COPY_PRICE_CLIPBOARD'
+  ];
+  for (const token of requiredMobileMenuTokens) {
+    assert.strictEqual(mainSrc.includes(token), true, `content-main.js missing mobile menu / plus-drawer token: ${token}`);
+  }
+  assert.strictEqual(isolatedSrc.includes("type === 'VEST_TV_COPY_PRICE_CLIPBOARD'"), true, 'content-isolated.js must handle VEST_TV_COPY_PRICE_CLIPBOARD');
+  console.log('✓ Audible Trade Outcome Alerts (SL/TP), On-Chart Price Alerts, Mobile Long-Hold Menu & TradingView "+" Drawer actions verified');
 }
 
 console.log('All Hypernova Chart Visuals tests passed!');

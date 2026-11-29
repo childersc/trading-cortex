@@ -1,3 +1,8 @@
+Trading Cortex v1.1.169 — Mobile Long-Hold Context Menu & Price-Axis `+` Button (Copy Price & Set Alert)
+
+- **Mobile Long-Hold Chart Menu (`v1.1.169`)**: Touch & hold anywhere on the chart canvas (`~0.5s`) to pop up a mobile action menu right at that price with **Copy Price** (clean numeric clipboard copy ready to paste into Limit/TP/SL inputs, iOS Safari-safe) and **Set Alert Here** (drops an audible Cortex Price Alert at that exact level).
+- **Native `+` Icon Support (`v1.1.169`)**: Tapping TradingView's crosshair **`+`** icon on the right price axis now also adds **`Add Cortex Alert at $...`** and **`Copy Price $...`** directly inside TradingView's native mobile bottom-sheet drawer (and desktop `+` popup) right alongside *Draw Horizontal Line*.
+
 Trading Cortex v1.1.168 — Unified Global Cortex Voice Across All Spoken Alerts
 
 - **One Global Voice Setting for Everything (`v1.1.168`)**: Every spoken alert across Trading Cortex — Cortex Indicator signals, Hypernova / Perp Firm Stop Loss & Profit Target hits, On-Chart Price Alerts, Order Blocks, and Range Detector (plus all Test Alert preview buttons) — now uses your single selected voice from **Cortex Settings → Alerts & Voice Settings**. Removed redundant per-feature voice dropdowns and added 1-click **Alerts & Voice Settings →** links inside Hypernova, Order Blocks, and Range Detector settings.

@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.168`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.169`) are documented in this file.
+
+---
+
+## [v1.1.169] — 2026-11-29
+
+### 📱 Mobile Long-Hold Chart Context Menu & Native `+` Price-Axis Actions (Copy Price & Set Alert)
+- **Mobile Touch Long-Hold Context Menu (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Long-holding (`520ms`, single finger, `< 12px` drift) anywhere on the chart canvas now opens a crisp mobile **Cortex Price Action Menu** (`#vest-tv-mobile-price-menu`) right above your finger (with gentle haptic feedback and a `380ms` backdrop grace window so lifting your finger never accidentally closes it) featuring:
+    - **📋 Copy Price** — copies the clean numeric price (without `$` or commas so it pastes straight into Order Ticket / TP / SL numeric inputs) using an iOS Safari-safe clipboard pipeline + top-window fallback & toast confirmation (`VEST_TV_COPY_PRICE_CLIPBOARD`).
+    - **🔔 Set Alert Here** — immediately drops an audible On-Chart Cortex Price Alert right at the long-held price level.
+  - Uses live `getBoundingClientRect()` on the chart canvas so mobile page scroll never shifts the price coordinate, and cancels immediately on finger drag/pinch so panning & zooming are untouched.
+- **TradingView `+` Icon Drawer & Menu Integration (`content/content-main.js`)**:
+  - Subscribed to TradingView's `onPlusClick` event and extended the `#overlap-manager-root` menu/drawer observer to detect TradingView's mobile bottom-sheet `<li>` drawers (`div[class*="drawer-"]` → `"Draw Horizontal Line at ..."`) and desktop `+` popups.
+  - Tapping TradingView's **`+`** icon on the price axis now injects both **`🔔 Add Cortex Alert at $<price>`** and **`📋 Copy Price $<price>`** directly into TradingView's native mobile drawer (and desktop `+` menu), parsing TradingView's exact displayed crosshair price and cleanly dismissing both drawer and backdrop on tap.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added VM tests for TradingView menu price extraction (`parsePriceFromTradingViewMenuText`) and comma-free numeric clipboard formatting (`formatChartPriceForCopy`), plus structural assertions for `onPlusClick`, mobile drawer `<li>` injection, long-hold menu, and clipboard toast bridge.
 
 ---
 
