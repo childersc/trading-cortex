@@ -1,3 +1,7 @@
+Trading Cortex v1.1.171 — Larger Box & Mobile Pull-Out Pill Sizing (Up to `24px`)
+
+- **Size Boxes & Pull-Out Pills Much Bigger (`v1.1.171`)**: Added a dedicated **`Mobile Boxes & Pull-Out Pills Size`** slider (`8–24px`, default `12px`) alongside **`Trade & TP/SL Box Size (Desktop)`** (raised to `8–24px`) under **Perp Firms → Hypernova → Chart Visuals**. Removed the old `9.5px` mobile cap and switched all collapsed Entry PnL pills, SL/TP pull-out tabs, expanded `BE / TP / SL / AT / ×` buttons, collapse handles (`›`), and chart price/alert pills to full proportional scaling (up to `2.25×`) so they're super readable and easy to tap on mobile.
+
 Trading Cortex v1.1.170 — Mobile Right-Edge Collapsible Pull-Out Tabs (Entry PnL-Only Pill, SL & TP)
 
 - **Mobile Right-Edge Pull-Out Tabs (`v1.1.170`)**: On mobile viewports, the Entry Bar, Stop Loss, and Take Profit boxes now collapse flush against the right edge of the chart as pull-out tabs so your candles stay completely clear (desktop layout untouched):

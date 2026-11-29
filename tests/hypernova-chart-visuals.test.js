@@ -35,6 +35,7 @@ function extractBlock(src, startMarker, endMarker) {
   assert.strictEqual(def.positionOverlayEnabled, true, 'Position Entry box toggle must default to ON');
   assert.strictEqual(def.tpSlBoxesEnabled, true, 'Green TP / Red SL boxes toggle must default to ON');
   assert.strictEqual(def.tradeBoxesFontSize, 11, 'Default Trade & TP/SL box font size must be 11');
+  assert.strictEqual(def.mobileTradeBoxesFontSize, 12, 'Default Mobile Trade Boxes & Pull-Out Pills size must be 12');
   assert.strictEqual(def.currentPriceLineEnabled, true, 'Custom Current Price line toggle must default to ON');
   assert.strictEqual(def.currentPriceText, 'Current Price', 'Default Current Price label text must be "Current Price"');
   assert.strictEqual(def.currentPriceFontSize, 11, 'Default Current Price label font size must be 11');
@@ -47,6 +48,7 @@ function extractBlock(src, startMarker, endMarker) {
     positionOverlayEnabled: false,
     tpSlBoxesEnabled: true,
     tradeBoxesFontSize: 30,
+    mobileTradeBoxesFontSize: 40,
     currentPriceLineEnabled: false,
     currentPriceColor: '#ff00aa',
     currentPriceStyle: 'dotted',
@@ -61,7 +63,8 @@ function extractBlock(src, startMarker, endMarker) {
   assert.strictEqual(custom.enabled, false);
   assert.strictEqual(custom.positionOverlayEnabled, false);
   assert.strictEqual(custom.tpSlBoxesEnabled, true);
-  assert.strictEqual(custom.tradeBoxesFontSize, 18, 'Trade boxes font size should clamp to max 18');
+  assert.strictEqual(custom.tradeBoxesFontSize, 24, 'Trade boxes font size should clamp to max 24');
+  assert.strictEqual(custom.mobileTradeBoxesFontSize, 24, 'Mobile trade boxes & pull-out pills size should clamp to max 24');
   assert.strictEqual(custom.currentPriceLineEnabled, false);
   assert.strictEqual(custom.currentPriceColor, '#ff00aa');
   assert.strictEqual(custom.currentPriceStyle, 'dotted');
@@ -144,6 +147,7 @@ function extractBlock(src, startMarker, endMarker) {
     'id="vest-pf-hn-pos-overlay"',
     'id="vest-pf-hn-tpsl-boxes"',
     'id="vest-pf-hn-boxes-font-size"',
+    'id="vest-pf-hn-mobile-boxes-font-size"',
     'id="vest-pf-hn-price-line"',
     'id="vest-pf-hn-price-color"',
     'id="vest-pf-hn-price-style"',

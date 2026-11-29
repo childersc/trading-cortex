@@ -1,6 +1,18 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.170`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.171`) are documented in this file.
+
+---
+
+## [v1.1.171] — 2026-11-29
+
+### 🔎 Larger Box & Pull-Out Pill Sizing (Independent Mobile Size Slider + Full `8–24px` Proportional Scaling)
+- **Removed Hard Mobile Size Ceilings (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Raised **Trade & TP/SL Box Size (Desktop)** (`tradeBoxesFontSize`) range from `8–18px` to **`8–24px`**.
+  - Added a dedicated **`Mobile Boxes & Pull-Out Pills Size`** slider (`mobileTradeBoxesFontSize`, `8–24px`, default `12px`) right under **Perp Firms → Hypernova → Chart Visuals** so you can size mobile boxes and pull-out pills significantly larger and more thumb-friendly without bloating your desktop chart.
+  - Removed the old `9.5px` / `10.5px` mobile font cap (`mobileFontMax` raised to `24`) and converted every mobile Entry/SL/TP collapsed pill, expanded box, action button (`BE`, `TP`, `SL`, `AT`, `×`), collapse handle (`›`), On-Chart Price Alert pill (`.vest-hn-price-alert-box`), and mobile canvas pill (Current Price, Breach Price, Breach Trade, Auto-Trail `AT`) to scale proportionally with `--hn-fs` and `--hn-scale` (up to `2.25x`).
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Updated max font clamp tests (`24px`) and added assertions for `mobileTradeBoxesFontSize` defaults, clamping, and Settings slider wiring.
 
 ---
 

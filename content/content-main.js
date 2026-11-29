@@ -9839,6 +9839,7 @@
       positionOverlayEnabled: true,
       tpSlBoxesEnabled: true,
       tradeBoxesFontSize: 11,
+      mobileTradeBoxesFontSize: 12,
       tradeLineStyle: 'solid',
       tradeLineWidth: 1.5,
       currentPriceLineEnabled: true,
@@ -9912,6 +9913,7 @@
     const op = Number(raw.currentPriceOpacity);
     const priceFont = Number(raw.currentPriceFontSize);
     const boxesFont = Number(raw.tradeBoxesFontSize);
+    const mobileBoxesFont = Number(raw.mobileTradeBoxesFontSize);
     const tradeLineStyle = ['solid', 'dashed', 'dotted'].includes(raw.tradeLineStyle) ? raw.tradeLineStyle : defaults.tradeLineStyle;
     const tradeLineWidthNum = Number(raw.tradeLineWidth);
 
@@ -9943,7 +9945,8 @@
       enabled: raw.enabled !== false,
       positionOverlayEnabled: raw.positionOverlayEnabled !== false,
       tpSlBoxesEnabled: raw.tpSlBoxesEnabled !== false,
-      tradeBoxesFontSize: Number.isFinite(boxesFont) ? Math.max(8, Math.min(18, Math.round(boxesFont))) : defaults.tradeBoxesFontSize,
+      tradeBoxesFontSize: Number.isFinite(boxesFont) ? Math.max(8, Math.min(24, Math.round(boxesFont))) : defaults.tradeBoxesFontSize,
+      mobileTradeBoxesFontSize: Number.isFinite(mobileBoxesFont) ? Math.max(8, Math.min(24, Math.round(mobileBoxesFont))) : defaults.mobileTradeBoxesFontSize,
       tradeLineStyle,
       tradeLineWidth: Number.isFinite(tradeLineWidthNum) ? Math.max(1, Math.min(4, tradeLineWidthNum)) : defaults.tradeLineWidth,
       currentPriceLineEnabled: raw.currentPriceLineEnabled !== false,
@@ -11532,95 +11535,95 @@
         }
         .vest-hn-entry-box.is-mobile-compact {
           min-width: 0 !important;
-          padding: 3px 5px !important;
-          gap: 2px !important;
-          border-radius: 5px !important;
+          padding: calc(3.5px * var(--hn-scale, 1)) calc(5.5px * var(--hn-scale, 1)) !important;
+          gap: calc(2.5px * var(--hn-scale, 1)) !important;
+          border-radius: calc(6px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-entry-box.is-mobile-compact .vest-hn-entry-top,
         .vest-hn-entry-box.is-mobile-compact .vest-hn-entry-bottom {
-          gap: 4px !important;
+          gap: calc(4.5px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-entry-box.is-mobile-compact .vest-hn-entry-top-left,
         .vest-hn-entry-box.is-mobile-compact .vest-hn-entry-top-right,
         .vest-hn-entry-box.is-mobile-compact .vest-hn-btn-group {
-          gap: 3px !important;
+          gap: calc(3.5px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-entry-box.is-mobile-compact .vest-hn-ctrl-btn {
-          height: 16px !important;
-          min-height: 16px !important;
-          min-width: 18px !important;
-          padding: 0 4px !important;
-          font-size: 8.5px !important;
-          border-radius: 3px !important;
+          height: calc(18px * var(--hn-scale, 1)) !important;
+          min-height: calc(18px * var(--hn-scale, 1)) !important;
+          min-width: calc(21px * var(--hn-scale, 1)) !important;
+          padding: 0 calc(5px * var(--hn-scale, 1)) !important;
+          font-size: calc(var(--hn-fs, 12px) * 0.86) !important;
+          border-radius: calc(3.5px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-entry-box.is-mobile-compact .vest-hn-ctrl-btn.close-btn {
-          width: 15px !important;
-          height: 15px !important;
-          min-width: 15px !important;
-          min-height: 15px !important;
+          width: calc(18px * var(--hn-scale, 1)) !important;
+          height: calc(18px * var(--hn-scale, 1)) !important;
+          min-width: calc(18px * var(--hn-scale, 1)) !important;
+          min-height: calc(18px * var(--hn-scale, 1)) !important;
           padding: 0 !important;
-          font-size: 9.5px !important;
+          font-size: calc(var(--hn-fs, 12px) * 1.05) !important;
         }
         .vest-hn-entry-box.is-mobile-ultra {
-          padding: 2.5px 4px !important;
-          gap: 1.5px !important;
+          padding: calc(3px * var(--hn-scale, 1)) calc(5px * var(--hn-scale, 1)) !important;
+          gap: calc(2px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-entry-box.is-mobile-ultra .vest-hn-entry-top,
         .vest-hn-entry-box.is-mobile-ultra .vest-hn-entry-bottom {
-          gap: 3px !important;
+          gap: calc(4px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-entry-box.is-mobile-ultra .vest-hn-ctrl-btn {
-          height: 15px !important;
-          min-height: 15px !important;
-          min-width: 16px !important;
-          padding: 0 3px !important;
-          font-size: 8px !important;
+          height: calc(17px * var(--hn-scale, 1)) !important;
+          min-height: calc(17px * var(--hn-scale, 1)) !important;
+          min-width: calc(20px * var(--hn-scale, 1)) !important;
+          padding: 0 calc(4.5px * var(--hn-scale, 1)) !important;
+          font-size: calc(var(--hn-fs, 12px) * 0.84) !important;
         }
         .vest-hn-entry-box.is-mobile-ultra .vest-hn-ctrl-btn.close-btn {
-          width: 14px !important;
-          height: 14px !important;
-          min-width: 14px !important;
-          min-height: 14px !important;
-          font-size: 9px !important;
+          width: calc(17px * var(--hn-scale, 1)) !important;
+          height: calc(17px * var(--hn-scale, 1)) !important;
+          min-width: calc(17px * var(--hn-scale, 1)) !important;
+          min-height: calc(17px * var(--hn-scale, 1)) !important;
+          font-size: calc(var(--hn-fs, 12px) * 1.02) !important;
         }
         .vest-hn-tpsl-box.is-mobile-compact {
           min-width: 0 !important;
           min-height: 0 !important;
-          padding: 3px 5px !important;
-          gap: 1.5px !important;
-          border-radius: 5px !important;
+          padding: calc(3.5px * var(--hn-scale, 1)) calc(5.5px * var(--hn-scale, 1)) !important;
+          gap: calc(2px * var(--hn-scale, 1)) !important;
+          border-radius: calc(6px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-tpsl-box.is-mobile-compact .vest-hn-tpsl-row-top,
         .vest-hn-tpsl-box.is-mobile-compact .vest-hn-tpsl-row-mid,
         .vest-hn-tpsl-box.is-mobile-compact .vest-hn-tpsl-row-bot {
-          gap: 4px !important;
-          line-height: 1.08 !important;
+          gap: calc(4.5px * var(--hn-scale, 1)) !important;
+          line-height: 1.1 !important;
         }
         .vest-hn-tpsl-box.is-mobile-compact .vest-hn-tpsl-top-left {
-          gap: 3px !important;
+          gap: calc(3.5px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-tpsl-box.is-mobile-compact .vest-hn-tpsl-tag {
-          padding: 1px 3.5px !important;
-          border-radius: 3px !important;
+          padding: calc(1px * var(--hn-scale, 1)) calc(4px * var(--hn-scale, 1)) !important;
+          border-radius: calc(3.5px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-tpsl-box.is-mobile-compact .vest-hn-tpsl-clear {
-          width: 15px !important;
-          height: 15px !important;
-          min-width: 15px !important;
-          min-height: 15px !important;
-          margin-left: 2px !important;
-          font-size: 9.5px !important;
+          width: calc(18px * var(--hn-scale, 1)) !important;
+          height: calc(18px * var(--hn-scale, 1)) !important;
+          min-width: calc(18px * var(--hn-scale, 1)) !important;
+          min-height: calc(18px * var(--hn-scale, 1)) !important;
+          margin-left: calc(2px * var(--hn-scale, 1)) !important;
+          font-size: calc(var(--hn-fs, 12px) * 1.04) !important;
         }
         .vest-hn-tpsl-box.is-mobile-ultra {
-          padding: 2.5px 4.5px !important;
-          gap: 1px !important;
+          padding: calc(3px * var(--hn-scale, 1)) calc(5px * var(--hn-scale, 1)) !important;
+          gap: calc(1.5px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-tpsl-box.is-mobile-ultra .vest-hn-tpsl-clear {
-          width: 14px !important;
-          height: 14px !important;
-          min-width: 14px !important;
-          min-height: 14px !important;
-          font-size: 9px !important;
+          width: calc(17px * var(--hn-scale, 1)) !important;
+          height: calc(17px * var(--hn-scale, 1)) !important;
+          min-width: calc(17px * var(--hn-scale, 1)) !important;
+          min-height: calc(17px * var(--hn-scale, 1)) !important;
+          font-size: calc(var(--hn-fs, 12px) * 1.02) !important;
         }
         @media (pointer: coarse) {
           .vest-hn-ctrl-btn {
@@ -11641,15 +11644,15 @@
           z-index: 24 !important;
           display: inline-flex !important;
           align-items: center !important;
-          gap: 5px !important;
-          padding: 3px 7px !important;
-          border-radius: 6px !important;
+          gap: calc(5px * var(--hn-scale, 1)) !important;
+          padding: calc(3px * var(--hn-scale, 1)) calc(7px * var(--hn-scale, 1)) !important;
+          border-radius: calc(6px * var(--hn-scale, 1)) !important;
           background: rgba(24, 18, 10, 0.94) !important;
           border: 1px solid rgba(245, 158, 11, 0.88) !important;
           box-shadow: 0 3px 12px rgba(0, 0, 0, 0.52), 0 0 8px rgba(245, 158, 11, 0.22) !important;
           color: #fef3c7 !important;
           font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
-          font-size: 10.5px !important;
+          font-size: calc(var(--hn-fs, 11px) * 0.96) !important;
           font-weight: 700 !important;
           line-height: 1.15 !important;
           white-space: nowrap !important;
@@ -11676,10 +11679,10 @@
           z-index: 28 !important;
         }
         .vest-hn-price-alert-box.is-mobile-compact {
-          padding: 2px 5px !important;
-          gap: 4px !important;
-          font-size: 9px !important;
-          border-radius: 5px !important;
+          padding: calc(3px * var(--hn-scale, 1)) calc(6px * var(--hn-scale, 1)) !important;
+          gap: calc(4px * var(--hn-scale, 1)) !important;
+          font-size: calc(var(--hn-fs, 12px) * 0.92) !important;
+          border-radius: calc(5px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-pa-price {
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
@@ -11696,14 +11699,14 @@
           display: inline-flex !important;
           align-items: center !important;
           justify-content: center !important;
-          width: 16px !important;
-          height: 16px !important;
+          width: calc(16px * var(--hn-scale, 1)) !important;
+          height: calc(16px * var(--hn-scale, 1)) !important;
           padding: 0 !important;
           border: none !important;
-          border-radius: 4px !important;
+          border-radius: calc(4px * var(--hn-scale, 1)) !important;
           background: rgba(255, 255, 255, 0.1) !important;
           color: inherit !important;
-          font-size: 11px !important;
+          font-size: calc(var(--hn-fs, 11px) * 1.0) !important;
           font-weight: 800 !important;
           line-height: 1 !important;
           cursor: pointer !important;
@@ -11729,11 +11732,11 @@
           display: none !important;
         }
         .vest-hn-chart-box.is-mobile-pullout {
-          border-radius: 7px 0 0 7px !important;
+          border-radius: calc(7px * var(--hn-scale, 1)) 0 0 calc(7px * var(--hn-scale, 1)) !important;
           border-right: none !important;
         }
         .vest-hn-chart-box.is-mobile-pullout.is-offset-left {
-          border-radius: 6px !important;
+          border-radius: calc(6px * var(--hn-scale, 1)) !important;
           border-right: 1px solid rgba(148, 163, 184, 0.35) !important;
         }
         .vest-hn-tp-box.is-mobile-pullout.is-offset-left {
@@ -11748,12 +11751,12 @@
           min-width: 0 !important;
           min-height: 0 !important;
           height: auto !important;
-          padding: 3px 6px 3px 5px !important;
+          padding: calc(4px * var(--hn-scale, 1)) calc(7px * var(--hn-scale, 1)) calc(4px * var(--hn-scale, 1)) calc(5.5px * var(--hn-scale, 1)) !important;
           gap: 0 !important;
           cursor: pointer !important;
         }
         .vest-hn-entry-box.is-mobile-pullout.is-collapsed {
-          border-left-width: 2.5px !important;
+          border-left-width: calc(2.5px * var(--hn-scale, 1)) !important;
         }
         .vest-hn-chart-box.is-mobile-pullout.is-collapsed .vest-hn-tab-body,
         .vest-hn-chart-box.is-mobile-pullout.is-collapsed .vest-hn-tab-handle {
@@ -11762,19 +11765,19 @@
         .vest-hn-chart-box.is-mobile-pullout.is-collapsed .vest-hn-tab-collapsed-pill {
           display: inline-flex !important;
           align-items: center !important;
-          gap: 4px !important;
-          line-height: 1.1 !important;
+          gap: calc(4.5px * var(--hn-scale, 1)) !important;
+          line-height: 1.15 !important;
           white-space: nowrap !important;
         }
         .vest-hn-tab-chevron {
-          font-size: 11px !important;
+          font-size: calc(var(--hn-fs, 12px) * 1.08) !important;
           font-weight: 800 !important;
           line-height: 1 !important;
-          opacity: 0.72 !important;
+          opacity: 0.78 !important;
         }
         .vest-hn-collapsed-pnl {
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
-          font-size: calc(var(--hn-fs, 10px) * 1.05) !important;
+          font-size: calc(var(--hn-fs, 12px) * 1.08) !important;
           font-weight: 800 !important;
           letter-spacing: 0.01em !important;
         }
@@ -11782,9 +11785,9 @@
         .vest-hn-collapsed-pnl.neg { color: #fb7185 !important; }
         .vest-hn-collapsed-pnl.flat { color: #e2e8f0 !important; }
         .vest-hn-collapsed-tag {
-          padding: 1px 3.5px !important;
-          border-radius: 3px !important;
-          font-size: calc(var(--hn-fs, 9.5px) * 0.86) !important;
+          padding: calc(1.5px * var(--hn-scale, 1)) calc(4px * var(--hn-scale, 1)) !important;
+          border-radius: calc(3.5px * var(--hn-scale, 1)) !important;
+          font-size: calc(var(--hn-fs, 12px) * 0.86) !important;
           font-weight: 800 !important;
           letter-spacing: 0.04em !important;
         }
@@ -11798,7 +11801,7 @@
         }
         .vest-hn-collapsed-usd {
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
-          font-size: var(--hn-fs, 9.5px) !important;
+          font-size: calc(var(--hn-fs, 12px) * 1.02) !important;
           font-weight: 800 !important;
         }
         .vest-hn-collapsed-usd.pos { color: #34d399 !important; }
@@ -11806,7 +11809,7 @@
         .vest-hn-collapsed-usd.flat { color: #e2e8f0 !important; }
         .vest-hn-collapsed-drag-px {
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
-          font-size: calc(var(--hn-fs, 9px) * 0.9) !important;
+          font-size: calc(var(--hn-fs, 12px) * 0.9) !important;
           font-weight: 600 !important;
           color: rgba(248, 250, 252, 0.86) !important;
         }
@@ -11818,13 +11821,13 @@
           z-index: 20 !important;
         }
         .vest-hn-entry-box.is-mobile-pullout.is-expanded .vest-hn-tab-body {
-          padding: 3px 5px !important;
-          gap: 2px !important;
+          padding: calc(4px * var(--hn-scale, 1)) calc(6px * var(--hn-scale, 1)) !important;
+          gap: calc(2.5px * var(--hn-scale, 1)) !important;
           width: auto !important;
         }
         .vest-hn-tpsl-box.is-mobile-pullout.is-expanded .vest-hn-tab-body {
-          padding: 3px 5px !important;
-          gap: 1.5px !important;
+          padding: calc(4px * var(--hn-scale, 1)) calc(6px * var(--hn-scale, 1)) !important;
+          gap: calc(2px * var(--hn-scale, 1)) !important;
           width: auto !important;
         }
         .vest-hn-chart-box.is-mobile-pullout.is-expanded .vest-hn-tab-handle {
@@ -11833,8 +11836,8 @@
           display: inline-flex !important;
           align-items: center !important;
           justify-content: center !important;
-          width: 18px !important;
-          min-width: 18px !important;
+          width: calc(20px * var(--hn-scale, 1)) !important;
+          min-width: calc(20px * var(--hn-scale, 1)) !important;
           padding: 0 !important;
           margin: 0 !important;
           border: none !important;
@@ -12364,8 +12367,10 @@
     const isCoarseChart = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
     const isCompactMobileChart = Boolean(cssWidth <= 560 || (topWinW <= 900 && cssWidth <= 700) || (isCoarseChart && cssWidth <= 640));
     const isUltraNarrowChart = Boolean(cssWidth <= 440 || topWinW <= 480);
-    const mobileFontFactor = isUltraNarrowChart ? 0.78 : (isCompactMobileChart ? 0.85 : 1);
-    const mobileFontMax = isUltraNarrowChart ? 9.5 : 10.5;
+    const rawDesktopBoxesFont = Math.max(8, Math.min(24, Number(hnCfg.tradeBoxesFontSize) || 11));
+    const rawMobileBoxesFont = Math.max(8, Math.min(24, Number(hnCfg.mobileTradeBoxesFontSize) || 12));
+    const mobileFontFactor = isCompactMobileChart ? Number((rawMobileBoxesFont / 11).toFixed(2)) : 1;
+    const mobileFontMax = 24;
 
     let curPillRect = null;
     if (hnCfg.currentPriceLineEnabled && hnCfg.currentPriceShowLabel && liveCurY !== null && Number.isFinite(liveCurY) && liveCurY >= -4 && liveCurY <= cssHeight + 4) {
@@ -12377,12 +12382,12 @@
         ? (hnCfg.currentPriceShowPrice ? `${effectiveCurBase} · ${priceStr}` : effectiveCurBase)
         : (hnCfg.currentPriceShowPrice ? priceStr : '');
       if (labelStr) {
-        const rawCurFont = Math.max(8, Math.min(22, Number(hnCfg.currentPriceFontSize) || 11));
+        const rawCurFont = Math.max(8, Math.min(24, Number(hnCfg.currentPriceFontSize) || 11));
         const labelFontSize = isCompactMobileChart ? Math.min(mobileFontMax, Math.max(8, Math.round(rawCurFont * mobileFontFactor))) : rawCurFont;
-        const dotRadius = isCompactMobileChart ? 2 : Math.max(2.5, Math.min(5, labelFontSize * 0.27));
-        const dotSpace = Math.round(dotRadius * 2 + (isCompactMobileChart ? 4 : 6));
-        const padX = isCompactMobileChart ? 4 : Math.max(6, Math.round(labelFontSize * 0.72));
-        const pillH = Math.round(labelFontSize + (isCompactMobileChart ? 6 : 9));
+        const dotRadius = Math.max(2, Math.min(5, labelFontSize * 0.25));
+        const dotSpace = Math.round(dotRadius * 2 + Math.max(4, Math.round(labelFontSize * 0.45)));
+        const padX = Math.max(5, Math.round(labelFontSize * 0.62));
+        const pillH = Math.round(labelFontSize + Math.max(6, Math.round(labelFontSize * 0.65)));
 
         ctx.save();
         ctx.setLineDash([]);
@@ -12419,9 +12424,8 @@
       }
     }
 
-    const rawBoxesFontSize = Math.max(8, Math.min(18, Number(hnCfg.tradeBoxesFontSize) || 11));
-    const boxesFontSize = isCompactMobileChart ? Math.min(mobileFontMax, Math.max(8, Number((rawBoxesFontSize * mobileFontFactor).toFixed(1)))) : rawBoxesFontSize;
-    const boxesScale = Math.max(0.66, Math.min(1.65, boxesFontSize / 11));
+    const boxesFontSize = isCompactMobileChart ? rawMobileBoxesFont : rawDesktopBoxesFont;
+    const boxesScale = Math.max(0.72, Math.min(2.25, boxesFontSize / 11));
 
     // Resolve Active Position early so Breach Price can track pre-trade state AND we can suppress duplicate native TP/SL/Position boxes
     const pos = resolveActiveHypernovaPosition(symbolKey, model, latestChartMarketPrice);
@@ -12768,6 +12772,8 @@
           hypernovaPriceAlertEls.set(alertId, pill);
         }
 
+        pill.style.setProperty('--hn-fs', `${boxesFontSize}px`);
+        pill.style.setProperty('--hn-scale', boxesScale.toFixed(3));
         pill.classList.toggle('is-triggered', isTriggered && !isMuted);
         pill.classList.toggle('is-muted', isMuted);
         pill.classList.toggle('is-dragging', isDraggingAlert);
@@ -12943,11 +12949,11 @@
         ctx.stroke();
 
         const tagText = `${autoTrailEval.activated ? 'AT' : 'AT WAIT'} · $${formatHypernovaDisplayPrice(autoTrailEval.targetSl)}`;
-        const tagFs = isCompactMobileChart ? 8.5 : 10;
+        const tagFs = Math.max(8.5, Math.min(20, Math.round(boxesFontSize * 0.88)));
         ctx.setLineDash([]);
         ctx.font = `700 ${tagFs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-        const padX = isCompactMobileChart ? 4 : 6;
-        const pillH = Math.round(tagFs + (isCompactMobileChart ? 5 : 7));
+        const padX = Math.max(4, Math.round(tagFs * 0.55));
+        const pillH = Math.round(tagFs + Math.max(5, Math.round(tagFs * 0.6)));
         const pillW = ctx.measureText(tagText).width + padX * 2;
         const pillX = isCompactMobileChart ? 6 : 10;
         const pillY = Math.max(4, Math.min(cssHeight - pillH - 4, clampedTrailY - pillH / 2));

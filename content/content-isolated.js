@@ -1896,6 +1896,7 @@
     positionOverlayEnabled: true,
     tpSlBoxesEnabled: true,
     tradeBoxesFontSize: 11,
+    mobileTradeBoxesFontSize: 12,
     tradeLineStyle: 'solid',
     tradeLineWidth: 1.5,
     currentPriceLineEnabled: true,
@@ -1959,6 +1960,7 @@
     const opNum = Number(src.currentPriceOpacity);
     const priceFontNum = Number(src.currentPriceFontSize);
     const boxesFontNum = Number(src.tradeBoxesFontSize);
+    const mobileBoxesFontNum = Number(src.mobileTradeBoxesFontSize);
     const tradeLineStyle = ['solid', 'dashed', 'dotted'].includes(src.tradeLineStyle) ? src.tradeLineStyle : DEFAULT_HYPERNOVA_VISUALS.tradeLineStyle;
     const tradeLineWidthNum = Number(src.tradeLineWidth);
 
@@ -1997,7 +1999,8 @@
       enabled: src.enabled !== false,
       positionOverlayEnabled: src.positionOverlayEnabled !== false,
       tpSlBoxesEnabled: src.tpSlBoxesEnabled !== false,
-      tradeBoxesFontSize: Number.isFinite(boxesFontNum) ? Math.max(8, Math.min(18, Math.round(boxesFontNum))) : DEFAULT_HYPERNOVA_VISUALS.tradeBoxesFontSize,
+      tradeBoxesFontSize: Number.isFinite(boxesFontNum) ? Math.max(8, Math.min(24, Math.round(boxesFontNum))) : DEFAULT_HYPERNOVA_VISUALS.tradeBoxesFontSize,
+      mobileTradeBoxesFontSize: Number.isFinite(mobileBoxesFontNum) ? Math.max(8, Math.min(24, Math.round(mobileBoxesFontNum))) : DEFAULT_HYPERNOVA_VISUALS.mobileTradeBoxesFontSize,
       tradeLineStyle,
       tradeLineWidth: Number.isFinite(tradeLineWidthNum) ? Math.max(1, Math.min(4, Math.round(tradeLineWidthNum * 2) / 2)) : DEFAULT_HYPERNOVA_VISUALS.tradeLineWidth,
       currentPriceLineEnabled: src.currentPriceLineEnabled !== false,
@@ -9849,9 +9852,15 @@
                 </div>
 
                 <div style="padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.6); border:1px solid rgba(255,255,255,0.06); display:flex; flex-direction:column; gap:8px;">
-                  <div class="vest-ed-field" style="margin:0;">
-                    <label class="vest-ed-label">Trade &amp; TP/SL Box Font Size: <span id="vest-pf-hn-boxes-font-size-val" style="color:#38bdf8; font-weight:700;">${hnVis.tradeBoxesFontSize}px</span></label>
-                    <input type="range" class="vest-ed-range" id="vest-pf-hn-boxes-font-size" min="8" max="18" step="1" value="${hnVis.tradeBoxesFontSize}" />
+                  <div class="vest-ed-grid-2">
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Trade &amp; TP/SL Box Size (Desktop): <span id="vest-pf-hn-boxes-font-size-val" style="color:#38bdf8; font-weight:700;">${hnVis.tradeBoxesFontSize}px</span></label>
+                      <input type="range" class="vest-ed-range" id="vest-pf-hn-boxes-font-size" min="8" max="24" step="1" value="${hnVis.tradeBoxesFontSize}" />
+                    </div>
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Mobile Boxes &amp; Pull-Out Pills Size: <span id="vest-pf-hn-mobile-boxes-font-size-val" style="color:#38bdf8; font-weight:700;">${hnVis.mobileTradeBoxesFontSize}px</span></label>
+                      <input type="range" class="vest-ed-range" id="vest-pf-hn-mobile-boxes-font-size" min="8" max="24" step="1" value="${hnVis.mobileTradeBoxesFontSize}" />
+                    </div>
                   </div>
                   <div class="vest-ed-grid-2">
                     <div class="vest-ed-field" style="margin:0;">
@@ -13323,6 +13332,7 @@
           const hnPos = overlay.querySelector('#vest-pf-hn-pos-overlay');
           const hnTpSl = overlay.querySelector('#vest-pf-hn-tpsl-boxes');
           const hnBoxesFont = overlay.querySelector('#vest-pf-hn-boxes-font-size');
+          const hnMobileBoxesFont = overlay.querySelector('#vest-pf-hn-mobile-boxes-font-size');
           const hnTradeLineStyle = overlay.querySelector('#vest-pf-hn-trade-line-style');
           const hnTradeLineWidth = overlay.querySelector('#vest-pf-hn-trade-line-width');
           const hnPriceLine = overlay.querySelector('#vest-pf-hn-price-line');
@@ -13377,6 +13387,7 @@
             positionOverlayEnabled: hnPos ? Boolean(hnPos.checked) : prevHn.positionOverlayEnabled,
             tpSlBoxesEnabled: hnTpSl ? Boolean(hnTpSl.checked) : prevHn.tpSlBoxesEnabled,
             tradeBoxesFontSize: hnBoxesFont ? Number(hnBoxesFont.value) : prevHn.tradeBoxesFontSize,
+            mobileTradeBoxesFontSize: hnMobileBoxesFont ? Number(hnMobileBoxesFont.value) : prevHn.mobileTradeBoxesFontSize,
             tradeLineStyle: hnTradeLineStyle ? hnTradeLineStyle.value : prevHn.tradeLineStyle,
             tradeLineWidth: hnTradeLineWidth ? Number(hnTradeLineWidth.value) : prevHn.tradeLineWidth,
             currentPriceLineEnabled: hnPriceLine ? Boolean(hnPriceLine.checked) : prevHn.currentPriceLineEnabled,
@@ -15358,6 +15369,14 @@
           if (hnBoxesFontRange && hnBoxesFontVal) {
             hnBoxesFontRange.addEventListener('input', () => {
               hnBoxesFontVal.textContent = `${hnBoxesFontRange.value}px`;
+            });
+          }
+
+          const hnMobileBoxesFontRange = detailCard.querySelector('#vest-pf-hn-mobile-boxes-font-size');
+          const hnMobileBoxesFontVal = detailCard.querySelector('#vest-pf-hn-mobile-boxes-font-size-val');
+          if (hnMobileBoxesFontRange && hnMobileBoxesFontVal) {
+            hnMobileBoxesFontRange.addEventListener('input', () => {
+              hnMobileBoxesFontVal.textContent = `${hnMobileBoxesFontRange.value}px`;
             });
           }
 
