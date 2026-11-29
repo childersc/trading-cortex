@@ -4241,28 +4241,258 @@
     return false;
   }
 
+  function captureChartPriceAtClientPoint(clientX, clientY) {
+    try {
+      if (!latestHypernovaYToPriceFn || !latestHypernovaPaneRect) return null;
+      const rect = latestHypernovaPaneRect;
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      if (clientX < rect.left - 8 || clientX > rect.right + 8 || clientY < rect.top - 8 || clientY > rect.bottom + 8) {
+        return null;
+      }
+      const localY = Math.max(2, Math.min(rect.height - 2, clientY - rect.top));
+      const rawPrice = latestHypernovaYToPriceFn(localY);
+      if (!Number.isFinite(rawPrice) || rawPrice <= 0) return null;
+      const snapped = (Number.isFinite(latestHypernovaTickSize) && latestHypernovaTickSize > 0)
+        ? snapPriceToAutoTrailTick(rawPrice, latestHypernovaTickSize)
+        : Number(rawPrice.toPrecision(8));
+      return (Number.isFinite(snapped) && snapped > 0) ? snapped : rawPrice;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function createOnChartPriceAlert(price, rawSymbol, label = '') {
+    const numPrice = Number(price);
+    if (!Number.isFinite(numPrice) || numPrice <= 0) return false;
+    const firmId = getChartVisualsMainWorldFirmId() || 'hypernova';
+    const hnCfg = getHypernovaVisualsConfig();
+    if (!hnCfg.enabled || !hnCfg.priceAlertsEnabled) return false;
+    const symRaw = String(rawSymbol || latestHypernovaSymbolKey || '').trim();
+    const normSym = normalizeHypernovaMainSymbol(symRaw);
+    if (!normSym) return false;
+    const id = `pa_${firmId}_${normSym}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const newAlert = {
+      id,
+      firmId,
+      symbol: normSym,
+      displaySymbol: normSym,
+      price: numPrice,
+      label: String(label || '').trim().slice(0, 64),
+      color: hnCfg.priceAlertColor || '#f59e0b',
+      enabled: true,
+      triggered: false,
+      triggeredAt: 0,
+      createdAt: Date.now()
+    };
+    const existing = Array.isArray(currentSettings.chartPriceAlerts) ? currentSettings.chartPriceAlerts : [];
+    currentSettings.chartPriceAlerts = existing.concat(newAlert);
+    const formattedPrice = formatHypernovaDisplayPrice(numPrice);
+    try {
+      window.top.postMessage({
+        type: 'VEST_TV_CHART_PRICE_ALERT_UPSERT',
+        payload: {
+          ...newAlert,
+          showToastMessage: `🔔 Cortex alert set for ${normSym} at $${formattedPrice}`
+        }
+      }, '*');
+    } catch (e) {}
+    scheduleIctSessionsRender(false);
+    return true;
+  }
+
+  function findChartContextMenuAnchorRow(rootDoc = document) {
+    const docs = [rootDoc];
+    if (rootDoc !== document && !docs.includes(document)) docs.push(document);
+    document.querySelectorAll('iframe').forEach(iframe => {
+      try {
+        if (iframe.contentDocument && !docs.includes(iframe.contentDocument)) {
+          docs.push(iframe.contentDocument);
+        }
+      } catch (e) {}
+    });
+
+    const anchorRe = /^(reset chart view|reset price scale|reset view|settings\.{0,3}|paste|visual order|color theme|lock vertical cursor|add alert|copy price)/i;
+    for (const doc of docs) {
+      if (!doc || !doc.body) continue;
+      const rows = doc.querySelectorAll('tr, div[data-role="menuitem"], div[role="menuitem"], div[class*="item-"]');
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (!row || row.offsetParent === null) continue;
+        if (row.getAttribute('data-vest-cmi') === 'true' || row.getAttribute('data-vest-price-alert-cmi') === 'true') continue;
+        const rawText = (row.innerText || row.textContent || '').trim().replace(/\s+/g, ' ');
+        if (!rawText || !anchorRe.test(rawText)) continue;
+        let targetRow = row;
+        if (row.tagName !== 'TR') {
+          const parentTr = row.closest('tr');
+          if (parentTr) targetRow = parentTr;
+        }
+        const rowParent = targetRow.parentElement;
+        if (rowParent && rowParent.children && rowParent.children.length >= 2) {
+          return { anchorRow: targetRow, rowParent, doc };
+        }
+      }
+    }
+    return null;
+  }
+
+  function tryInjectPriceAlertMenuItem(targetDoc = document) {
+    if (!isHypernovaMainWorldHost()) return false;
+    const hnCfg = getHypernovaVisualsConfig();
+    if (!hnCfg.enabled || !hnCfg.priceAlertsEnabled) return false;
+    if (!lastRightClickChartPrice || (Date.now() - lastRightClickChartPrice.at) > 4000) return false;
+    const targetPrice = Number(lastRightClickChartPrice.price);
+    if (!Number.isFinite(targetPrice) || targetPrice <= 0) return false;
+
+    const found = findChartContextMenuAnchorRow(targetDoc);
+    if (!found || !found.anchorRow || !found.rowParent) return false;
+    const { anchorRow, rowParent, doc } = found;
+    const formattedPrice = formatHypernovaDisplayPrice(targetPrice);
+    const itemLabel = `Add Cortex Alert at $${formattedPrice}`;
+
+    const existingRow = rowParent.querySelector('[data-vest-price-alert-cmi="true"]');
+    if (existingRow) {
+      const lbl = existingRow.querySelector('[data-vest-pa-label="true"]');
+      if (lbl) lbl.textContent = itemLabel;
+      existingRow.dataset.vestPaPrice = String(targetPrice);
+      return true;
+    }
+
+    const alertRow = anchorRow.cloneNode(true);
+    alertRow.setAttribute('data-vest-price-alert-cmi', 'true');
+    alertRow.dataset.vestPaPrice = String(targetPrice);
+    alertRow.removeAttribute('data-name');
+    alertRow.removeAttribute('data-role');
+    alertRow.removeAttribute('data-vest-rcv-hooked');
+    alertRow.removeAttribute('aria-label');
+    alertRow.querySelectorAll('[data-name], [data-role], [data-tooltip], [data-vest-rcv-hooked]').forEach(el => {
+      el.removeAttribute('data-name');
+      el.removeAttribute('data-role');
+      el.removeAttribute('data-tooltip');
+      el.removeAttribute('data-vest-rcv-hooked');
+    });
+
+    // Replace icon SVG with a crisp amber bell icon
+    const svgs = alertRow.querySelectorAll('svg');
+    if (svgs.length >= 1) {
+      svgs[0].style.visibility = 'visible';
+      svgs[0].style.color = hnCfg.priceAlertColor || '#f59e0b';
+      svgs[0].setAttribute('viewBox', '0 0 24 24');
+      svgs[0].setAttribute('fill', 'none');
+      svgs[0].setAttribute('stroke', 'currentColor');
+      svgs[0].setAttribute('stroke-width', '2');
+      svgs[0].innerHTML = '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>';
+      for (let i = 1; i < svgs.length; i++) {
+        svgs[i].style.visibility = 'hidden';
+      }
+    }
+
+    // Replace label text and any shortcut hint cleanly
+    const walker = doc.createTreeWalker(alertRow, NodeFilter.SHOW_TEXT, null);
+    let textNode;
+    let firstReplaced = false;
+    while ((textNode = walker.nextNode())) {
+      const val = (textNode.nodeValue || '').trim();
+      if (!val) continue;
+      if (!firstReplaced) {
+        textNode.nodeValue = itemLabel;
+        if (textNode.parentElement) {
+          textNode.parentElement.setAttribute('data-vest-pa-label', 'true');
+        }
+        firstReplaced = true;
+      } else {
+        textNode.nodeValue = 'Alt + A';
+      }
+    }
+    if (!firstReplaced) {
+      const labelEl = alertRow.querySelector('[class*="label-"], [class*="title-"]') || alertRow.children[1] || alertRow;
+      labelEl.setAttribute('data-vest-pa-label', 'true');
+      labelEl.textContent = itemLabel;
+    }
+
+    let lastActivatedAt = 0;
+    const activatePriceAlertRow = (ev) => {
+      if (ev.type === 'pointerdown' && ev.button !== 0) return;
+      if (Date.now() - lastActivatedAt < 450) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+        return;
+      }
+      lastActivatedAt = Date.now();
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+      const px = Number(alertRow.dataset.vestPaPrice || targetPrice);
+      const sym = (lastRightClickChartPrice && lastRightClickChartPrice.symbolKey) || latestHypernovaSymbolKey;
+      createOnChartPriceAlert(px, sym);
+      closeTradingViewPopupMenu(alertRow);
+    };
+    alertRow.addEventListener('pointerdown', activatePriceAlertRow);
+    alertRow.addEventListener('click', activatePriceAlertRow);
+    alertRow.addEventListener('mouseenter', () => {
+      closeAllContextMenus();
+    });
+
+    rowParent.insertBefore(alertRow, rowParent.firstElementChild);
+    return true;
+  }
+
   function hookContextMenuOnDoc(doc) {
     if (!doc || contextHookedDocs.has(doc)) return;
     contextHookedDocs.add(doc);
 
-    const handleContextMenuEvent = () => {
+    const handleContextMenuEvent = (e) => {
       lastRightClickTime = Date.now();
       closeAllContextMenus();
       // Immediately record which drawing is hovered/selected when right-click happens
       getRightClickedOrSelectedShapeInfo(true);
 
+      if (e && Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+        const clickedPrice = captureChartPriceAtClientPoint(e.clientX, e.clientY);
+        if (Number.isFinite(clickedPrice) && clickedPrice > 0) {
+          lastRightClickChartPrice = {
+            price: clickedPrice,
+            symbolKey: latestHypernovaSymbolKey,
+            at: Date.now()
+          };
+        } else {
+          lastRightClickChartPrice = null;
+        }
+      }
+
       scanAndHookResetChartViewMenuItems(doc);
-      if (tryInjectTemplatesMenu(doc)) return;
+      const tmplDone = tryInjectTemplatesMenu(doc);
+      const alertDone = tryInjectPriceAlertMenuItem(doc);
+      if (tmplDone && alertDone) return;
 
       let attempts = 0;
       const checkInterval = setInterval(() => {
         attempts++;
         scanAndHookResetChartViewMenuItems(doc);
-        if (tryInjectTemplatesMenu(doc) || attempts >= 25) {
+        const tOk = tryInjectTemplatesMenu(doc);
+        const aOk = tryInjectPriceAlertMenuItem(doc);
+        if ((tOk && aOk) || attempts >= 25) {
           clearInterval(checkInterval);
         }
       }, 25);
     };
+
+    // Track hovered chart price cheaply for Alt+A quick price-alert placement
+    doc.addEventListener('pointermove', (e) => {
+      try {
+        if (!e || !latestHypernovaYToPriceFn || !latestHypernovaPaneRect) return;
+        const t = e.target;
+        if (!t || t.tagName !== 'CANVAS') return;
+        const p = captureChartPriceAtClientPoint(e.clientX, e.clientY);
+        if (Number.isFinite(p) && p > 0) {
+          lastHoverChartPrice = {
+            price: p,
+            symbolKey: latestHypernovaSymbolKey,
+            at: Date.now()
+          };
+        }
+      } catch (err) {}
+    }, true);
 
     // Track hovered/selected shape on any pointerdown or mousedown on the chart canvas
     // so clicking or right-clicking an existing drawing always locks in its exact ID!
@@ -4288,6 +4518,28 @@
       if (e.key === 'Escape') closeAllContextMenus();
       if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyR' || e.key === 'r' || e.key === 'R')) {
         handleResetChartViewTrigger('hotkey_alt_r');
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'KeyA' || e.key === 'a' || e.key === 'A')) {
+        const activeTag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+        if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || (e.target && e.target.isContentEditable)) {
+          return;
+        }
+        if (isHypernovaMainWorldHost()) {
+          const hnCfg = getHypernovaVisualsConfig();
+          if (hnCfg.enabled && hnCfg.priceAlertsEnabled) {
+            const recentHover = (lastHoverChartPrice && (Date.now() - lastHoverChartPrice.at) < 10000)
+              ? lastHoverChartPrice.price
+              : null;
+            const targetPx = Number.isFinite(recentHover) && recentHover > 0
+              ? recentHover
+              : latestChartMarketPrice;
+            if (Number.isFinite(targetPx) && targetPx > 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              createOnChartPriceAlert(targetPx, latestHypernovaSymbolKey);
+            }
+          }
+        }
       }
     }, true);
 
@@ -4323,10 +4575,11 @@
             if (m.addedNodes && m.addedNodes.length > 0) {
               for (const node of m.addedNodes) {
                 if (node && node.nodeType === 1) {
-                  if (node.getAttribute && node.getAttribute('data-vest-cmi') === 'true') continue;
+                  if (node.getAttribute && (node.getAttribute('data-vest-cmi') === 'true' || node.getAttribute('data-vest-price-alert-cmi') === 'true')) continue;
                   if (node.classList && node.classList.contains('vest-tv-floating-submenu')) continue;
                   scanAndHookResetChartViewMenuItems(doc);
                   tryInjectTemplatesMenu(doc);
+                  tryInjectPriceAlertMenuItem(doc);
                   return;
                 }
               }
@@ -9039,9 +9292,18 @@
   let liveHypernovaOrderTicketBreach = null;
   const hypernovaManualTpSlBySymbol = {};
   const hypernovaOverlayEls = { entry: null, tp: null, sl: null };
+  const hypernovaPriceAlertEls = new Map();
+  const chartPriceAlertRuntimeById = new Map();
+  const prevChartPriceForAlertsByKey = new Map();
   let activeHypernovaDrag = null; // { kind: 'tp' | 'sl', symbol, side, entryPrice, sizeQty, previewPrice }
+  let activePriceAlertDrag = null; // { id, firmId, symbol, displaySymbol, label, color, previewPrice }
   let latestHypernovaYToPriceFn = null;
   let latestHypernovaPaneRect = null;
+  let latestHypernovaSymbolKey = '';
+  let latestHypernovaMainSeries = null;
+  let latestHypernovaTickSize = null;
+  let lastHoverChartPrice = null;
+  let lastRightClickChartPrice = null;
   let originalHypernovaNativePriceLine = null;
   let lastAppliedHypernovaPriceLineSig = '';
 
@@ -9109,7 +9371,23 @@
       breachTradeShowLabel: true,
       breachTradeShowPrice: true,
       breachTradeLabelAlign: 'right',
-      breachTradeBoxDashedOutline: true
+      breachTradeBoxDashedOutline: true,
+      tradeAlertsEnabled: true,
+      stopOutAlertEnabled: true,
+      profitTargetAlertEnabled: true,
+      tradeAlertChimeEnabled: true,
+      tradeAlertVoiceEnabled: true,
+      tradeAlertVoiceURI: '',
+      stopOutAlertTemplate: '{platform} - {instrument} - Stop loss hit',
+      profitTargetAlertTemplate: '{platform} - {instrument} - Profit target hit',
+      priceAlertsEnabled: true,
+      priceAlertChimeEnabled: true,
+      priceAlertVoiceEnabled: true,
+      priceAlertTemplate: '{platform} - {instrument} - Price approached',
+      priceAlertApproachTicks: 3,
+      priceAlertColor: '#f59e0b',
+      priceAlertLineStyle: 'dashed',
+      priceAlertRearmSeconds: 0
     };
     const firmId = getChartVisualsMainWorldFirmId();
     if (!firmId) {
@@ -9154,6 +9432,12 @@
     const btw = Number(raw.breachTradeWidth);
     const btop = Number(raw.breachTradeOpacity);
     const breachTradeFont = Number(raw.breachTradeFontSize);
+    const rawPriceAlertColor = typeof raw.priceAlertColor === 'string' && /^#[0-9a-f]{3,8}$/i.test(raw.priceAlertColor.trim())
+      ? raw.priceAlertColor.trim()
+      : defaults.priceAlertColor;
+    const priceAlertStyle = ['solid', 'dashed', 'dotted'].includes(raw.priceAlertLineStyle) ? raw.priceAlertLineStyle : defaults.priceAlertLineStyle;
+    const approachTicks = Number(raw.priceAlertApproachTicks);
+    const rearmSeconds = Number(raw.priceAlertRearmSeconds);
 
     return {
       enabled: raw.enabled !== false,
@@ -9192,8 +9476,103 @@
       breachTradeShowLabel: raw.breachTradeShowLabel !== false,
       breachTradeShowPrice: raw.breachTradeShowPrice !== false,
       breachTradeLabelAlign: breachTradeAlign,
-      breachTradeBoxDashedOutline: raw.breachTradeBoxDashedOutline !== false
+      breachTradeBoxDashedOutline: raw.breachTradeBoxDashedOutline !== false,
+      tradeAlertsEnabled: raw.tradeAlertsEnabled !== false,
+      stopOutAlertEnabled: raw.stopOutAlertEnabled !== false,
+      profitTargetAlertEnabled: raw.profitTargetAlertEnabled !== false,
+      tradeAlertChimeEnabled: raw.tradeAlertChimeEnabled !== false,
+      tradeAlertVoiceEnabled: raw.tradeAlertVoiceEnabled !== false,
+      tradeAlertVoiceURI: typeof raw.tradeAlertVoiceURI === 'string' ? raw.tradeAlertVoiceURI.slice(0, 200) : '',
+      stopOutAlertTemplate: typeof raw.stopOutAlertTemplate === 'string' && raw.stopOutAlertTemplate.trim()
+        ? raw.stopOutAlertTemplate.trim().slice(0, 160)
+        : defaults.stopOutAlertTemplate,
+      profitTargetAlertTemplate: typeof raw.profitTargetAlertTemplate === 'string' && raw.profitTargetAlertTemplate.trim()
+        ? raw.profitTargetAlertTemplate.trim().slice(0, 160)
+        : defaults.profitTargetAlertTemplate,
+      priceAlertsEnabled: raw.priceAlertsEnabled !== false,
+      priceAlertChimeEnabled: raw.priceAlertChimeEnabled !== false,
+      priceAlertVoiceEnabled: raw.priceAlertVoiceEnabled !== false,
+      priceAlertTemplate: typeof raw.priceAlertTemplate === 'string' && raw.priceAlertTemplate.trim()
+        ? raw.priceAlertTemplate.trim().slice(0, 160)
+        : defaults.priceAlertTemplate,
+      priceAlertApproachTicks: Number.isFinite(approachTicks) ? Math.max(0, Math.min(100, Math.round(approachTicks))) : defaults.priceAlertApproachTicks,
+      priceAlertColor: rawPriceAlertColor,
+      priceAlertLineStyle: priceAlertStyle,
+      priceAlertRearmSeconds: Number.isFinite(rearmSeconds) ? Math.max(0, Math.min(3600, Math.round(rearmSeconds))) : defaults.priceAlertRearmSeconds
     };
+  }
+
+  function evaluateChartPriceAlertTrigger(alert, runtime, prevPrice, livePrice, tickSize, cfg, nowMs = Date.now()) {
+    const rt = runtime && typeof runtime === 'object' ? { ...runtime } : {
+      initialized: false,
+      wasOutsideBand: false,
+      localTriggered: false,
+      lastTriggeredAt: 0,
+      lastPrice: null
+    };
+    if (!alert || alert.enabled === false) {
+      return { shouldTrigger: false, nextRuntime: rt };
+    }
+    const target = Number(alert.price);
+    const live = Number(livePrice);
+    if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(live) || live <= 0) {
+      return { shouldTrigger: false, nextRuntime: rt };
+    }
+    const safeTick = (Number.isFinite(Number(tickSize)) && Number(tickSize) > 0) ? Number(tickSize) : Math.max(target * 0.0001, 1e-6);
+    const approachTicks = Math.max(0, Math.min(100, Number(cfg && cfg.priceAlertApproachTicks) || 0));
+    const rearmSeconds = Math.max(0, Math.min(3600, Number(cfg && cfg.priceAlertRearmSeconds) || 0));
+    const approachBand = approachTicks > 0 ? approachTicks * safeTick : Math.max(safeTick * 0.15, 1e-8);
+    const exitHysteresisBand = Math.max(approachBand * 1.25, safeTick * 0.5);
+    const dist = Math.abs(live - target);
+    const isInsideBand = dist <= approachBand;
+
+    // One-shot lock when rearmSeconds === 0
+    if (rearmSeconds <= 0 && (alert.triggered || rt.localTriggered)) {
+      rt.lastPrice = live;
+      return { shouldTrigger: false, nextRuntime: rt };
+    }
+
+    // Cooldown lock when rearmSeconds > 0
+    const lastTrigAt = Math.max(Number(alert.triggeredAt) || 0, Number(rt.lastTriggeredAt) || 0);
+    const inCooldown = rearmSeconds > 0 && lastTrigAt > 0 && (nowMs - lastTrigAt) < (rearmSeconds * 1000);
+
+    // First observation of this alert
+    if (!rt.initialized) {
+      rt.initialized = true;
+      rt.wasOutsideBand = !isInsideBand;
+      rt.lastPrice = live;
+      return { shouldTrigger: false, nextRuntime: rt };
+    }
+
+    const prev = Number.isFinite(Number(prevPrice)) && Number(prevPrice) > 0
+      ? Number(prevPrice)
+      : (Number.isFinite(Number(rt.lastPrice)) && Number(rt.lastPrice) > 0 ? Number(rt.lastPrice) : live);
+
+    // Detect exact cross (handles fast gap jumps across the alert level)
+    const crossedExact = (prev < target && live >= target) || (prev > target && live <= target);
+
+    // Track exiting the band so alerts created inside the approach zone (or auto-rearming alerts) don't instantly double-fire
+    if (dist > exitHysteresisBand) {
+      rt.wasOutsideBand = true;
+    }
+
+    rt.lastPrice = live;
+
+    if (inCooldown) {
+      return { shouldTrigger: false, nextRuntime: rt };
+    }
+
+    const approachedFromOutside = isInsideBand && rt.wasOutsideBand;
+    if (crossedExact || approachedFromOutside) {
+      rt.lastTriggeredAt = nowMs;
+      rt.wasOutsideBand = false;
+      if (rearmSeconds <= 0) {
+        rt.localTriggered = true;
+      }
+      return { shouldTrigger: true, nextRuntime: rt };
+    }
+
+    return { shouldTrigger: false, nextRuntime: rt };
   }
 
   function hypernovaHexToRgba(hex, opacityPct) {
@@ -10757,9 +11136,98 @@
             min-height: calc(18px * var(--hn-scale, 1)) !important;
           }
         }
+        .vest-hn-price-alert-box {
+          position: absolute !important;
+          z-index: 24 !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          gap: 5px !important;
+          padding: 3px 7px !important;
+          border-radius: 6px !important;
+          background: rgba(24, 18, 10, 0.94) !important;
+          border: 1px solid rgba(245, 158, 11, 0.88) !important;
+          box-shadow: 0 3px 12px rgba(0, 0, 0, 0.52), 0 0 8px rgba(245, 158, 11, 0.22) !important;
+          color: #fef3c7 !important;
+          font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
+          font-size: 10.5px !important;
+          font-weight: 700 !important;
+          line-height: 1.15 !important;
+          white-space: nowrap !important;
+          user-select: none !important;
+          pointer-events: auto !important;
+          cursor: ns-resize !important;
+          touch-action: none !important;
+        }
+        .vest-hn-price-alert-box.is-triggered {
+          background: rgba(6, 46, 36, 0.94) !important;
+          border-color: rgba(16, 185, 129, 0.88) !important;
+          box-shadow: 0 3px 12px rgba(0, 0, 0, 0.52), 0 0 8px rgba(16, 185, 129, 0.24) !important;
+          color: #d1fae5 !important;
+        }
+        .vest-hn-price-alert-box.is-muted {
+          background: rgba(15, 23, 42, 0.88) !important;
+          border-color: rgba(100, 116, 139, 0.72) !important;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45) !important;
+          color: #94a3b8 !important;
+          opacity: 0.78 !important;
+        }
+        .vest-hn-price-alert-box.is-dragging {
+          filter: brightness(1.18) !important;
+          z-index: 28 !important;
+        }
+        .vest-hn-price-alert-box.is-mobile-compact {
+          padding: 2px 5px !important;
+          gap: 4px !important;
+          font-size: 9px !important;
+          border-radius: 5px !important;
+        }
+        .vest-hn-pa-price {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+          font-weight: 800 !important;
+        }
+        .vest-hn-pa-label {
+          color: rgba(254, 243, 199, 0.82) !important;
+          font-weight: 600 !important;
+          max-width: 110px !important;
+          overflow: hidden !important;
+          text-overflow: ellipsis !important;
+        }
+        .vest-hn-pa-btn {
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          width: 16px !important;
+          height: 16px !important;
+          padding: 0 !important;
+          border: none !important;
+          border-radius: 4px !important;
+          background: rgba(255, 255, 255, 0.1) !important;
+          color: inherit !important;
+          font-size: 11px !important;
+          font-weight: 800 !important;
+          line-height: 1 !important;
+          cursor: pointer !important;
+        }
+        .vest-hn-pa-btn:hover {
+          background: rgba(255, 255, 255, 0.22) !important;
+        }
+        .vest-hn-pa-btn.del:hover {
+          background: rgba(239, 68, 68, 0.35) !important;
+          color: #fecaca !important;
+        }
       `;
       doc.head.appendChild(style);
     } catch (e) {}
+  }
+
+  function removeHypernovaPriceAlertWidgets(keepIds = null) {
+    for (const [id, el] of Array.from(hypernovaPriceAlertEls.entries())) {
+      if (keepIds && keepIds.has(id)) continue;
+      if (el && el.isConnected) {
+        try { el.remove(); } catch (e) {}
+      }
+      hypernovaPriceAlertEls.delete(id);
+    }
   }
 
   function removeHypernovaOverlayWidgets(onlyKey = null) {
@@ -10955,9 +11423,172 @@
     scheduleIctSessionsRender(false);
   }
 
+  function startHypernovaPriceAlertDrag(e, alertObj, ownerDoc) {
+    const isPrimaryOrTouch = e && e.pointerType === 'touch'
+      ? (e.button === 0 || e.button === -1 || e.button === undefined)
+      : Boolean(e && e.button === 0);
+    if (!isPrimaryOrTouch || !alertObj || !latestHypernovaYToPriceFn) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const pointerId = e.pointerId;
+    const captureEl = e.currentTarget;
+    const view = (ownerDoc && ownerDoc.defaultView) || window;
+
+    activePriceAlertDrag = {
+      id: alertObj.id,
+      firmId: alertObj.firmId,
+      symbol: alertObj.symbol,
+      displaySymbol: alertObj.displaySymbol || alertObj.symbol,
+      label: alertObj.label || '',
+      color: alertObj.color || '',
+      previewPrice: Number(alertObj.price)
+    };
+
+    try {
+      if (captureEl && typeof captureEl.setPointerCapture === 'function' && pointerId !== undefined) {
+        captureEl.setPointerCapture(pointerId);
+      }
+    } catch (err) {}
+
+    const updatePriceFromEvent = (ev) => {
+      if (!activePriceAlertDrag || !latestHypernovaYToPriceFn || !latestHypernovaPaneRect) return;
+      const localY = Math.max(4, Math.min(latestHypernovaPaneRect.height - 4, ev.clientY - latestHypernovaPaneRect.top));
+      const rawP = latestHypernovaYToPriceFn(localY);
+      if (Number.isFinite(rawP) && rawP > 0) {
+        const snapped = (Number.isFinite(latestHypernovaTickSize) && latestHypernovaTickSize > 0)
+          ? snapPriceToAutoTrailTick(rawP, latestHypernovaTickSize)
+          : Number(rawP.toPrecision(8));
+        activePriceAlertDrag.previewPrice = (Number.isFinite(snapped) && snapped > 0) ? snapped : rawP;
+        scheduleIctSessionsRender(false);
+      }
+    };
+
+    const suppressTrailingContextMenu = () => {
+      const swallow = (cm) => {
+        cm.preventDefault();
+        cm.stopPropagation();
+        if (typeof cm.stopImmediatePropagation === 'function') cm.stopImmediatePropagation();
+      };
+      view.addEventListener('contextmenu', swallow, true);
+      if (ownerDoc && ownerDoc !== view) ownerDoc.addEventListener('contextmenu', swallow, true);
+      setTimeout(() => {
+        view.removeEventListener('contextmenu', swallow, true);
+        if (ownerDoc && ownerDoc !== view) ownerDoc.removeEventListener('contextmenu', swallow, true);
+      }, 450);
+    };
+
+    let dragCleanedUp = false;
+    const cleanupListeners = () => {
+      if (dragCleanedUp) return;
+      dragCleanedUp = true;
+      view.removeEventListener('pointermove', onMove, true);
+      view.removeEventListener('pointerup', onUp, true);
+      view.removeEventListener('pointercancel', onCancel, true);
+      view.removeEventListener('mousedown', onSecondaryDown, true);
+      view.removeEventListener('pointerdown', onSecondaryDown, true);
+      view.removeEventListener('contextmenu', onContextMenu, true);
+      view.removeEventListener('keydown', onKeyDown, true);
+      if (ownerDoc && ownerDoc !== view) {
+        ownerDoc.removeEventListener('mousedown', onSecondaryDown, true);
+        ownerDoc.removeEventListener('contextmenu', onContextMenu, true);
+        ownerDoc.removeEventListener('keydown', onKeyDown, true);
+      }
+      try {
+        if (captureEl && typeof captureEl.releasePointerCapture === 'function' && pointerId !== undefined) {
+          captureEl.releasePointerCapture(pointerId);
+        }
+      } catch (err) {}
+    };
+
+    const cancelDrag = (ev, fromRightClick = false) => {
+      if (ev) {
+        try {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+        } catch (err) {}
+      }
+      cleanupListeners();
+      if (fromRightClick) suppressTrailingContextMenu();
+      if (!activePriceAlertDrag) return;
+      activePriceAlertDrag = null;
+      scheduleIctSessionsRender(false);
+    };
+
+    const onMove = (mv) => {
+      mv.stopPropagation();
+      if (mv.button === 2 || ((mv.buttons & 2) !== 0)) {
+        cancelDrag(mv, true);
+        return;
+      }
+      if (mv.pointerType === 'touch' && pointerId !== undefined && mv.pointerId !== undefined && mv.pointerId !== pointerId) return;
+      updatePriceFromEvent(mv);
+    };
+
+    const onSecondaryDown = (ev) => {
+      if (ev.button === 2 || ((ev.buttons & 2) !== 0)) {
+        cancelDrag(ev, true);
+        return;
+      }
+      if (ev.pointerType === 'touch' && pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== pointerId) {
+        cancelDrag(ev, false);
+      }
+    };
+
+    const onContextMenu = (cm) => cancelDrag(cm, true);
+    const onCancel = (pc) => cancelDrag(pc, false);
+    const onKeyDown = (kd) => {
+      if (kd && kd.key === 'Escape') cancelDrag(kd, false);
+    };
+
+    const onUp = (upEv) => {
+      if (upEv && (upEv.button === 2 || ((upEv.buttons & 2) !== 0))) {
+        cancelDrag(upEv, true);
+        return;
+      }
+      cleanupListeners();
+      if (!activePriceAlertDrag) return;
+      updatePriceFromEvent(upEv);
+      const finalPrice = activePriceAlertDrag.previewPrice;
+      const dragId = activePriceAlertDrag.id;
+      const snapAlert = { ...alertObj, price: finalPrice, triggered: false, triggeredAt: 0, enabled: true };
+      activePriceAlertDrag = null;
+      if (Number.isFinite(finalPrice) && finalPrice > 0) {
+        chartPriceAlertRuntimeById.delete(dragId);
+        if (Array.isArray(currentSettings.chartPriceAlerts)) {
+          currentSettings.chartPriceAlerts = currentSettings.chartPriceAlerts.map(a =>
+            a && a.id === dragId ? { ...a, price: finalPrice, triggered: false, triggeredAt: 0, enabled: true } : a
+          );
+        }
+        try {
+          window.top.postMessage({
+            type: 'VEST_TV_CHART_PRICE_ALERT_UPSERT',
+            payload: snapAlert
+          }, '*');
+        } catch (err) {}
+      }
+      scheduleIctSessionsRender(false);
+    };
+
+    view.addEventListener('pointermove', onMove, true);
+    view.addEventListener('pointerup', onUp, true);
+    view.addEventListener('pointercancel', onCancel, true);
+    view.addEventListener('mousedown', onSecondaryDown, true);
+    view.addEventListener('pointerdown', onSecondaryDown, true);
+    view.addEventListener('contextmenu', onContextMenu, true);
+    view.addEventListener('keydown', onKeyDown, true);
+    if (ownerDoc && ownerDoc !== view) {
+      ownerDoc.addEventListener('mousedown', onSecondaryDown, true);
+      ownerDoc.addEventListener('contextmenu', onContextMenu, true);
+      ownerDoc.addEventListener('keydown', onKeyDown, true);
+    }
+    scheduleIctSessionsRender(false);
+  }
+
   function renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, model, mainSeries, priceToY, yToPrice, cssWidth, cssHeight) {
     if (!isHypernovaMainWorldHost()) {
       removeHypernovaOverlayWidgets();
+      removeHypernovaPriceAlertWidgets();
       return;
     }
     const hnCfg = getHypernovaVisualsConfig();
@@ -10965,6 +11596,7 @@
       restoreHypernovaNativeCurrentPriceLine(model, mainSeries);
       syncHypernovaNativeTradeLineSuppression(model, extractNativeHypernovaChartLines(model, null), hnCfg);
       removeHypernovaOverlayWidgets();
+      removeHypernovaPriceAlertWidgets();
       return;
     }
 
@@ -11287,6 +11919,234 @@
       }
     }
 
+    // 1d. On-Chart Price Alerts (renders & evaluates both when flat and while in an open trade!)
+    latestHypernovaSymbolKey = symbolKey || latestHypernovaSymbolKey;
+    latestHypernovaMainSeries = mainSeries || latestHypernovaMainSeries;
+    const alertTickSize = resolveAutoTrailTickSize(mainSeries, pos, null, latestChartMarketPrice);
+    latestHypernovaTickSize = alertTickSize;
+
+    const activeFirmIdForAlerts = getChartVisualsMainWorldFirmId() || 'hypernova';
+    const normAlertSym = normalizeHypernovaMainSymbol(symbolKey);
+    const allChartAlerts = Array.isArray(currentSettings && currentSettings.chartPriceAlerts)
+      ? currentSettings.chartPriceAlerts
+      : [];
+    const symbolPriceAlerts = (hnCfg.priceAlertsEnabled && normAlertSym)
+      ? allChartAlerts.filter(a => a && a.firmId === activeFirmIdForAlerts && normalizeHypernovaMainSymbol(a.symbol) === normAlertSym && Number.isFinite(Number(a.price)) && Number(a.price) > 0)
+      : [];
+
+    if (!symbolPriceAlerts.length) {
+      removeHypernovaPriceAlertWidgets();
+    } else {
+      const priceTrackKey = `${activeFirmIdForAlerts}::${normAlertSym}`;
+      const prevLivePriceForAlerts = prevChartPriceForAlertsByKey.get(priceTrackKey);
+      const hasLivePrice = Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0;
+      const nowMs = Date.now();
+      const keepAlertIds = new Set();
+      const occupiedPillRanges = [];
+
+      for (const alertItem of symbolPriceAlerts) {
+        const alertId = String(alertItem.id);
+        keepAlertIds.add(alertId);
+        const isDraggingAlert = Boolean(activePriceAlertDrag && activePriceAlertDrag.id === alertId);
+        const renderPrice = isDraggingAlert ? Number(activePriceAlertDrag.previewPrice) : Number(alertItem.price);
+        if (!Number.isFinite(renderPrice) || renderPrice <= 0) continue;
+
+        // Evaluate live approach/cross trigger when not dragging
+        if (!isDraggingAlert && hasLivePrice && alertItem.enabled !== false) {
+          const prevRt = chartPriceAlertRuntimeById.get(alertId);
+          const evalRes = evaluateChartPriceAlertTrigger(
+            alertItem,
+            prevRt,
+            prevLivePriceForAlerts,
+            latestChartMarketPrice,
+            alertTickSize,
+            hnCfg,
+            nowMs
+          );
+          chartPriceAlertRuntimeById.set(alertId, evalRes.nextRuntime);
+          if (evalRes.shouldTrigger) {
+            if ((Number(hnCfg.priceAlertRearmSeconds) || 0) <= 0) {
+              alertItem.triggered = true;
+            }
+            alertItem.triggeredAt = nowMs;
+            try {
+              window.top.postMessage({
+                type: 'VEST_TV_CHART_PRICE_ALERT_TRIGGERED',
+                payload: {
+                  id: alertId,
+                  firmId: activeFirmIdForAlerts,
+                  symbol: normAlertSym,
+                  displaySymbol: alertItem.displaySymbol || normAlertSym,
+                  price: renderPrice,
+                  livePrice: latestChartMarketPrice,
+                  label: alertItem.label || '',
+                  phrase: alertItem.phrase || ''
+                }
+              }, '*');
+            } catch (e) {}
+          }
+        }
+
+        const rawAlertY = priceToY(renderPrice);
+        if (rawAlertY === null || !Number.isFinite(rawAlertY)) continue;
+
+        const isMuted = alertItem.enabled === false;
+        const isTriggered = Boolean(alertItem.triggered);
+        const lineColor = isMuted ? '#64748b' : (isTriggered ? '#10b981' : (alertItem.color || hnCfg.priceAlertColor || '#f59e0b'));
+        const isOnScreen = rawAlertY >= -4 && rawAlertY <= cssHeight + 4;
+
+        if (isOnScreen) {
+          const clampedLineY = Math.max(2, Math.min(cssHeight - 2, rawAlertY));
+          ctx.save();
+          ctx.strokeStyle = lineColor;
+          ctx.globalAlpha = isDraggingAlert ? 1 : (isMuted ? 0.55 : 0.92);
+          ctx.lineWidth = isDraggingAlert ? 2.2 : 1.5;
+          if (isDraggingAlert) ctx.setLineDash([]);
+          else applyHypernovaCanvasLineDash(ctx, hnCfg.priceAlertLineStyle || 'dashed');
+          ctx.beginPath();
+          ctx.moveTo(0, clampedLineY);
+          ctx.lineTo(cssWidth, clampedLineY);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Mount & position compact draggable DOM pill on the left edge (never collides with right-side Entry/TP/SL boxes!)
+        if (!parentEl) continue;
+        let pill = hypernovaPriceAlertEls.get(alertId);
+        if (!pill || !pill.isConnected || pill.parentElement !== parentEl) {
+          if (pill && pill.isConnected) {
+            try { pill.remove(); } catch (e) {}
+          }
+          pill = ownerDoc.createElement('div');
+          pill.className = 'vest-hn-price-alert-box';
+          pill.dataset.paId = alertId;
+          pill.innerHTML = `
+            <span class="vest-hn-pa-icon">🔔</span>
+            <span class="vest-hn-pa-price"></span>
+            <span class="vest-hn-pa-label" style="display:none;"></span>
+            <button type="button" class="vest-hn-pa-btn rearm" title="Re-arm alert" style="display:none;">↻</button>
+            <button type="button" class="vest-hn-pa-btn del" title="Remove alert">×</button>
+          `;
+          parentEl.appendChild(pill);
+          hypernovaPriceAlertEls.set(alertId, pill);
+        }
+
+        pill.classList.toggle('is-triggered', isTriggered && !isMuted);
+        pill.classList.toggle('is-muted', isMuted);
+        pill.classList.toggle('is-dragging', isDraggingAlert);
+        pill.classList.toggle('is-mobile-compact', isCompactMobileChart);
+        if (!isTriggered && !isMuted && lineColor) {
+          pill.style.borderColor = lineColor;
+        } else {
+          pill.style.borderColor = '';
+        }
+
+        const isAbove = rawAlertY < -4;
+        const isBelow = rawAlertY > cssHeight + 4;
+        const iconEl = pill.querySelector('.vest-hn-pa-icon');
+        if (iconEl) iconEl.textContent = isMuted ? '🔇' : (isTriggered ? '✓' : '🔔');
+        const priceEl = pill.querySelector('.vest-hn-pa-price');
+        if (priceEl) {
+          const dirPrefix = isAbove ? '▲ ' : (isBelow ? '▼ ' : '');
+          priceEl.textContent = `${dirPrefix}$${formatHypernovaDisplayPrice(renderPrice)}`;
+        }
+        const labelEl = pill.querySelector('.vest-hn-pa-label');
+        if (labelEl) {
+          const lbl = String(alertItem.label || '').trim();
+          if (lbl && !isUltraNarrowChart) {
+            labelEl.style.display = '';
+            labelEl.textContent = `· ${lbl}`;
+          } else {
+            labelEl.style.display = 'none';
+            labelEl.textContent = '';
+          }
+        }
+        const rearmBtn = pill.querySelector('.vest-hn-pa-btn.rearm');
+        if (rearmBtn) {
+          rearmBtn.style.display = isTriggered ? '' : 'none';
+          rearmBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            chartPriceAlertRuntimeById.delete(alertId);
+            const updated = { ...alertItem, triggered: false, triggeredAt: 0, enabled: true };
+            if (Array.isArray(currentSettings.chartPriceAlerts)) {
+              currentSettings.chartPriceAlerts = currentSettings.chartPriceAlerts.map(a => (a && a.id === alertId ? updated : a));
+            }
+            try {
+              window.top.postMessage({ type: 'VEST_TV_CHART_PRICE_ALERT_UPSERT', payload: updated }, '*');
+            } catch (e) {}
+            scheduleIctSessionsRender(false);
+          };
+        }
+        const delBtn = pill.querySelector('.vest-hn-pa-btn.del');
+        if (delBtn) {
+          delBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            chartPriceAlertRuntimeById.delete(alertId);
+            if (Array.isArray(currentSettings.chartPriceAlerts)) {
+              currentSettings.chartPriceAlerts = currentSettings.chartPriceAlerts.filter(a => a && a.id !== alertId);
+            }
+            try {
+              window.top.postMessage({ type: 'VEST_TV_CHART_PRICE_ALERT_REMOVE', payload: { id: alertId } }, '*');
+            } catch (e) {}
+            scheduleIctSessionsRender(false);
+          };
+        }
+
+        pill.title = isTriggered
+          ? `Triggered alert at $${formatHypernovaDisplayPrice(renderPrice)} · Drag vertically to move & re-arm, click ↻ to re-arm, or double-click to edit label`
+          : `Cortex Price Alert at $${formatHypernovaDisplayPrice(renderPrice)} · Drag vertically to adjust price, or double-click to edit label`;
+
+        pill.onpointerdown = (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('.vest-hn-pa-btn')) return;
+          startHypernovaPriceAlertDrag(ev, alertItem, ownerDoc);
+        };
+        pill.ondblclick = (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('.vest-hn-pa-btn')) return;
+          ev.stopPropagation();
+          ev.preventDefault();
+          try {
+            const view = (ownerDoc && ownerDoc.defaultView) || window;
+            const nextLabel = view.prompt(`Label for ${normAlertSym} $${formatHypernovaDisplayPrice(renderPrice)} alert:`, alertItem.label || '');
+            if (nextLabel === null) return;
+            const cleanLabel = String(nextLabel).trim().slice(0, 64);
+            const updated = { ...alertItem, label: cleanLabel };
+            if (Array.isArray(currentSettings.chartPriceAlerts)) {
+              currentSettings.chartPriceAlerts = currentSettings.chartPriceAlerts.map(a => (a && a.id === alertId ? updated : a));
+            }
+            window.top.postMessage({ type: 'VEST_TV_CHART_PRICE_ALERT_UPSERT', payload: updated }, '*');
+            scheduleIctSessionsRender(false);
+          } catch (e) {}
+        };
+
+        const pillH = pill.offsetHeight || (isCompactMobileChart ? 19 : 23);
+        let topPx = isAbove
+          ? 8
+          : (isBelow ? Math.max(4, cssHeight - pillH - 8) : Math.max(4, Math.min(cssHeight - pillH - 4, rawAlertY - pillH / 2)));
+
+        // Gentle vertical anti-overlap stacking when multiple alerts sit near the same price
+        for (let pass = 0; pass < 6; pass++) {
+          const hit = occupiedPillRanges.find(r => topPx < r.bottom + 2 && (topPx + pillH) > r.top - 2);
+          if (!hit) break;
+          const tryBelow = hit.bottom + 3;
+          const tryAbove = hit.top - pillH - 3;
+          if (tryBelow + pillH <= cssHeight - 4) topPx = tryBelow;
+          else if (tryAbove >= 4) topPx = tryAbove;
+          else break;
+        }
+        occupiedPillRanges.push({ top: topPx, bottom: topPx + pillH });
+
+        pill.style.left = `${isCompactMobileChart ? 6 : 10}px`;
+        pill.style.top = `${Math.round(topPx)}px`;
+      }
+
+      if (hasLivePrice) {
+        prevChartPriceForAlertsByKey.set(priceTrackKey, latestChartMarketPrice);
+      }
+      removeHypernovaPriceAlertWidgets(keepAlertIds);
+    }
+
     // 2. Active Position Overlay + Live Drag Preview for TP & SL + Auto-Trail Stop Engine
     if (!pos) {
       clearAutoTrailStateForSymbol(symbolKey);
@@ -11528,6 +12388,12 @@
           closeBtn.onclick = (ev) => {
             ev.stopPropagation();
             ev.preventDefault();
+            try {
+              window.top.postMessage({
+                type: 'VEST_TV_HYPERNOVA_MANUAL_CLOSE_NOTICE',
+                payload: { symbol: pos.symbol, side: pos.side }
+              }, '*');
+            } catch (err) {}
             const closedNative = typeof pos.nativeCloseFn === 'function' ? pos.nativeCloseFn() : false;
             if (!closedNative) {
               try {

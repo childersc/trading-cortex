@@ -1130,4 +1130,270 @@ function extractBlock(src, startMarker, endMarker) {
   console.log('✓ Hypernova In-Trade "Breach Trade" blue dashed line, dashed-outline pill box, Settings UI & mutual exclusivity verified');
 }
 
+// 12. Audible Trade Outcome Alerts (SL/TP Hit) & On-Chart Price Alerts (Defaults, Classification, Phrase Templates, Trigger Engine & UI)
+{
+  // 12a. Config defaults & clamping
+  const cfgBlock = extractBlock(
+    isolatedSrc,
+    'const DEFAULT_HYPERNOVA_VISUALS =',
+    'const DEFAULT_PERP_FIRMS ='
+  );
+  const cfgCtx = {};
+  vm.runInNewContext(
+    `${cfgBlock}\nthis.DEFAULT_HYPERNOVA_VISUALS = DEFAULT_HYPERNOVA_VISUALS;\nthis.normalizeHypernovaVisualsConfig = normalizeHypernovaVisualsConfig;`,
+    cfgCtx
+  );
+  const def = cfgCtx.normalizeHypernovaVisualsConfig();
+  assert.strictEqual(def.tradeAlertsEnabled, true, 'Trade outcome alerts should default to ON');
+  assert.strictEqual(def.stopOutAlertEnabled, true, 'Stop loss hit alert should default to ON');
+  assert.strictEqual(def.profitTargetAlertEnabled, true, 'Profit target hit alert should default to ON');
+  assert.strictEqual(def.tradeAlertChimeEnabled, true);
+  assert.strictEqual(def.tradeAlertVoiceEnabled, true);
+  assert.strictEqual(def.stopOutAlertTemplate, '{platform} - {instrument} - Stop loss hit');
+  assert.strictEqual(def.profitTargetAlertTemplate, '{platform} - {instrument} - Profit target hit');
+  assert.strictEqual(def.priceAlertsEnabled, true, 'On-chart price alerts should default to ON');
+  assert.strictEqual(def.priceAlertTemplate, '{platform} - {instrument} - Price approached');
+  assert.strictEqual(def.priceAlertApproachTicks, 3);
+  assert.strictEqual(def.priceAlertColor, '#f59e0b');
+  assert.strictEqual(def.priceAlertLineStyle, 'dashed');
+  assert.strictEqual(def.priceAlertRearmSeconds, 0);
+
+  const clamped = cfgCtx.normalizeHypernovaVisualsConfig({
+    tradeAlertsEnabled: false,
+    stopOutAlertEnabled: false,
+    profitTargetAlertEnabled: false,
+    priceAlertsEnabled: false,
+    priceAlertApproachTicks: 999,
+    priceAlertRearmSeconds: -50,
+    priceAlertColor: 'bad-color',
+    priceAlertLineStyle: 'wavy',
+    stopOutAlertTemplate: '   ',
+    priceAlertTemplate: 'Custom {platform} {instrument}'
+  });
+  assert.strictEqual(clamped.tradeAlertsEnabled, false);
+  assert.strictEqual(clamped.stopOutAlertEnabled, false);
+  assert.strictEqual(clamped.profitTargetAlertEnabled, false);
+  assert.strictEqual(clamped.priceAlertsEnabled, false);
+  assert.strictEqual(clamped.priceAlertApproachTicks, 100, 'Approach ticks should clamp to max 100');
+  assert.strictEqual(clamped.priceAlertRearmSeconds, 0, 'Rearm seconds should clamp to min 0');
+  assert.strictEqual(clamped.priceAlertColor, '#f59e0b', 'Invalid price alert color should fallback');
+  assert.strictEqual(clamped.priceAlertLineStyle, 'dashed', 'Invalid price alert style should fallback');
+  assert.strictEqual(clamped.stopOutAlertTemplate, '{platform} - {instrument} - Stop loss hit', 'Blank template should fallback');
+  assert.strictEqual(clamped.priceAlertTemplate, 'Custom {platform} {instrument}');
+
+  // 12b. Spoken phrase formatting, chart alert normalization & trade outcome classifier (real VM execution from content-isolated.js)
+  const symFnBlock = extractBlock(
+    isolatedSrc,
+    'function normalizeHypernovaBaseSymbol(raw)',
+    'function parseHypernovaNumber('
+  );
+  const outcomeBlock = extractBlock(
+    isolatedSrc,
+    'function normalizeChartPriceAlerts(rawList)',
+    'const trackedHypernovaPositionsForAlerts ='
+  );
+  const isoCtx = {};
+  vm.runInNewContext(
+    `${symFnBlock}
+     function playWithAudioContext() {}
+     ${outcomeBlock}
+     this.normalizeChartPriceAlerts = normalizeChartPriceAlerts;
+     this.formatHypernovaAlertInstrumentForSpeech = formatHypernovaAlertInstrumentForSpeech;
+     this.formatHypernovaAlertPhrase = formatHypernovaAlertPhrase;
+     this.classifyClosedPositionOutcome = classifyClosedPositionOutcome;`,
+    isoCtx
+  );
+
+  // Spoken instrument & phrase templates
+  assert.strictEqual(isoCtx.formatHypernovaAlertInstrumentForSpeech('BTC-USD'), 'Bitcoin');
+  assert.strictEqual(isoCtx.formatHypernovaAlertInstrumentForSpeech('XYZ100'), 'Nasdaq');
+  assert.strictEqual(isoCtx.formatHypernovaAlertInstrumentForSpeech('ETH-PERP'), 'Ethereum');
+  assert.strictEqual(isoCtx.formatHypernovaAlertInstrumentForSpeech('NVDA'), 'Nvidia');
+  assert.strictEqual(isoCtx.formatHypernovaAlertInstrumentForSpeech('HYPE'), 'Hype');
+  assert.strictEqual(isoCtx.formatHypernovaAlertInstrumentForSpeech('AAVE'), 'AAVE');
+  assert.strictEqual(
+    isoCtx.formatHypernovaAlertPhrase('{platform} - {instrument} - Price approached', { platform: 'Hypernova', instrument: 'Bitcoin' }),
+    'Hypernova - Bitcoin - Price approached'
+  );
+  assert.strictEqual(
+    isoCtx.formatHypernovaAlertPhrase('{platform} - {instrument} - Stop loss hit {pnl}', { platform: 'Hypernova', instrument: 'Nasdaq', pnl: '-$125.00' }),
+    'Hypernova - Nasdaq - Stop loss hit -$125.00'
+  );
+  assert.strictEqual(
+    isoCtx.formatHypernovaAlertPhrase('{platform} - {instrument} - {label} - Price approached', { platform: 'Hypernova', instrument: 'Solana', label: '' }),
+    'Hypernova - Solana - Price approached'
+  );
+
+  // normalizeChartPriceAlerts dedupes, filters invalid prices, normalizes symbols
+  const normAlerts = isoCtx.normalizeChartPriceAlerts([
+    { id: 'a1', firmId: 'hypernova', symbol: 'BTC-USD', price: 70500, label: 'Resistance' },
+    { id: 'a1', firmId: 'hypernova', symbol: 'BTC-USD', price: 70600 }, // dup ID ignored
+    { id: 'bad', firmId: 'hypernova', symbol: 'ETH', price: -5 }, // invalid price filtered
+    { id: 'a2', firmId: 'kalshipro', symbol: 'KXHYPEPERP', price: 42.5, enabled: false }
+  ]);
+  assert.strictEqual(normAlerts.length, 2);
+  assert.strictEqual(normAlerts[0].symbol, 'BTC');
+  assert.strictEqual(normAlerts[0].price, 70500);
+  assert.strictEqual(normAlerts[0].label, 'Resistance');
+  assert.strictEqual(normAlerts[1].symbol, 'HYPE');
+  assert.strictEqual(normAlerts[1].enabled, false);
+
+  // classifyClosedPositionOutcome scenarios
+  const now = 1_700_000_000_000;
+  // Long stopped out at SL
+  assert.strictEqual(
+    isoCtx.classifyClosedPositionOutcome({ side: 'long', entryPrice: 100, slPrice: 95, tpPrice: 115, lastMarkPrice: 95.1 }, 94.9, now),
+    'stop_out'
+  );
+  // Long hit Profit Target
+  assert.strictEqual(
+    isoCtx.classifyClosedPositionOutcome({ side: 'long', entryPrice: 100, slPrice: 95, tpPrice: 115, lastMarkPrice: 114.9 }, 115.1, now),
+    'profit_target'
+  );
+  // Short stopped out at SL
+  assert.strictEqual(
+    isoCtx.classifyClosedPositionOutcome({ side: 'short', entryPrice: 26683, slPrice: 26694, tpPrice: 26650, lastMarkPrice: 26695 }, 26695, now),
+    'stop_out'
+  );
+  // Short hit Profit Target
+  assert.strictEqual(
+    isoCtx.classifyClosedPositionOutcome({ side: 'short', entryPrice: 26683, slPrice: 26694, tpPrice: 26650, lastMarkPrice: 26649 }, 26649, now),
+    'profit_target'
+  );
+  // Trailing SL in profit on a Long (SL trailed above entry to 108, TP at 115, exit at 107.9) -> still 'stop_out'
+  assert.strictEqual(
+    isoCtx.classifyClosedPositionOutcome({ side: 'long', entryPrice: 100, slPrice: 108, tpPrice: 115, lastMarkPrice: 108 }, 107.9, now),
+    'stop_out'
+  );
+  // Account Breach hit when no SL was set -> 'stop_out'
+  assert.strictEqual(
+    isoCtx.classifyClosedPositionOutcome({ side: 'long', entryPrice: 100, slPrice: null, tpPrice: null, breachPrice: 92 }, 91.9, now),
+    'stop_out'
+  );
+  // Manual close requested within 8s -> MUST suppress alert (null)
+  assert.strictEqual(
+    isoCtx.classifyClosedPositionOutcome({ side: 'long', entryPrice: 100, slPrice: 95, tpPrice: 115, manualCloseRequestedAt: now - 2500 }, 95, now),
+    null,
+    'Manual close within 8s must suppress SL/TP outcome alert'
+  );
+  // Mid-range close far from both SL and TP -> null
+  assert.strictEqual(
+    isoCtx.classifyClosedPositionOutcome({ side: 'long', entryPrice: 100, slPrice: 90, tpPrice: 120 }, 105, now),
+    null,
+    'Mid-range exit far from SL and TP must not guess outcome'
+  );
+
+  // 12c. On-Chart Price Alert trigger evaluation engine (real VM execution from content-main.js)
+  const triggerBlock = extractBlock(
+    mainSrc,
+    'function evaluateChartPriceAlertTrigger(',
+    'function hypernovaHexToRgba('
+  );
+  const trigCtx = {};
+  vm.runInNewContext(`${triggerBlock}\nthis.evaluateChartPriceAlertTrigger = evaluateChartPriceAlertTrigger;`, trigCtx);
+
+  const alertCfg3Ticks = { priceAlertApproachTicks: 3, priceAlertRearmSeconds: 0 };
+  const tick = 1;
+  const alertObj = { id: 'p1', price: 100, enabled: true, triggered: false, triggeredAt: 0 };
+
+  // First tick outside band (110) initializes runtime without triggering
+  let r = trigCtx.evaluateChartPriceAlertTrigger(alertObj, null, null, 110, tick, alertCfg3Ticks, now);
+  assert.strictEqual(r.shouldTrigger, false);
+  assert.strictEqual(r.nextRuntime.wasOutsideBand, true);
+
+  // Move to 105 (still outside 3-tick approach band [97, 103]) -> no trigger
+  r = trigCtx.evaluateChartPriceAlertTrigger(alertObj, r.nextRuntime, 110, 105, tick, alertCfg3Ticks, now + 500);
+  assert.strictEqual(r.shouldTrigger, false);
+
+  // Move to 103 (within 3 ticks of 100!) -> TRIGGERS!
+  r = trigCtx.evaluateChartPriceAlertTrigger(alertObj, r.nextRuntime, 105, 103, tick, alertCfg3Ticks, now + 1000);
+  assert.strictEqual(r.shouldTrigger, true, 'Price entering approach band from outside must trigger alert');
+
+  // One-shot lock: subsequent tick at 100 must NOT double-trigger
+  r = trigCtx.evaluateChartPriceAlertTrigger(alertObj, r.nextRuntime, 103, 100, tick, alertCfg3Ticks, now + 1500);
+  assert.strictEqual(r.shouldTrigger, false, 'One-shot alert must remain locked after firing');
+
+  // Created INSIDE the approach band (live=101, target=100, band=3) must NOT instant-fire on init or hover at 101.5
+  let rIn = trigCtx.evaluateChartPriceAlertTrigger(alertObj, null, null, 101, tick, alertCfg3Ticks, now);
+  assert.strictEqual(rIn.shouldTrigger, false);
+  assert.strictEqual(rIn.nextRuntime.wasOutsideBand, false);
+  rIn = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rIn.nextRuntime, 101, 101.5, tick, alertCfg3Ticks, now + 500);
+  assert.strictEqual(rIn.shouldTrigger, false, 'Alert placed inside approach band must not falsely fire while hovering');
+  // Crossing the exact target price (101.5 -> 99.8) DOES trigger!
+  rIn = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rIn.nextRuntime, 101.5, 99.8, tick, alertCfg3Ticks, now + 1000);
+  assert.strictEqual(rIn.shouldTrigger, true, 'Crossing exact alert price must trigger even if created inside band');
+
+  // Exact touch mode (approachTicks = 0): 101 does NOT trigger, gap cross 101 -> 99 DOES trigger
+  const exactCfg = { priceAlertApproachTicks: 0, priceAlertRearmSeconds: 0 };
+  let rEx = trigCtx.evaluateChartPriceAlertTrigger(alertObj, null, null, 105, tick, exactCfg, now);
+  rEx = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rEx.nextRuntime, 105, 101, tick, exactCfg, now + 500);
+  assert.strictEqual(rEx.shouldTrigger, false, '0-tick mode must not trigger 1 tick away');
+  rEx = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rEx.nextRuntime, 101, 99, tick, exactCfg, now + 1000);
+  assert.strictEqual(rEx.shouldTrigger, true, '0-tick mode must trigger on cross');
+
+  // Timed re-arm mode (30s cooldown + hysteresis exit)
+  const rearmCfg = { priceAlertApproachTicks: 2, priceAlertRearmSeconds: 30 };
+  let rRe = trigCtx.evaluateChartPriceAlertTrigger(alertObj, null, null, 110, tick, rearmCfg, now);
+  rRe = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rRe.nextRuntime, 110, 102, tick, rearmCfg, now + 1000);
+  assert.strictEqual(rRe.shouldTrigger, true);
+  // Leaves band to 108, re-enters at 10s (still in 30s cooldown) -> suppressed
+  rRe = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rRe.nextRuntime, 102, 108, tick, rearmCfg, now + 5000);
+  rRe = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rRe.nextRuntime, 108, 102, tick, rearmCfg, now + 10000);
+  assert.strictEqual(rRe.shouldTrigger, false, 'Must stay suppressed during re-arm cooldown');
+  // After 31s + exiting band + re-entering -> triggers again!
+  rRe = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rRe.nextRuntime, 102, 108, tick, rearmCfg, now + 32000);
+  rRe = trigCtx.evaluateChartPriceAlertTrigger(alertObj, rRe.nextRuntime, 108, 101.5, tick, rearmCfg, now + 33000);
+  assert.strictEqual(rRe.shouldTrigger, true, 'Auto re-arm must trigger again after cooldown and hysteresis exit');
+
+  // Muted alert never triggers
+  const mutedAlert = { ...alertObj, enabled: false };
+  const rMuted = trigCtx.evaluateChartPriceAlertTrigger(mutedAlert, { initialized: true, wasOutsideBand: true, lastPrice: 105 }, 105, 100, tick, alertCfg3Ticks, now);
+  assert.strictEqual(rMuted.shouldTrigger, false, 'Muted alert must never trigger');
+
+  // 12d. Structural checks for Settings UI, Context Menu, Hotkey, Flat-Chart Rendering & Manual-Close Notice
+  const requiredAlertIsoTokens = [
+    'id="vest-pf-hn-trade-alerts-enabled"',
+    'id="vest-pf-hn-stopout-alert"',
+    'id="vest-pf-hn-tp-alert"',
+    'id="vest-pf-hn-stopout-template"',
+    'id="vest-pf-hn-tp-template"',
+    'id="vest-pf-hn-test-stopout-btn"',
+    'id="vest-pf-hn-test-tp-btn"',
+    'id="vest-pf-hn-price-alerts-enabled"',
+    'id="vest-pf-hn-price-alert-template"',
+    'id="vest-pf-hn-test-price-alert-btn"',
+    'id="vest-pf-hn-price-alert-ticks"',
+    'id="vest-pf-hn-price-alert-rearm"',
+    'id="vest-pf-hn-price-alert-color"',
+    'id="vest-pf-hn-price-alert-style"',
+    'id="vest-pf-hn-alert-voice-uri"',
+    'id="vest-pf-hn-add-alert-btn"',
+    'VEST_TV_CHART_PRICE_ALERT_UPSERT',
+    'VEST_TV_CHART_PRICE_ALERT_REMOVE',
+    'VEST_TV_CHART_PRICE_ALERT_TRIGGERED',
+    'VEST_TV_HYPERNOVA_MANUAL_CLOSE_NOTICE'
+  ];
+  for (const token of requiredAlertIsoTokens) {
+    assert.strictEqual(isolatedSrc.includes(token), true, `content-isolated.js missing audible alert token: ${token}`);
+  }
+
+  const requiredAlertMainTokens = [
+    'function tryInjectPriceAlertMenuItem(',
+    'function createOnChartPriceAlert(',
+    'function startHypernovaPriceAlertDrag(',
+    'Add Cortex Alert at $',
+    'vest-hn-price-alert-box',
+    '// 1d. On-Chart Price Alerts',
+    'VEST_TV_CHART_PRICE_ALERT_TRIGGERED',
+    'VEST_TV_HYPERNOVA_MANUAL_CLOSE_NOTICE'
+  ];
+  for (const token of requiredAlertMainTokens) {
+    assert.strictEqual(mainSrc.includes(token), true, `content-main.js missing price alert token: ${token}`);
+  }
+  const idx1d = mainSrc.indexOf('// 1d. On-Chart Price Alerts');
+  const idxPos = mainSrc.indexOf('// 2. Active Position Overlay');
+  assert.ok(idx1d > 0 && idxPos > idx1d, '1d. On-Chart Price Alerts must execute BEFORE 2. Active Position Overlay so alerts work while flat');
+  console.log('✓ Audible Trade Outcome Alerts (SL/TP) & On-Chart Price Alerts (config, templates, classifier, trigger engine, UI & chart menu) verified');
+}
+
 console.log('All Hypernova Chart Visuals tests passed!');

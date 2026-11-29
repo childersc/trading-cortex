@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.166`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.167`) are documented in this file.
+
+---
+
+## [v1.1.167] — 2026-11-29
+
+### 🔊 Audible Trade Outcome Alerts (Stop Loss & Profit Target) + On-Chart Price Alerts
+- **Audible Trade Outcome Alerts (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Added configurable spoken voice + chime alerts under **Perp Firms → Hypernova → Chart Visuals** (also available on My Funded Perpetuals & Kalshi Pro) that automatically announce when an open trade hits your **Stop Loss** (`{platform} - {instrument} - Stop loss hit`) or **Profit Target** (`{platform} - {instrument} - Profit target hit`).
+  - Uses authoritative position tracking with 2-tick debounce, real-time TP/SL hint sync, trailing-SL proximity disambiguation, account-switch suppression, and manual-close suppression (both Cortex Entry Box `×` and native exchange Close / Market Close / Close All clicks) so manual exits never falsely trigger outcome alerts.
+  - Supports customizable spoken templates with `{platform}`, `{instrument}`, `{price}`, `{pnl}`, `{side}` placeholders, natural speech names (`BTC` → `Bitcoin`, `XYZ100` → `Nasdaq`, `NVDA` → `Nvidia`, etc.), independent Voice/Chime switches, browser voice selector, and 1-click **Test SL** / **Test TP** preview buttons.
+- **Interactive On-Chart Price Alerts (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Right-click any price level on the chart canvas → **`🔔 Add Cortex Alert at $XX,XXX.XX`** (works on blank chart canvas as well as over drawings) or press **`Alt + A`** at your cursor price, or add/manage alerts directly from the **Active Price Alerts** manager in Settings.
+  - Renders horizontal alert lines + compact, vertically draggable amber pills (`vest-hn-price-alert-box`) on the chart (both while flat and while in an open trade) with off-screen `▲` / `▼` clamped badges, double-click custom label editing, `↻` Re-arm, and `×` Delete controls.
+  - Speaks customizable alert wording (default: **`"{platform} - {instrument} - Price approached"`**) + radar chime when live price approaches within your configurable **Approach Distance (ticks, `0` = exact touch/cross)**, with instant-trigger protection if placed inside the approach band and configurable **One-shot** or **Auto Re-arm** (`30s` / `60s` / `5m`) cooldown with hysteresis.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added full VM & structural regression tests covering config defaults/clamping, spoken phrase rendering, trade outcome classification (Long/Short SL & TP, trailing SL in profit, breach hit, manual-close suppression), and on-chart price alert approach/cross/re-arm evaluation.
 
 ---
 

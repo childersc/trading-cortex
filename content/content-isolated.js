@@ -1928,7 +1928,24 @@
     breachTradeShowLabel: true,
     breachTradeShowPrice: true,
     breachTradeLabelAlign: 'right',
-    breachTradeBoxDashedOutline: true
+    breachTradeBoxDashedOutline: true,
+    // Audible Trade Outcome & On-Chart Price Alerts
+    tradeAlertsEnabled: true,
+    stopOutAlertEnabled: true,
+    profitTargetAlertEnabled: true,
+    tradeAlertChimeEnabled: true,
+    tradeAlertVoiceEnabled: true,
+    tradeAlertVoiceURI: '',
+    stopOutAlertTemplate: '{platform} - {instrument} - Stop loss hit',
+    profitTargetAlertTemplate: '{platform} - {instrument} - Profit target hit',
+    priceAlertsEnabled: true,
+    priceAlertChimeEnabled: true,
+    priceAlertVoiceEnabled: true,
+    priceAlertTemplate: '{platform} - {instrument} - Price approached',
+    priceAlertApproachTicks: 3,
+    priceAlertColor: '#f59e0b',
+    priceAlertLineStyle: 'dashed',
+    priceAlertRearmSeconds: 0
   };
 
   function normalizeHypernovaVisualsConfig(raw) {
@@ -1962,6 +1979,19 @@
     const breachTradeWidthNum = Number(src.breachTradeWidth);
     const breachTradeOpNum = Number(src.breachTradeOpacity);
     const breachTradeFontNum = Number(src.breachTradeFontSize);
+
+    const priceAlertColor = typeof src.priceAlertColor === 'string' && /^#[0-9a-f]{3,8}$/i.test(src.priceAlertColor.trim())
+      ? src.priceAlertColor.trim()
+      : DEFAULT_HYPERNOVA_VISUALS.priceAlertColor;
+    const priceAlertLineStyle = ['solid', 'dashed', 'dotted'].includes(src.priceAlertLineStyle)
+      ? src.priceAlertLineStyle
+      : DEFAULT_HYPERNOVA_VISUALS.priceAlertLineStyle;
+    const approachTicksRaw = src.priceAlertApproachTicks === '' || src.priceAlertApproachTicks === undefined || src.priceAlertApproachTicks === null
+      ? DEFAULT_HYPERNOVA_VISUALS.priceAlertApproachTicks
+      : Number(src.priceAlertApproachTicks);
+    const rearmSecRaw = src.priceAlertRearmSeconds === '' || src.priceAlertRearmSeconds === undefined || src.priceAlertRearmSeconds === null
+      ? DEFAULT_HYPERNOVA_VISUALS.priceAlertRearmSeconds
+      : Number(src.priceAlertRearmSeconds);
 
     return {
       enabled: src.enabled !== false,
@@ -2000,7 +2030,29 @@
       breachTradeShowLabel: src.breachTradeShowLabel !== false,
       breachTradeShowPrice: src.breachTradeShowPrice !== false,
       breachTradeLabelAlign: breachTradeAlign,
-      breachTradeBoxDashedOutline: src.breachTradeBoxDashedOutline !== false
+      breachTradeBoxDashedOutline: src.breachTradeBoxDashedOutline !== false,
+      tradeAlertsEnabled: src.tradeAlertsEnabled !== false,
+      stopOutAlertEnabled: src.stopOutAlertEnabled !== false,
+      profitTargetAlertEnabled: src.profitTargetAlertEnabled !== false,
+      tradeAlertChimeEnabled: src.tradeAlertChimeEnabled !== false,
+      tradeAlertVoiceEnabled: src.tradeAlertVoiceEnabled !== false,
+      tradeAlertVoiceURI: typeof src.tradeAlertVoiceURI === 'string' ? src.tradeAlertVoiceURI.slice(0, 200) : '',
+      stopOutAlertTemplate: typeof src.stopOutAlertTemplate === 'string' && src.stopOutAlertTemplate.trim()
+        ? src.stopOutAlertTemplate.trim().slice(0, 140)
+        : DEFAULT_HYPERNOVA_VISUALS.stopOutAlertTemplate,
+      profitTargetAlertTemplate: typeof src.profitTargetAlertTemplate === 'string' && src.profitTargetAlertTemplate.trim()
+        ? src.profitTargetAlertTemplate.trim().slice(0, 140)
+        : DEFAULT_HYPERNOVA_VISUALS.profitTargetAlertTemplate,
+      priceAlertsEnabled: src.priceAlertsEnabled !== false,
+      priceAlertChimeEnabled: src.priceAlertChimeEnabled !== false,
+      priceAlertVoiceEnabled: src.priceAlertVoiceEnabled !== false,
+      priceAlertTemplate: typeof src.priceAlertTemplate === 'string' && src.priceAlertTemplate.trim()
+        ? src.priceAlertTemplate.trim().slice(0, 140)
+        : DEFAULT_HYPERNOVA_VISUALS.priceAlertTemplate,
+      priceAlertApproachTicks: Number.isFinite(approachTicksRaw) ? Math.max(0, Math.min(100, Math.round(approachTicksRaw))) : DEFAULT_HYPERNOVA_VISUALS.priceAlertApproachTicks,
+      priceAlertColor,
+      priceAlertLineStyle,
+      priceAlertRearmSeconds: Number.isFinite(rearmSecRaw) ? Math.max(0, Math.min(3600, Math.round(rearmSecRaw))) : DEFAULT_HYPERNOVA_VISUALS.priceAlertRearmSeconds
     };
   }
 
@@ -2297,6 +2349,7 @@
     rangeDetector: JSON.parse(JSON.stringify(DEFAULT_RANGE_DETECTOR)),
     autoTrail: JSON.parse(JSON.stringify(DEFAULT_AUTO_TRAIL)),
     autoTrailRecords: {},
+    chartPriceAlerts: [],
     debugMode: false,
     dialogGlassEffect: false,
     dialogGlassOpacity: 78,
@@ -3800,6 +3853,442 @@
     } catch (e) {}
   }
 
+  function normalizeChartPriceAlerts(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < rawList.length && out.length < 150; i++) {
+      const a = rawList[i];
+      if (!a || typeof a !== 'object') continue;
+      const price = Number(a.price);
+      if (!Number.isFinite(price) || price <= 0) continue;
+      const rawSymbol = String(a.symbol || '').trim().toUpperCase();
+      const symbol = typeof normalizeHypernovaBaseSymbol === 'function'
+        ? normalizeHypernovaBaseSymbol(rawSymbol)
+        : rawSymbol;
+      if (!symbol) continue;
+      const id = String(a.id || `pa_${symbol}_${Math.round(price * 10000)}_${i}`).slice(0, 80);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const approachTicks = (a.approachTicks === null || a.approachTicks === undefined || a.approachTicks === '')
+        ? null
+        : (Number.isFinite(Number(a.approachTicks)) ? Math.max(0, Math.min(100, Math.round(Number(a.approachTicks)))) : null);
+      const direction = ['above', 'below', 'either'].includes(a.direction) ? a.direction : 'either';
+      const color = typeof a.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(a.color.trim()) ? a.color.trim() : '';
+      out.push({
+        id,
+        firmId: String(a.firmId || 'hypernova').trim().toLowerCase(),
+        symbol,
+        displaySymbol: String(a.displaySymbol || symbol).trim().slice(0, 32),
+        price,
+        approachTicks,
+        direction,
+        color,
+        label: typeof a.label === 'string' ? a.label.trim().slice(0, 48) : '',
+        phrase: typeof a.phrase === 'string' ? a.phrase.trim().slice(0, 140) : '',
+        enabled: a.enabled !== false,
+        triggered: Boolean(a.triggered),
+        triggeredAt: Number(a.triggeredAt) || 0,
+        createdAt: Number(a.createdAt) || Date.now(),
+        createdLivePrice: Number.isFinite(Number(a.createdLivePrice)) && Number(a.createdLivePrice) > 0 ? Number(a.createdLivePrice) : null
+      });
+    }
+    return out;
+  }
+
+  function formatHypernovaAlertInstrumentForSpeech(rawSym) {
+    const clean = String(rawSym || '')
+      .trim()
+      .toUpperCase()
+      .replace(/^.*:/, '')
+      .replace(/[-/_]?(USD|USDT|USDC|PERP|PERPETUAL)$/i, '')
+      .replace(/[-/_]?(USD|USDT|USDC|PERP|PERPETUAL)$/i, '')
+      .replace(/[^A-Z0-9]/g, '');
+    if (!clean) return 'the market';
+    const spokenMap = {
+      BTC: 'Bitcoin',
+      ETH: 'Ethereum',
+      SOL: 'Solana',
+      GOLD: 'Gold',
+      XAU: 'Gold',
+      SILVER: 'Silver',
+      XAG: 'Silver',
+      XYZ100: 'Nasdaq',
+      NAS100: 'Nasdaq',
+      USTECH100: 'Nasdaq',
+      NQ: 'Nasdaq',
+      SP500: 'S and P 500',
+      US500: 'S and P 500',
+      ES: 'S and P 500',
+      HYPE: 'Hype',
+      NVDA: 'Nvidia',
+      TSLA: 'Tesla',
+      AAPL: 'Apple',
+      MSFT: 'Microsoft',
+      AMZN: 'Amazon',
+      META: 'Meta',
+      GOOGL: 'Google',
+      DOGE: 'Doge',
+      XRP: 'X R P',
+      AVAX: 'Avalanche',
+      LINK: 'Chainlink',
+      OIL: 'Oil',
+      CL: 'Crude Oil',
+      WTI: 'Oil',
+      EUR: 'Euro',
+      GBP: 'Pound',
+      JPY: 'Yen'
+    };
+    if (spokenMap[clean]) return spokenMap[clean];
+    return clean;
+  }
+
+  function formatHypernovaAlertPhrase(template, vars = {}) {
+    const rawTpl = String(template || '').trim() || '{platform} - {instrument} - Price approached';
+    const platform = String(vars.platform || 'Hypernova').trim();
+    const instrument = String(vars.instrument || 'the market').trim();
+    const price = vars.price !== undefined && vars.price !== null ? String(vars.price).trim() : '';
+    const pnl = vars.pnl !== undefined && vars.pnl !== null ? String(vars.pnl).trim() : '';
+    const side = String(vars.side || '').trim();
+    const label = String(vars.label || '').trim();
+    return rawTpl
+      .replace(/\{platform\}/gi, platform)
+      .replace(/\{venue\}/gi, platform)
+      .replace(/\{instrument\}/gi, instrument)
+      .replace(/\{symbol\}/gi, instrument)
+      .replace(/\{price\}/gi, price)
+      .replace(/\{pnl\}/gi, pnl)
+      .replace(/\{side\}/gi, side)
+      .replace(/\{label\}/gi, label)
+      .replace(/\s+/g, ' ')
+      .replace(/\s*-\s*-\s*/g, ' - ')
+      .replace(/^[\s-]+|[\s-]+$/g, '')
+      .trim();
+  }
+
+  function playHypernovaTradeAlertChime(kind) {
+    try {
+      playWithAudioContext((ctx) => {
+        const now = ctx.currentTime;
+        const scheduleTone = (freq, startOffset, dur, type = 'triangle', vol = 0.2) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now + startOffset);
+          gain.gain.setValueAtTime(0.001, now + startOffset);
+          gain.gain.linearRampToValueAtTime(vol, now + startOffset + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + startOffset);
+          osc.stop(now + startOffset + dur + 0.02);
+        };
+        if (kind === 'profit_target') {
+          // Bright ascending major triad (C5 -> E5 -> G5)
+          scheduleTone(523.25, 0.00, 0.22, 'triangle', 0.20);
+          scheduleTone(659.25, 0.11, 0.24, 'triangle', 0.20);
+          scheduleTone(783.99, 0.22, 0.36, 'sine', 0.22);
+        } else if (kind === 'stop_out') {
+          // Distinct descending two-tone alert (E4 -> B3)
+          scheduleTone(329.63, 0.00, 0.24, 'sawtooth', 0.12);
+          scheduleTone(246.94, 0.16, 0.34, 'sawtooth', 0.13);
+        } else {
+          // Crisp radar/bell double ping (A5 -> E6) for on-chart price alerts
+          scheduleTone(880.00, 0.00, 0.20, 'sine', 0.19);
+          scheduleTone(1318.51, 0.12, 0.30, 'sine', 0.21);
+        }
+      });
+    } catch (e) {}
+  }
+
+  function classifyClosedPositionOutcome(prevPos, exitPriceHint = null, nowMs = Date.now()) {
+    if (!prevPos || !prevPos.entryPrice || !Number.isFinite(prevPos.entryPrice)) return null;
+    // Suppress if the user explicitly clicked Close within the last 8 seconds
+    if (prevPos.manualCloseRequestedAt && (nowMs - prevPos.manualCloseRequestedAt) < 8000) {
+      return null;
+    }
+    const isShort = prevPos.side === 'short';
+    const sl = Number.isFinite(Number(prevPos.slPrice)) && Number(prevPos.slPrice) > 0 ? Number(prevPos.slPrice) : null;
+    const tp = Number.isFinite(Number(prevPos.tpPrice)) && Number(prevPos.tpPrice) > 0 ? Number(prevPos.tpPrice) : null;
+    const breach = Number.isFinite(Number(prevPos.breachPrice)) && Number(prevPos.breachPrice) > 0 ? Number(prevPos.breachPrice) : null;
+    const exitPrice = (Number.isFinite(Number(exitPriceHint)) && Number(exitPriceHint) > 0)
+      ? Number(exitPriceHint)
+      : (Number.isFinite(Number(prevPos.lastMarkPrice)) && Number(prevPos.lastMarkPrice) > 0 ? Number(prevPos.lastMarkPrice) : null);
+    const lastPnl = (prevPos.lastUnrealizedPnl !== null && prevPos.lastUnrealizedPnl !== undefined && Number.isFinite(Number(prevPos.lastUnrealizedPnl)))
+      ? Number(prevPos.lastUnrealizedPnl)
+      : null;
+
+    const tolFor = (refPx) => Math.max(refPx * 0.004, 1e-6);
+
+    const checkSlReached = () => {
+      if (!sl || !exitPrice) return false;
+      const tol = tolFor(sl);
+      return isShort ? (exitPrice >= sl - tol) : (exitPrice <= sl + tol);
+    };
+    const checkTpReached = () => {
+      if (!tp || !exitPrice) return false;
+      const tol = tolFor(tp);
+      return isShort ? (exitPrice <= tp + tol) : (exitPrice >= tp - tol);
+    };
+
+    const slReached = checkSlReached();
+    const tpReached = checkTpReached();
+
+    if (slReached && tpReached) {
+      // Disambiguate by whichever level exitPrice is closest to (handles trailing SL in profit cleanly!)
+      return Math.abs(exitPrice - sl) <= Math.abs(exitPrice - tp) ? 'stop_out' : 'profit_target';
+    }
+    if (slReached) return 'stop_out';
+    if (tpReached) return 'profit_target';
+
+    // Check account breach / liquidation price hit
+    if (breach && exitPrice) {
+      const tol = tolFor(breach);
+      const hitBreach = isShort ? (exitPrice >= breach - tol) : (exitPrice <= breach + tol);
+      if (hitBreach) return 'stop_out';
+    }
+
+    // Fallback when fast slippage or missing mark tick closed the trade right after SL/TP was armed
+    if (sl && !tp) {
+      if (lastPnl !== null && lastPnl < 0) return 'stop_out';
+      if (exitPrice && ((isShort && exitPrice >= prevPos.entryPrice) || (!isShort && exitPrice <= prevPos.entryPrice))) {
+        return 'stop_out';
+      }
+    }
+    if (tp && !sl) {
+      if (lastPnl !== null && lastPnl > 0) return 'profit_target';
+      if (exitPrice && ((isShort && exitPrice <= prevPos.entryPrice) || (!isShort && exitPrice >= prevPos.entryPrice))) {
+        return 'profit_target';
+      }
+    }
+    if (sl && tp && exitPrice) {
+      const distSl = Math.abs(exitPrice - sl);
+      const distTp = Math.abs(exitPrice - tp);
+      const span = Math.abs(tp - sl);
+      if (span > 0 && distSl / span < 0.25) return 'stop_out';
+      if (span > 0 && distTp / span < 0.25) return 'profit_target';
+    }
+    return null;
+  }
+
+  const trackedHypernovaPositionsForAlerts = new Map();
+  const manualCloseRequestedBySymbol = new Map();
+  let accountSwitchAlertSuppressUntil = 0;
+
+  function markHypernovaManualCloseRequested(rawSym) {
+    const now = Date.now();
+    if (rawSym === '*') {
+      for (const [, rec] of trackedHypernovaPositionsForAlerts.entries()) {
+        if (rec) {
+          rec.manualCloseRequestedAt = now;
+          if (rec.symbol) manualCloseRequestedBySymbol.set(rec.symbol, now);
+        }
+      }
+      return;
+    }
+    const sym = normalizeHypernovaBaseSymbol(rawSym);
+    if (!sym) return;
+    manualCloseRequestedBySymbol.set(sym, now);
+    for (const [, rec] of trackedHypernovaPositionsForAlerts.entries()) {
+      if (rec && rec.symbol === sym) {
+        rec.manualCloseRequestedAt = now;
+      }
+    }
+  }
+
+  // Passively detect manual clicks on Hypernova/MFP/Kalshi's native Close / Market Close buttons
+  // so manual exits never falsely trigger Stop Loss / Profit Target audible alerts.
+  if (isTopWindow && isChartVisualsHost()) {
+    document.addEventListener('click', (ev) => {
+      try {
+        const target = ev && ev.target && ev.target.closest
+          ? ev.target.closest('button, [role="menuitem"], [data-slot="dropdown-menu-item"]')
+          : null;
+        if (!target) return;
+        const txt = String(target.innerText || target.textContent || '').trim().toLowerCase();
+        const tid = String(target.getAttribute('data-testid') || target.getAttribute('aria-label') || '').toLowerCase();
+        if (/close\s*all/i.test(txt)) {
+          markHypernovaManualCloseRequested('*');
+          return;
+        }
+        const isNativeCloseTrigger =
+          tid.includes('close-position') ||
+          /^(close|market\s*close|close\s*position|close\s*market)$/i.test(txt) ||
+          (target.getAttribute('role') === 'menuitem' && /^market$/i.test(txt));
+        if (!isNativeCloseTrigger) return;
+        const row = target.closest('[data-testid^="positions-row-"], tr, [role="row"], li');
+        let rowSym = '';
+        if (row) {
+          const rowTid = String(row.getAttribute('data-testid') || '');
+          const m = rowTid.match(/^positions-row-(.+)$/i);
+          if (m && m[1]) {
+            rowSym = normalizeHypernovaBaseSymbol(m[1]);
+          } else {
+            rowSym = extractSymbolFromCellText(row.innerText || row.textContent || '');
+          }
+        }
+        markHypernovaManualCloseRequested(rowSym || currentInstrument || '*');
+      } catch (e) {}
+    }, true);
+  }
+
+  function getActiveChartVisualsAlertConfig() {
+    const firm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
+    return normalizeHypernovaVisualsConfig((firm && (firm.chartVisuals || firm.hypernovaVisuals)) || {});
+  }
+
+  function triggerHypernovaTradeOutcomeAlert(outcome, posRecord) {
+    if (!isTopWindow || !posRecord || (outcome !== 'stop_out' && outcome !== 'profit_target')) return;
+    const visCfg = getActiveChartVisualsAlertConfig();
+    if (!visCfg.enabled || !visCfg.tradeAlertsEnabled) return;
+    if (outcome === 'stop_out' && !visCfg.stopOutAlertEnabled) return;
+    if (outcome === 'profit_target' && !visCfg.profitTargetAlertEnabled) return;
+
+    const now = Date.now();
+    const dedupeBucket = Math.floor(now / 15000);
+    const alertKey = `${posRecord.firmId || ''}:${posRecord.accountId || ''}:${posRecord.symbol}:${outcome}:${Math.round((posRecord.entryPrice || 0) * 100)}:${dedupeBucket}`;
+    const dedupeStoreKey = '__trading_cortex_hn_trade_alert__';
+    try {
+      const recent = JSON.parse(window.localStorage.getItem(dedupeStoreKey) || '[]');
+      if (Array.isArray(recent) && recent.includes(alertKey)) return;
+      window.localStorage.setItem(dedupeStoreKey, JSON.stringify((Array.isArray(recent) ? recent : []).concat(alertKey).slice(-24)));
+    } catch (e) {}
+
+    const platformName = getChartVisualsHostDisplayName ? getChartVisualsHostDisplayName() : getActiveVenueName();
+    const spokenInstrument = formatHypernovaAlertInstrumentForSpeech(posRecord.displaySymbol || posRecord.symbol);
+    const refPx = outcome === 'stop_out' ? (posRecord.slPrice || posRecord.lastMarkPrice) : (posRecord.tpPrice || posRecord.lastMarkPrice);
+    const priceStr = Number.isFinite(Number(refPx)) && Number(refPx) > 0 ? String(Number(refPx)) : '';
+    const pnlStr = Number.isFinite(Number(posRecord.lastUnrealizedPnl))
+      ? `${Number(posRecord.lastUnrealizedPnl) >= 0 ? '+' : '-'}$${Math.abs(Number(posRecord.lastUnrealizedPnl)).toFixed(2)}`
+      : '';
+    const template = outcome === 'stop_out' ? visCfg.stopOutAlertTemplate : visCfg.profitTargetAlertTemplate;
+    const phrase = formatHypernovaAlertPhrase(template, {
+      platform: platformName,
+      instrument: spokenInstrument,
+      price: priceStr,
+      pnl: pnlStr,
+      side: posRecord.side === 'short' ? 'Short' : 'Long'
+    });
+
+    if (visCfg.tradeAlertChimeEnabled !== false) {
+      playHypernovaTradeAlertChime(outcome);
+    }
+    if (visCfg.tradeAlertVoiceEnabled !== false && phrase) {
+      speakCortexVoicePhrase(phrase, visCfg.tradeAlertVoiceURI);
+    }
+    showToast(`${outcome === 'profit_target' ? '🎯' : '🛑'} ${phrase}`);
+  }
+
+  function trackHypernovaTradeOutcomes(positions, activeAccount, positionsAuthoritative, accountChanged = false) {
+    if (!isTopWindow || !isChartVisualsHost()) return;
+    const now = Date.now();
+    if (accountChanged) {
+      accountSwitchAlertSuppressUntil = now + 4500;
+      trackedHypernovaPositionsForAlerts.clear();
+      return;
+    }
+    const firmId = (activeAccount && activeAccount.firmId) || getChartVisualsHostFirmId() || 'hypernova';
+    const accountId = (activeAccount && activeAccount.accountId) || 'default';
+    const seenKeys = new Set();
+
+    (Array.isArray(positions) ? positions : []).forEach(p => {
+      if (!p || !p.symbol) return;
+      const sym = normalizeHypernovaBaseSymbol(p.symbol);
+      if (!sym) return;
+      const key = `${firmId}::${accountId}::${sym}`;
+      seenKeys.add(key);
+      const prev = trackedHypernovaPositionsForAlerts.get(key) || {};
+      const manualTs = manualCloseRequestedBySymbol.get(sym) || prev.manualCloseRequestedAt || 0;
+      trackedHypernovaPositionsForAlerts.set(key, {
+        key,
+        firmId,
+        accountId,
+        symbol: sym,
+        displaySymbol: p.symbol || sym,
+        side: p.side || prev.side || 'long',
+        entryPrice: Number.isFinite(Number(p.entryPrice)) && Number(p.entryPrice) > 0 ? Number(p.entryPrice) : prev.entryPrice,
+        sizeQty: Number.isFinite(Number(p.sizeQty)) && Number(p.sizeQty) > 0 ? Number(p.sizeQty) : prev.sizeQty,
+        tpPrice: Number.isFinite(Number(p.tpPrice)) && Number(p.tpPrice) > 0 ? Number(p.tpPrice) : (p.tpPrice === null ? null : prev.tpPrice || null),
+        slPrice: Number.isFinite(Number(p.slPrice)) && Number(p.slPrice) > 0 ? Number(p.slPrice) : (p.slPrice === null ? null : prev.slPrice || null),
+        breachPrice: Number.isFinite(Number(p.breachPrice)) && Number(p.breachPrice) > 0 ? Number(p.breachPrice) : (prev.breachPrice || null),
+        lastMarkPrice: Number.isFinite(Number(p.markPrice)) && Number(p.markPrice) > 0 ? Number(p.markPrice) : (prev.lastMarkPrice || null),
+        lastUnrealizedPnl: (p.unrealizedPnl !== null && p.unrealizedPnl !== undefined && Number.isFinite(Number(p.unrealizedPnl))) ? Number(p.unrealizedPnl) : prev.lastUnrealizedPnl,
+        firstSeenAt: prev.firstSeenAt || now,
+        lastSeenAt: now,
+        missingTicks: 0,
+        manualCloseRequestedAt: manualTs
+      });
+    });
+
+    if (!positionsAuthoritative || now < accountSwitchAlertSuppressUntil) return;
+
+    const currentSymNorm = normalizeHypernovaBaseSymbol(currentInstrument || '');
+    const liveTopPrice = Number(String(currentPrice || '').replace(/[^0-9.-]/g, ''));
+
+    for (const [key, rec] of Array.from(trackedHypernovaPositionsForAlerts.entries())) {
+      if (rec.firmId !== firmId || rec.accountId !== accountId) {
+        trackedHypernovaPositionsForAlerts.delete(key);
+        continue;
+      }
+      if (seenKeys.has(key)) continue;
+      rec.missingTicks = (rec.missingTicks || 0) + 1;
+      // Require 2 consecutive authoritative missing ticks so transient DOM flickers never false-fire
+      if (rec.missingTicks < 2) continue;
+      trackedHypernovaPositionsForAlerts.delete(key);
+      const exitPriceHint = (currentSymNorm && rec.symbol === currentSymNorm && Number.isFinite(liveTopPrice) && liveTopPrice > 0)
+        ? liveTopPrice
+        : rec.lastMarkPrice;
+      const outcome = classifyClosedPositionOutcome(rec, exitPriceHint, now);
+      if (outcome) {
+        triggerHypernovaTradeOutcomeAlert(outcome, rec);
+      }
+    }
+  }
+
+  function handleChartPriceAlertTriggered(payload) {
+    if (!isTopWindow || !payload || !payload.id) return;
+    const visCfg = getActiveChartVisualsAlertConfig();
+    if (!visCfg.enabled || !visCfg.priceAlertsEnabled) return;
+
+    const now = Date.now();
+    const list = normalizeChartPriceAlerts(settings.chartPriceAlerts);
+    const idx = list.findIndex(a => a.id === payload.id);
+    const alertObj = idx !== -1 ? list[idx] : payload;
+
+    // Persist triggered state (one-shot stays triggered until re-armed; cooldown records triggeredAt)
+    if (idx !== -1) {
+      const rearmSec = Number(visCfg.priceAlertRearmSeconds) || 0;
+      list[idx] = {
+        ...list[idx],
+        triggered: rearmSec <= 0,
+        triggeredAt: now
+      };
+      settings.chartPriceAlerts = list;
+      safeStorageSet({ settings });
+      notifyMainWorldConfig();
+    }
+
+    const platformName = getChartVisualsHostDisplayName ? getChartVisualsHostDisplayName() : getActiveVenueName();
+    const spokenInstrument = formatHypernovaAlertInstrumentForSpeech(alertObj.displaySymbol || alertObj.symbol || currentInstrument);
+    const priceStr = Number.isFinite(Number(alertObj.price)) ? String(Number(alertObj.price)) : '';
+    const template = (alertObj.phrase && alertObj.phrase.trim()) ? alertObj.phrase.trim() : visCfg.priceAlertTemplate;
+    const phrase = formatHypernovaAlertPhrase(template, {
+      platform: platformName,
+      instrument: spokenInstrument,
+      price: priceStr,
+      label: alertObj.label || ''
+    });
+
+    if (visCfg.priceAlertChimeEnabled !== false) {
+      playHypernovaTradeAlertChime('price_alert');
+    }
+    if (visCfg.priceAlertVoiceEnabled !== false && phrase) {
+      speakCortexVoicePhrase(phrase, visCfg.tradeAlertVoiceURI);
+    }
+    const labelSuffix = alertObj.label ? ` (${alertObj.label})` : '';
+    showToast(`🔔 ${phrase}${priceStr ? ` · $${priceStr}` : ''}${labelSuffix}`);
+  }
+
   function handleOrderBlockMitigatedAlert(payload) {
     if (!isTopWindow || !payload || !['long', 'short'].includes(payload.side)) return;
     const obConfig = normalizeOrderBlocksConfig(settings.orderBlocks);
@@ -4008,15 +4497,91 @@
       // Price stream is consumed by the MAIN-world chart canvas renderer.
     } else if (type === 'VEST_TV_HYPERNOVA_SET_TP_SL') {
       if (isTopWindow && isChartVisualsHost()) {
-        executeHypernovaTpSlAction(event.data.payload || {});
+        const tpSlPayload = event.data.payload || {};
+        const hintSym = normalizeHypernovaBaseSymbol(tpSlPayload.symbol || currentInstrument);
+        const hintPrice = Number(tpSlPayload.price);
+        if (hintSym && Number.isFinite(hintPrice) && hintPrice > 0) {
+          for (const [, rec] of trackedHypernovaPositionsForAlerts.entries()) {
+            if (rec && rec.symbol === hintSym) {
+              if (tpSlPayload.type === 'tp') rec.tpPrice = hintPrice;
+              else rec.slPrice = hintPrice;
+            }
+          }
+        }
+        executeHypernovaTpSlAction(tpSlPayload);
       }
     } else if (type === 'VEST_TV_HYPERNOVA_CLEAR_TP_SL') {
       if (isTopWindow && isChartVisualsHost()) {
-        executeHypernovaClearTpSlAction(event.data.payload || {});
+        const clearPayload = event.data.payload || {};
+        const hintSym = normalizeHypernovaBaseSymbol(clearPayload.symbol || currentInstrument);
+        if (hintSym) {
+          for (const [, rec] of trackedHypernovaPositionsForAlerts.entries()) {
+            if (rec && rec.symbol === hintSym) {
+              if (clearPayload.type === 'tp') rec.tpPrice = null;
+              else rec.slPrice = null;
+            }
+          }
+        }
+        executeHypernovaClearTpSlAction(clearPayload);
       }
     } else if (type === 'VEST_TV_HYPERNOVA_CLOSE_POSITION') {
       if (isTopWindow && isChartVisualsHost()) {
-        executeHypernovaClosePositionAction(event.data.payload || {});
+        const closePayload = event.data.payload || {};
+        markHypernovaManualCloseRequested(closePayload.symbol || currentInstrument);
+        executeHypernovaClosePositionAction(closePayload);
+      }
+    } else if (type === 'VEST_TV_HYPERNOVA_MANUAL_CLOSE_NOTICE') {
+      if (isTopWindow && isChartVisualsHost()) {
+        const noticePayload = event.data.payload || {};
+        markHypernovaManualCloseRequested(noticePayload.symbol || currentInstrument);
+      }
+    } else if (type === 'VEST_TV_CHART_PRICE_ALERT_UPSERT') {
+      if (isTopWindow && isExtensionValid() && event.data.payload && typeof event.data.payload === 'object') {
+        const p = event.data.payload;
+        const firmId = String(p.firmId || getChartVisualsHostFirmId() || 'hypernova').toLowerCase();
+        const symbol = normalizeHypernovaBaseSymbol(p.symbol || currentInstrument || '');
+        const price = Number(p.price);
+        if (symbol && Number.isFinite(price) && price > 0) {
+          const list = normalizeChartPriceAlerts(settings.chartPriceAlerts);
+          const id = String(p.id || `pa_${firmId}_${symbol}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
+          const existingIdx = list.findIndex(a => a.id === id);
+          const nextAlert = {
+            ...(existingIdx !== -1 ? list[existingIdx] : {}),
+            ...p,
+            id,
+            firmId,
+            symbol,
+            displaySymbol: String(p.displaySymbol || (existingIdx !== -1 ? list[existingIdx].displaySymbol : '') || symbol),
+            price,
+            enabled: p.enabled !== false,
+            triggered: Boolean(p.triggered),
+            triggeredAt: p.triggered ? (Number(p.triggeredAt) || Date.now()) : 0,
+            createdAt: (existingIdx !== -1 && list[existingIdx].createdAt) ? list[existingIdx].createdAt : Date.now()
+          };
+          if (existingIdx !== -1) list[existingIdx] = nextAlert;
+          else list.push(nextAlert);
+          settings.chartPriceAlerts = normalizeChartPriceAlerts(list);
+          safeStorageSet({ settings });
+          notifyMainWorldConfig();
+          if (p.showToastMessage) {
+            showToast(p.showToastMessage);
+          }
+        }
+      }
+    } else if (type === 'VEST_TV_CHART_PRICE_ALERT_REMOVE') {
+      if (isTopWindow && isExtensionValid() && event.data.payload && event.data.payload.id) {
+        const targetId = String(event.data.payload.id);
+        const list = normalizeChartPriceAlerts(settings.chartPriceAlerts);
+        const filtered = list.filter(a => a.id !== targetId);
+        if (filtered.length !== list.length) {
+          settings.chartPriceAlerts = filtered;
+          safeStorageSet({ settings });
+          notifyMainWorldConfig();
+        }
+      }
+    } else if (type === 'VEST_TV_CHART_PRICE_ALERT_TRIGGERED') {
+      if (isTopWindow && isChartVisualsHost()) {
+        handleChartPriceAlertTriggered(event.data.payload || {});
       }
     } else if (type === 'VEST_TV_API_POSITIONS_CAPTURED') {
       if (isTopWindow && isChartVisualsHost() && typeof ingestApiCapturedPositions === 'function') {
@@ -6016,6 +6581,7 @@
     const domRes = scrapeVenueOpenPositionsWithMeta();
     lastPositionsDomAuthoritative = Boolean(domRes.foundTable);
     const positions = getMergedVenueOpenPositions();
+    trackHypernovaTradeOutcomes(positions, activeAccount, lastPositionsDomAuthoritative, accountChanged);
     const orderTicketBreach = scrapeHypernovaOrderTicketBreachPrice();
     const sig = JSON.stringify({ positions, orderTicketBreach, activeAccount, positionsAuthoritative: lastPositionsDomAuthoritative });
     // Periodically rebroadcast every 4th tick (~3.2s) so newly recreated TradingView iframes always stay in sync (including flat!)
@@ -9505,6 +10071,212 @@
                     </div>
                   </div>
                 </div>` : ''}
+
+                <!-- Audible Trade Outcome & On-Chart Price Alerts -->
+                ${(() => {
+                  const alertVoices = (typeof window !== 'undefined' && window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function')
+                    ? window.speechSynthesis.getVoices()
+                    : [];
+                  const firmPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts).filter(a => a.firmId === firm.id);
+                  const defaultAddSym = normalizeHypernovaBaseSymbol(currentInstrument || '') || 'BTC';
+                  const triggeredCount = firmPriceAlerts.filter(a => a.triggered).length;
+                  const alertsListHtml = firmPriceAlerts.length
+                    ? firmPriceAlerts.map(a => {
+                        const statusColor = !a.enabled ? '#64748b' : (a.triggered ? '#10b981' : (a.color || hnVis.priceAlertColor || '#f59e0b'));
+                        const statusText = !a.enabled ? 'Muted' : (a.triggered ? 'Triggered' : 'Armed');
+                        const safePrice = Number.isFinite(Number(a.price)) ? String(a.price) : '';
+                        return `
+                          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; background:rgba(11,14,20,0.72); border:1px solid rgba(255,255,255,0.07);">
+                            <div style="display:flex; align-items:center; gap:7px; min-width:0; flex:1;">
+                              <span style="width:7px; height:7px; border-radius:50%; background:${escapeHtml(statusColor)}; flex-shrink:0;" title="${statusText}"></span>
+                              <div style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; color:#f1f5f9;">
+                                <strong style="color:#fbbf24;">${escapeHtml(a.displaySymbol || a.symbol)}</strong>
+                                <span style="color:#94a3b8;"> @ </span>
+                                <span style="font-family:monospace; color:#e2e8f0;">$${escapeHtml(safePrice)}</span>
+                                ${a.label ? `<span style="color:#94a3b8; font-size:10.5px;"> · ${escapeHtml(a.label)}</span>` : ''}
+                                <span style="font-size:10px; color:${statusColor}; margin-left:4px;">(${statusText})</span>
+                              </div>
+                            </div>
+                            <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                              ${a.triggered ? `<button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="rearm" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px;" title="Re-arm alert">↻</button>` : ''}
+                              <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="toggle" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px;" title="${a.enabled ? 'Mute alert' : 'Unmute alert'}">${a.enabled ? '🔊' : '🔇'}</button>
+                              <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="delete" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px; color:#fca5a5;" title="Delete alert">×</button>
+                            </div>
+                          </div>
+                        `;
+                      }).join('')
+                    : `<div style="font-size:11px; color:#64748b; padding:6px 4px;">No active chart alerts for ${escapeHtml(venueVisualsName)}. Right-click any price on the chart → <em>Add Cortex Alert</em>, press <strong>Alt+A</strong>, or add one above.</div>`;
+                  return `
+                <div style="margin-top:4px; padding:12px 13px; border-radius:8px; background:rgba(24,18,10,0.58); border:1px solid rgba(245,158,11,0.34); display:flex; flex-direction:column; gap:10px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div style="max-width:82%;">
+                      <div style="font-size:12px; font-weight:700; color:#fbbf24;">🔊 Audible Trade Outcome Alerts (Stop Out &amp; Profit Target)</div>
+                      <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Speaks &amp; chimes automatically when a live ${escapeHtml(venueVisualsName)} trade hits your Stop Loss or Profit Target (manual closes are suppressed).</div>
+                    </div>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-hn-trade-alerts-enabled" ${hnVis.tradeAlertsEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+
+                  <div id="vest-pf-hn-trade-alerts-grid" style="display:flex; flex-direction:column; gap:8px; ${hnVis.tradeAlertsEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                    <div class="vest-ed-grid-2">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; background:rgba(15,23,42,0.55); border:1px solid rgba(255,255,255,0.06);">
+                        <span style="font-size:11.5px; color:#fca5a5; font-weight:600;">🛑 Stop Loss Hit</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-hn-stopout-alert" ${hnVis.stopOutAlertEnabled ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; background:rgba(15,23,42,0.55); border:1px solid rgba(255,255,255,0.06);">
+                        <span style="font-size:11.5px; color:#6ee7b7; font-weight:600;">🎯 Profit Target Hit</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-hn-tp-alert" ${hnVis.profitTargetAlertEnabled ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div class="vest-ed-grid-2">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                        <span style="font-size:11.5px; color:#cbd5e1;">Spoken Voice (SL / TP)</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-hn-trade-alert-voice" ${hnVis.tradeAlertVoiceEnabled ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                        <span style="font-size:11.5px; color:#cbd5e1;">Chime Tone (SL / TP)</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-hn-trade-alert-chime" ${hnVis.tradeAlertChimeEnabled ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Stop Loss Spoken Phrase</label>
+                      <div style="display:flex; gap:6px; align-items:center;">
+                        <input type="text" class="vest-ed-input" id="vest-pf-hn-stopout-template" value="${escapeHtml(hnVis.stopOutAlertTemplate)}" placeholder="{platform} - {instrument} - Stop loss hit" maxlength="160" style="flex:1;" />
+                        <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-stopout-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test SL</button>
+                      </div>
+                    </div>
+
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Profit Target Spoken Phrase</label>
+                      <div style="display:flex; gap:6px; align-items:center;">
+                        <input type="text" class="vest-ed-input" id="vest-pf-hn-tp-template" value="${escapeHtml(hnVis.profitTargetAlertTemplate)}" placeholder="{platform} - {instrument} - Profit target hit" maxlength="160" style="flex:1;" />
+                        <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-tp-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test TP</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style="height:1px; background:rgba(245,158,11,0.2); margin:2px 0;"></div>
+
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div style="max-width:82%;">
+                      <div style="font-size:12px; font-weight:700; color:#fcd34d;">🔔 On-Chart Price Alerts</div>
+                      <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Right-click any price level on the chart → <strong>Add Cortex Alert</strong> (or press <strong>Alt+A</strong>). Drag alert pills vertically to adjust levels.</div>
+                    </div>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-hn-price-alerts-enabled" ${hnVis.priceAlertsEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+
+                  <div id="vest-pf-hn-price-alerts-grid" style="display:flex; flex-direction:column; gap:8px; ${hnVis.priceAlertsEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                    <div class="vest-ed-grid-2">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                        <span style="font-size:11.5px; color:#cbd5e1;">Spoken Voice (Price Alert)</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-hn-price-alert-voice" ${hnVis.priceAlertVoiceEnabled ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                        <span style="font-size:11.5px; color:#cbd5e1;">Chime Tone (Price Alert)</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-hn-price-alert-chime" ${hnVis.priceAlertChimeEnabled ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Price Alert Spoken Phrase</label>
+                      <div style="display:flex; gap:6px; align-items:center;">
+                        <input type="text" class="vest-ed-input" id="vest-pf-hn-price-alert-template" value="${escapeHtml(hnVis.priceAlertTemplate)}" placeholder="{platform} - {instrument} - Price approached" maxlength="160" style="flex:1;" />
+                        <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-price-alert-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test Alert</button>
+                      </div>
+                      <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Tokens: <code>{platform}</code>, <code>{instrument}</code>, <code>{price}</code>, <code>{label}</code>, <code>{pnl}</code>, <code>{side}</code></div>
+                    </div>
+
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Approach Distance (ticks, 0 = exact touch)</label>
+                        <input type="number" class="vest-ed-input" id="vest-pf-hn-price-alert-ticks" min="0" max="100" step="1" value="${hnVis.priceAlertApproachTicks}" />
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Re-arm Mode</label>
+                        <select class="vest-ed-select" id="vest-pf-hn-price-alert-rearm">
+                          <option value="0" ${hnVis.priceAlertRearmSeconds === 0 ? 'selected' : ''}>One-shot (manual re-arm)</option>
+                          <option value="30" ${hnVis.priceAlertRearmSeconds === 30 ? 'selected' : ''}>Auto re-arm after 30s</option>
+                          <option value="60" ${hnVis.priceAlertRearmSeconds === 60 ? 'selected' : ''}>Auto re-arm after 60s</option>
+                          <option value="300" ${hnVis.priceAlertRearmSeconds === 300 ? 'selected' : ''}>Auto re-arm after 5m</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Alert Line Color</label>
+                        <div style="display:flex; align-items:center; gap:8px;">
+                          <input type="color" id="vest-pf-hn-price-alert-color" value="${escapeHtml(hnVis.priceAlertColor)}" style="width:36px; height:28px; border:1px solid #f59e0b; border-radius:6px; background:#0b0e14; cursor:pointer; padding:2px;" />
+                          <span id="vest-pf-hn-price-alert-color-val" style="font-size:11px; color:#fcd34d; font-family:monospace;">${escapeHtml(hnVis.priceAlertColor)}</span>
+                        </div>
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Alert Line Style</label>
+                        <select class="vest-ed-select" id="vest-pf-hn-price-alert-style">
+                          <option value="solid" ${hnVis.priceAlertLineStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
+                          <option value="dashed" ${hnVis.priceAlertLineStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
+                          <option value="dotted" ${hnVis.priceAlertLineStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <!-- Quick Add & Manage Active Chart Alerts -->
+                    <div style="padding:8px 10px; border-radius:7px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.07); display:flex; flex-direction:column; gap:7px;">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                        <span style="font-size:11px; font-weight:700; color:#e2e8f0;">Active ${escapeHtml(venueVisualsName)} Price Alerts (${firmPriceAlerts.length})</span>
+                        ${firmPriceAlerts.length ? `
+                          <div style="display:flex; gap:5px;">
+                            ${triggeredCount ? `<button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-clear-triggered-alerts-btn" style="padding:2px 7px; font-size:10px;">Clear Triggered (${triggeredCount})</button>` : ''}
+                            <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-clear-all-alerts-btn" style="padding:2px 7px; font-size:10px; color:#fca5a5;">Clear All</button>
+                          </div>
+                        ` : ''}
+                      </div>
+                      <div style="display:grid; grid-template-columns:82px 105px 1fr auto; gap:6px; align-items:center;">
+                        <input type="text" class="vest-ed-input" id="vest-pf-hn-add-alert-symbol" value="${escapeHtml(defaultAddSym)}" placeholder="Symbol" maxlength="20" style="padding:5px 7px; font-size:11.5px;" />
+                        <input type="number" class="vest-ed-input" id="vest-pf-hn-add-alert-price" step="any" placeholder="Price" style="padding:5px 7px; font-size:11.5px;" />
+                        <input type="text" class="vest-ed-input" id="vest-pf-hn-add-alert-label" placeholder="Optional label" maxlength="48" style="padding:5px 7px; font-size:11.5px;" />
+                        <button type="button" class="vest-tvs-btn vest-tvs-btn-primary" id="vest-pf-hn-add-alert-btn" style="padding:5px 10px; font-size:11px; white-space:nowrap;">+ Add</button>
+                      </div>
+                      <div style="display:flex; flex-direction:column; gap:5px; max-height:150px; overflow-y:auto;">
+                        ${alertsListHtml}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Spoken Alert Voice (SL / TP &amp; Chart Alerts)</label>
+                    <select class="vest-ed-select" id="vest-pf-hn-alert-voice-uri">
+                      ${cortexVoiceOptionsMarkup(alertVoices, hnVis.tradeAlertVoiceURI)}
+                    </select>
+                  </div>
+                </div>
+                  `;
+                })()}
               </div>
             </div>
         ` : '';
@@ -12432,17 +13204,27 @@
           targetIndicatorToScroll = null;
         }, 120);
       }
-      if (activeTab === 'alertsvoice' && typeof window.speechSynthesis !== 'undefined') {
+      if ((activeTab === 'alertsvoice' || activeTab === 'perpfirms') && typeof window.speechSynthesis !== 'undefined') {
         voicesChangedHandler = () => {
-          const select = overlay.querySelector('#vest-ci-alert-voice');
-          if (!select || !overlay.isConnected) return;
-          const preferred = select.value || normalizeCortexIndicatorConfig(draftSettings.cortexIndicator).signalAlertVoiceURI;
           const voices = window.speechSynthesis.getVoices();
-          select.innerHTML = cortexVoiceOptionsMarkup(voices, preferred);
-          select.value = preferred === CORTEX_IRISH_VOICE_PRESET || voices.some(voice => voice.voiceURI === preferred) ? preferred : '';
-          const status = overlay.querySelector('#vest-ci-alert-voice-status');
-          if (status && !findCortexIrishVoice(voices)) {
-            status.textContent = 'This browser has not supplied an en-IE voice. Choose another browser voice or check again after browser voices finish loading.';
+          const select = overlay.querySelector('#vest-ci-alert-voice');
+          if (select && overlay.isConnected) {
+            const preferred = select.value || normalizeCortexIndicatorConfig(draftSettings.cortexIndicator).signalAlertVoiceURI;
+            select.innerHTML = cortexVoiceOptionsMarkup(voices, preferred);
+            select.value = preferred === CORTEX_IRISH_VOICE_PRESET || voices.some(voice => voice.voiceURI === preferred) ? preferred : '';
+            const status = overlay.querySelector('#vest-ci-alert-voice-status');
+            if (status && !findCortexIrishVoice(voices)) {
+              status.textContent = 'This browser has not supplied an en-IE voice. Choose another browser voice or check again after browser voices finish loading.';
+            }
+          }
+          const hnVoiceSelect = overlay.querySelector('#vest-pf-hn-alert-voice-uri');
+          if (hnVoiceSelect && overlay.isConnected) {
+            const curFirmId = overlay.querySelector('#vest-pf-current-id')?.value;
+            const curFirm = (draftSettings.perpFirms || []).find(f => f.id === curFirmId);
+            const curVis = normalizeHypernovaVisualsConfig((curFirm && (curFirm.chartVisuals || curFirm.hypernovaVisuals)) || {});
+            const preferred = hnVoiceSelect.value || curVis.tradeAlertVoiceURI;
+            hnVoiceSelect.innerHTML = cortexVoiceOptionsMarkup(voices, preferred);
+            hnVoiceSelect.value = preferred === CORTEX_IRISH_VOICE_PRESET || voices.some(voice => voice.voiceURI === preferred) ? preferred : '';
           }
         };
         window.speechSynthesis.addEventListener('voiceschanged', voicesChangedHandler);
@@ -12530,6 +13312,22 @@
           const hnBreachTradeShowLabel = overlay.querySelector('#vest-pf-hn-breach-trade-show-label');
           const hnBreachTradeShowPrice = overlay.querySelector('#vest-pf-hn-breach-trade-show-price');
           const hnBreachTradeBoxDashed = overlay.querySelector('#vest-pf-hn-breach-trade-box-dashed');
+          const hnTradeAlertsEnabled = overlay.querySelector('#vest-pf-hn-trade-alerts-enabled');
+          const hnStopOutAlert = overlay.querySelector('#vest-pf-hn-stopout-alert');
+          const hnTpAlert = overlay.querySelector('#vest-pf-hn-tp-alert');
+          const hnTradeAlertVoice = overlay.querySelector('#vest-pf-hn-trade-alert-voice');
+          const hnTradeAlertChime = overlay.querySelector('#vest-pf-hn-trade-alert-chime');
+          const hnStopOutTemplate = overlay.querySelector('#vest-pf-hn-stopout-template');
+          const hnTpTemplate = overlay.querySelector('#vest-pf-hn-tp-template');
+          const hnAlertVoiceURI = overlay.querySelector('#vest-pf-hn-alert-voice-uri');
+          const hnPriceAlertsEnabled = overlay.querySelector('#vest-pf-hn-price-alerts-enabled');
+          const hnPriceAlertVoice = overlay.querySelector('#vest-pf-hn-price-alert-voice');
+          const hnPriceAlertChime = overlay.querySelector('#vest-pf-hn-price-alert-chime');
+          const hnPriceAlertTemplate = overlay.querySelector('#vest-pf-hn-price-alert-template');
+          const hnPriceAlertTicks = overlay.querySelector('#vest-pf-hn-price-alert-ticks');
+          const hnPriceAlertRearm = overlay.querySelector('#vest-pf-hn-price-alert-rearm');
+          const hnPriceAlertColor = overlay.querySelector('#vest-pf-hn-price-alert-color');
+          const hnPriceAlertStyle = overlay.querySelector('#vest-pf-hn-price-alert-style');
           const nextVisuals = normalizeHypernovaVisualsConfig({
             ...prevHn,
             enabled: Boolean(hnEn.checked),
@@ -12568,7 +13366,23 @@
             breachTradeLabelAlign: hnBreachTradeAlign ? hnBreachTradeAlign.value : prevHn.breachTradeLabelAlign,
             breachTradeShowLabel: hnBreachTradeShowLabel ? Boolean(hnBreachTradeShowLabel.checked) : prevHn.breachTradeShowLabel,
             breachTradeShowPrice: hnBreachTradeShowPrice ? Boolean(hnBreachTradeShowPrice.checked) : prevHn.breachTradeShowPrice,
-            breachTradeBoxDashedOutline: hnBreachTradeBoxDashed ? Boolean(hnBreachTradeBoxDashed.checked) : prevHn.breachTradeBoxDashedOutline
+            breachTradeBoxDashedOutline: hnBreachTradeBoxDashed ? Boolean(hnBreachTradeBoxDashed.checked) : prevHn.breachTradeBoxDashedOutline,
+            tradeAlertsEnabled: hnTradeAlertsEnabled ? Boolean(hnTradeAlertsEnabled.checked) : prevHn.tradeAlertsEnabled,
+            stopOutAlertEnabled: hnStopOutAlert ? Boolean(hnStopOutAlert.checked) : prevHn.stopOutAlertEnabled,
+            profitTargetAlertEnabled: hnTpAlert ? Boolean(hnTpAlert.checked) : prevHn.profitTargetAlertEnabled,
+            tradeAlertVoiceEnabled: hnTradeAlertVoice ? Boolean(hnTradeAlertVoice.checked) : prevHn.tradeAlertVoiceEnabled,
+            tradeAlertChimeEnabled: hnTradeAlertChime ? Boolean(hnTradeAlertChime.checked) : prevHn.tradeAlertChimeEnabled,
+            stopOutAlertTemplate: hnStopOutTemplate ? hnStopOutTemplate.value : prevHn.stopOutAlertTemplate,
+            profitTargetAlertTemplate: hnTpTemplate ? hnTpTemplate.value : prevHn.profitTargetAlertTemplate,
+            tradeAlertVoiceURI: hnAlertVoiceURI ? hnAlertVoiceURI.value : prevHn.tradeAlertVoiceURI,
+            priceAlertsEnabled: hnPriceAlertsEnabled ? Boolean(hnPriceAlertsEnabled.checked) : prevHn.priceAlertsEnabled,
+            priceAlertVoiceEnabled: hnPriceAlertVoice ? Boolean(hnPriceAlertVoice.checked) : prevHn.priceAlertVoiceEnabled,
+            priceAlertChimeEnabled: hnPriceAlertChime ? Boolean(hnPriceAlertChime.checked) : prevHn.priceAlertChimeEnabled,
+            priceAlertTemplate: hnPriceAlertTemplate ? hnPriceAlertTemplate.value : prevHn.priceAlertTemplate,
+            priceAlertApproachTicks: hnPriceAlertTicks ? Number(hnPriceAlertTicks.value) : prevHn.priceAlertApproachTicks,
+            priceAlertRearmSeconds: hnPriceAlertRearm ? Number(hnPriceAlertRearm.value) : prevHn.priceAlertRearmSeconds,
+            priceAlertColor: hnPriceAlertColor ? hnPriceAlertColor.value : prevHn.priceAlertColor,
+            priceAlertLineStyle: hnPriceAlertStyle ? hnPriceAlertStyle.value : prevHn.priceAlertLineStyle
           });
           firm.chartVisuals = nextVisuals;
           if (firm.id === 'hypernova') {
@@ -13244,10 +14058,12 @@
       }
       pendingSettingsUpdate = null;
       const liveTrailRecords = normalizeAutoTrailRecords(settings.autoTrailRecords);
+      const liveChartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);
       settings = {
         ...settings,
         ...draftSettings,
         autoTrailRecords: liveTrailRecords,
+        chartPriceAlerts: liveChartPriceAlerts,
         sidebarState: mergeSidebarState(draftSettings.sidebarState, settings.sidebarState),
         lastChartSettings: mergeLastChartSettings(draftSettings.lastChartSettings, settings.lastChartSettings)
       };
@@ -14588,7 +15404,156 @@
             });
           }
 
+          const hnTradeAlertsToggle = detailCard.querySelector('#vest-pf-hn-trade-alerts-enabled');
+          const hnTradeAlertsGrid = detailCard.querySelector('#vest-pf-hn-trade-alerts-grid');
+          if (hnTradeAlertsToggle && hnTradeAlertsGrid) {
+            hnTradeAlertsToggle.addEventListener('change', () => {
+              hnTradeAlertsGrid.style.opacity = hnTradeAlertsToggle.checked ? '1' : '0.45';
+              hnTradeAlertsGrid.style.pointerEvents = hnTradeAlertsToggle.checked ? 'auto' : 'none';
+            });
+          }
+
+          const hnPriceAlertsToggle = detailCard.querySelector('#vest-pf-hn-price-alerts-enabled');
+          const hnPriceAlertsGrid = detailCard.querySelector('#vest-pf-hn-price-alerts-grid');
+          if (hnPriceAlertsToggle && hnPriceAlertsGrid) {
+            hnPriceAlertsToggle.addEventListener('change', () => {
+              hnPriceAlertsGrid.style.opacity = hnPriceAlertsToggle.checked ? '1' : '0.45';
+              hnPriceAlertsGrid.style.pointerEvents = hnPriceAlertsToggle.checked ? 'auto' : 'none';
+            });
+          }
+
+          const hnPriceAlertColorInput = detailCard.querySelector('#vest-pf-hn-price-alert-color');
+          const hnPriceAlertColorVal = detailCard.querySelector('#vest-pf-hn-price-alert-color-val');
+          if (hnPriceAlertColorInput && hnPriceAlertColorVal) {
+            hnPriceAlertColorInput.addEventListener('input', () => {
+              hnPriceAlertColorVal.textContent = hnPriceAlertColorInput.value;
+            });
+          }
+
+          const refreshPerpFirmsDetailCard = () => {
+            syncCurrentFirmToDraft();
+            const rightPane = overlay.querySelector('#vest-tvs-right-pane');
+            const scrollTop = rightPane ? rightPane.scrollTop : 0;
+            if (rightPane) {
+              rightPane.innerHTML = renderPerpFirmsHtml();
+              bindPerpFirmsListeners();
+              rightPane.scrollTop = scrollTop;
+            }
+          };
+
+          const runAlertPreview = (kind, templateSelector, chimeSelector, voiceSelector) => {
+            syncCurrentFirmToDraft();
+            broadcastLiveSessionDraft();
+            markUserInteractionForAudio({ isTrusted: true });
+            const curFirmId = detailCard.querySelector('#vest-pf-current-id')?.value || selectedFirmId;
+            const curFirm = (draftSettings.perpFirms || []).find(f => f.id === curFirmId);
+            const platformLabel = (curFirm && curFirm.name) || 'Hypernova';
+            const sampleInstrument = formatHypernovaAlertInstrumentForSpeech(currentInstrument || 'BTC');
+            const tplVal = detailCard.querySelector(templateSelector)?.value || '';
+            const phrase = formatHypernovaAlertPhrase(tplVal, {
+              platform: platformLabel,
+              instrument: sampleInstrument,
+              price: currentPrice ? String(currentPrice).replace(/[^0-9.]/g, '') : '100000',
+              pnl: kind === 'profit_target' ? '+$250.00' : '-$100.00',
+              side: 'Long',
+              label: 'Key Level'
+            });
+            const voiceUri = detailCard.querySelector('#vest-pf-hn-alert-voice-uri')?.value || '';
+            if (detailCard.querySelector(chimeSelector)?.checked !== false) {
+              playHypernovaTradeAlertChime(kind);
+            }
+            if (detailCard.querySelector(voiceSelector)?.checked !== false && phrase) {
+              speakCortexVoicePhrase(phrase, voiceUri);
+            }
+            showToast(`🔊 Preview: ${phrase}`);
+          };
+
+          detailCard.querySelector('#vest-pf-hn-test-stopout-btn')?.addEventListener('click', () => {
+            runAlertPreview('stop_out', '#vest-pf-hn-stopout-template', '#vest-pf-hn-trade-alert-chime', '#vest-pf-hn-trade-alert-voice');
+          });
+          detailCard.querySelector('#vest-pf-hn-test-tp-btn')?.addEventListener('click', () => {
+            runAlertPreview('profit_target', '#vest-pf-hn-tp-template', '#vest-pf-hn-trade-alert-chime', '#vest-pf-hn-trade-alert-voice');
+          });
+          detailCard.querySelector('#vest-pf-hn-test-price-alert-btn')?.addEventListener('click', () => {
+            runAlertPreview('price_alert', '#vest-pf-hn-price-alert-template', '#vest-pf-hn-price-alert-chime', '#vest-pf-hn-price-alert-voice');
+          });
+
+          detailCard.querySelector('#vest-pf-hn-add-alert-btn')?.addEventListener('click', () => {
+            const curFirmId = detailCard.querySelector('#vest-pf-current-id')?.value || selectedFirmId || 'hypernova';
+            const symRaw = detailCard.querySelector('#vest-pf-hn-add-alert-symbol')?.value || currentInstrument || '';
+            const sym = normalizeHypernovaBaseSymbol(symRaw);
+            const priceNum = Number(detailCard.querySelector('#vest-pf-hn-add-alert-price')?.value);
+            const labelVal = String(detailCard.querySelector('#vest-pf-hn-add-alert-label')?.value || '').trim().slice(0, 64);
+            if (!sym || !Number.isFinite(priceNum) || priceNum <= 0) {
+              showToast('Enter a valid symbol and positive price to add a chart alert.');
+              return;
+            }
+            const curFirm = (draftSettings.perpFirms || []).find(f => f.id === curFirmId);
+            const vis = normalizeHypernovaVisualsConfig((curFirm && (curFirm.chartVisuals || curFirm.hypernovaVisuals)) || {});
+            const list = normalizeChartPriceAlerts(settings.chartPriceAlerts);
+            list.push({
+              id: `pa_${curFirmId}_${sym}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              firmId: curFirmId,
+              symbol: sym,
+              displaySymbol: symRaw.trim().toUpperCase() || sym,
+              price: priceNum,
+              label: labelVal,
+              color: vis.priceAlertColor,
+              enabled: true,
+              triggered: false,
+              triggeredAt: 0,
+              createdAt: Date.now()
+            });
+            settings.chartPriceAlerts = normalizeChartPriceAlerts(list);
+            draftSettings.chartPriceAlerts = settings.chartPriceAlerts;
+            safeStorageSet({ settings });
+            notifyMainWorldConfig();
+            showToast(`🔔 Alert added for ${sym} at $${priceNum}`);
+            refreshPerpFirmsDetailCard();
+          });
+
+          detailCard.querySelectorAll('[data-pa-action][data-pa-id]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const action = btn.dataset.paAction;
+              const targetId = btn.dataset.paId;
+              const list = normalizeChartPriceAlerts(settings.chartPriceAlerts);
+              const idx = list.findIndex(a => a.id === targetId);
+              if (idx === -1) return;
+              if (action === 'delete') {
+                list.splice(idx, 1);
+              } else if (action === 'rearm') {
+                list[idx] = { ...list[idx], triggered: false, triggeredAt: 0, enabled: true };
+              } else if (action === 'toggle') {
+                list[idx] = { ...list[idx], enabled: !list[idx].enabled };
+              }
+              settings.chartPriceAlerts = normalizeChartPriceAlerts(list);
+              draftSettings.chartPriceAlerts = settings.chartPriceAlerts;
+              safeStorageSet({ settings });
+              notifyMainWorldConfig();
+              refreshPerpFirmsDetailCard();
+            });
+          });
+
+          detailCard.querySelector('#vest-pf-hn-clear-triggered-alerts-btn')?.addEventListener('click', () => {
+            const curFirmId = detailCard.querySelector('#vest-pf-current-id')?.value || selectedFirmId;
+            settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts).filter(a => !(a.firmId === curFirmId && a.triggered));
+            draftSettings.chartPriceAlerts = settings.chartPriceAlerts;
+            safeStorageSet({ settings });
+            notifyMainWorldConfig();
+            refreshPerpFirmsDetailCard();
+          });
+
+          detailCard.querySelector('#vest-pf-hn-clear-all-alerts-btn')?.addEventListener('click', () => {
+            const curFirmId = detailCard.querySelector('#vest-pf-current-id')?.value || selectedFirmId;
+            settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts).filter(a => a.firmId !== curFirmId);
+            draftSettings.chartPriceAlerts = settings.chartPriceAlerts;
+            safeStorageSet({ settings });
+            notifyMainWorldConfig();
+            refreshPerpFirmsDetailCard();
+          });
+
           detailCard.querySelectorAll('input, select, textarea').forEach(el => {
+            if (el.id && el.id.startsWith('vest-pf-hn-add-alert-')) return;
             el.addEventListener('change', () => {
               syncCurrentFirmToDraft();
               if (el.id && el.id.startsWith('vest-pf-hn-')) {
@@ -22481,6 +23446,7 @@ if (activeTab === 'diagnostics') {
           marketStructure: normalizeMarketStructureConfig(data.settings.marketStructure),
           autoTrail: normalizeAutoTrailConfig(data.settings.autoTrail),
           autoTrailRecords: normalizeAutoTrailRecords(data.settings.autoTrailRecords),
+          chartPriceAlerts: normalizeChartPriceAlerts(data.settings.chartPriceAlerts),
           diagnosticsBox: normalizeDiagnosticsBoxConfig(data.settings.diagnosticsBox),
           accountsRiskBox: normalizeAccountsRiskBoxConfig(data.settings.accountsRiskBox),
           debugMode: Boolean(data.settings.debugMode),
@@ -22507,6 +23473,7 @@ if (activeTab === 'diagnostics') {
         settings.cortexIndicator = normalizeCortexIndicatorConfig(settings.cortexIndicator);
         settings.autoTrail = normalizeAutoTrailConfig(settings.autoTrail);
         settings.autoTrailRecords = normalizeAutoTrailRecords(settings.autoTrailRecords);
+        settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);
         settings.diagnosticsBox = normalizeDiagnosticsBoxConfig(settings.diagnosticsBox);
         settings.accountsRiskBox = normalizeAccountsRiskBoxConfig(settings.accountsRiskBox);
         settings.debugMode = Boolean(settings.debugMode);
