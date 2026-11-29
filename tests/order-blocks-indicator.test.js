@@ -52,7 +52,7 @@ const expectedControls = [
   '#vest-ob-rr-ratio',
   '#vest-ob-voice-alert',
   '#vest-ob-chime-alert',
-  '#vest-ob-voice-uri',
+  '#vest-ob-open-voice-settings-btn',
   '#vest-ob-test-voice-btn',
   '#vest-ob-reset-defaults-btn',
   '#vest-ob-show-stats-box',

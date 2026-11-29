@@ -1,6 +1,23 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.167`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.168`) are documented in this file.
+
+---
+
+## [v1.1.168] — 2026-11-29
+
+### 🔊 Unified Global Cortex Voice Across All Spoken Alerts
+- **Single Authoritative Voice Engine (`content/content-isolated.js`)**:
+  - Added `getGlobalCortexAlertVoiceURI()` and `getGlobalCortexAlertVoiceLabel()`, and defaulted `speakCortexVoicePhrase()` to use the single global voice selected under **Settings → Alerts & Voice Settings** (`cortexIndicator.signalAlertVoiceURI`).
+  - Routed **every** spoken alert and preview button across Trading Cortex through the global Cortex Voice setting:
+    - **Cortex Indicator** (forming & confirmed signal voice alerts)
+    - **Hypernova / My Funded Perpetuals / Kalshi Pro** (Stop Loss Hit, Profit Target Hit, and On-Chart Price Alerts + Test SL / Test TP / Test Alert buttons)
+    - **Order Blocks** (Bullish/Bearish Mitigation voice alerts + Test Alert button)
+    - **Range Detector** (Range detected voice alerts)
+  - Removed duplicate per-feature voice dropdowns from Hypernova Settings and Order Blocks Settings, replacing them (and updating Range Detector) with a live indicator showing the active global Cortex Voice and a 1-click **Alerts & Voice Settings →** jump button.
+  - Updated **Alerts & Voice Settings** copy to clarify that the selected **Global Spoken Alert Voice** controls all audible voice alerts across Trading Cortex.
+- **Tests (`tests/hypernova-chart-visuals.test.js`, `tests/order-blocks-indicator.test.js`)**:
+  - Added VM & structural assertions verifying global voice routing, Irish preset pitch handling, and removal of duplicate per-feature voice selectors.
 
 ---
 

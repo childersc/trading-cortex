@@ -3715,15 +3715,39 @@
     ].join('');
   }
 
+  function getGlobalCortexAlertVoiceURI(sourceSettings = settings) {
+    try {
+      const ci = normalizeCortexIndicatorConfig((sourceSettings && sourceSettings.cortexIndicator) || (settings && settings.cortexIndicator) || {});
+      return typeof ci.signalAlertVoiceURI === 'string' ? ci.signalAlertVoiceURI : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function getGlobalCortexAlertVoiceLabel(sourceSettings = settings) {
+    const uri = getGlobalCortexAlertVoiceURI(sourceSettings);
+    const voices = (typeof window !== 'undefined' && window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function')
+      ? window.speechSynthesis.getVoices()
+      : [];
+    if (!uri) return 'System default voice';
+    if (uri === CORTEX_IRISH_VOICE_PRESET) {
+      const irish = findCortexIrishVoice(voices);
+      return irish ? `Irish English voice (${irish.name})` : 'Irish English voice';
+    }
+    const matched = voices.find(v => v && v.voiceURI === uri);
+    return matched ? `${matched.name}${matched.lang ? ` (${matched.lang})` : ''}` : uri;
+  }
+
   function speakCortexVoicePhrase(text, voiceURI) {
     try {
       if (typeof window === 'undefined' || typeof window.speechSynthesis === 'undefined' || typeof SpeechSynthesisUtterance === 'undefined') return false;
+      const effectiveVoiceURI = (voiceURI === undefined || voiceURI === null) ? getGlobalCortexAlertVoiceURI() : voiceURI;
       const utterance = new SpeechSynthesisUtterance(text);
       const voices = window.speechSynthesis.getVoices();
-      const isIrishPreset = voiceURI === CORTEX_IRISH_VOICE_PRESET;
+      const isIrishPreset = effectiveVoiceURI === CORTEX_IRISH_VOICE_PRESET;
       const voice = isIrishPreset
         ? findCortexIrishVoice(voices)
-        : voices.find(item => item.voiceURI === voiceURI) || voices.find(item => item.default) || voices[0];
+        : voices.find(item => item.voiceURI === effectiveVoiceURI) || voices.find(item => item.default) || voices[0];
       if (isIrishPreset && !voice) return false;
       if (voice) utterance.voice = voice;
       utterance.rate = 1;
@@ -3751,7 +3775,7 @@
 
     speakCortexVoicePhrase(confirmed
       ? (message.side === 'long' ? 'Buy Now' : 'Sell Now')
-      : `${message.side === 'long' ? 'Buy' : 'Sell'} signal forming`, ci.signalAlertVoiceURI);
+      : `${message.side === 'long' ? 'Buy' : 'Sell'} signal forming`, getGlobalCortexAlertVoiceURI());
   }
 
   let sharedCortexAudioContext = null;
@@ -4174,7 +4198,7 @@
       playHypernovaTradeAlertChime(outcome);
     }
     if (visCfg.tradeAlertVoiceEnabled !== false && phrase) {
-      speakCortexVoicePhrase(phrase, visCfg.tradeAlertVoiceURI);
+      speakCortexVoicePhrase(phrase, getGlobalCortexAlertVoiceURI());
     }
     showToast(`${outcome === 'profit_target' ? '🎯' : '🛑'} ${phrase}`);
   }
@@ -4283,7 +4307,7 @@
       playHypernovaTradeAlertChime('price_alert');
     }
     if (visCfg.priceAlertVoiceEnabled !== false && phrase) {
-      speakCortexVoicePhrase(phrase, visCfg.tradeAlertVoiceURI);
+      speakCortexVoicePhrase(phrase, getGlobalCortexAlertVoiceURI());
     }
     const labelSuffix = alertObj.label ? ` (${alertObj.label})` : '';
     showToast(`🔔 ${phrase}${priceStr ? ` · $${priceStr}` : ''}${labelSuffix}`);
@@ -4308,7 +4332,7 @@
       const phrase = payload.side === 'long'
         ? 'Bullish Order Block Mitigated. Enter Long.'
         : 'Bearish Order Block Mitigated. Enter Short.';
-      speakCortexVoicePhrase(phrase, obConfig.voiceURI);
+      speakCortexVoicePhrase(phrase, getGlobalCortexAlertVoiceURI());
     }
   }
 
@@ -10074,9 +10098,7 @@
 
                 <!-- Audible Trade Outcome & On-Chart Price Alerts -->
                 ${(() => {
-                  const alertVoices = (typeof window !== 'undefined' && window.speechSynthesis && typeof window.speechSynthesis.getVoices === 'function')
-                    ? window.speechSynthesis.getVoices()
-                    : [];
+                  const activeVoiceLabel = getGlobalCortexAlertVoiceLabel(draftSettings);
                   const firmPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts).filter(a => a.firmId === firm.id);
                   const defaultAddSym = normalizeHypernovaBaseSymbol(currentInstrument || '') || 'BTC';
                   const triggeredCount = firmPriceAlerts.filter(a => a.triggered).length;
@@ -10268,11 +10290,11 @@
                     </div>
                   </div>
 
-                  <div class="vest-ed-field" style="margin:0;">
-                    <label class="vest-ed-label">Spoken Alert Voice (SL / TP &amp; Chart Alerts)</label>
-                    <select class="vest-ed-select" id="vest-pf-hn-alert-voice-uri">
-                      ${cortexVoiceOptionsMarkup(alertVoices, hnVis.tradeAlertVoiceURI)}
-                    </select>
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:7px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.07);">
+                    <div style="font-size:11px; color:#cbd5e1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                      🔊 Uses global Cortex Voice: <strong style="color:#fcd34d;">${escapeHtml(activeVoiceLabel)}</strong>
+                    </div>
+                    <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-open-voice-settings-btn" style="padding:4px 9px; font-size:10.5px; white-space:nowrap;">Alerts &amp; Voice Settings →</button>
                   </div>
                 </div>
                   `;
@@ -10783,7 +10805,7 @@
         const voiceOptions = cortexVoiceOptionsMarkup(voices, cfg.signalAlertVoiceURI);
         return `
           <div class="vest-tvs-section-title">ALERTS &amp; VOICE SETTINGS</div>
-          <p style="font-size:12px;color:#a1a1aa;line-height:1.55;margin:0 0 14px;">Voice alerts follow the Cortex Indicator. A forming alert speaks at most once per candle, even if the signal appears late or changes during that candle. A confirmed signal speaks “Buy Now” or “Sell Now” after the candle closes.</p>
+          <p style="font-size:12px;color:#a1a1aa;line-height:1.55;margin:0 0 14px;">Configure the global spoken alert voice used across all Trading Cortex audible alerts (Cortex Indicator signals, Hypernova / Perp Firm Stop Loss &amp; Profit Target hits, On-Chart Price Alerts, Order Blocks, and Range Detector).</p>
           <div class="vest-tvs-toggle-box">
             <div class="vest-tvs-toggle-info"><div class="vest-tvs-toggle-title">Alert when a signal first forms</div><div class="vest-tvs-toggle-desc">Speaks “Buy signal forming” or “Sell signal forming” once per bar.</div></div>
             <label class="vest-tvs-switch"><input type="checkbox" id="vest-ci-forming-voice-alert" ${cfg.formingSignalVoiceAlert ? 'checked' : ''} /><span class="vest-tvs-switch-slider"></span></label>
@@ -10793,12 +10815,12 @@
             <label class="vest-tvs-switch"><input type="checkbox" id="vest-ci-confirmed-voice-alert" ${cfg.confirmedSignalVoiceAlert ? 'checked' : ''} /><span class="vest-tvs-switch-slider"></span></label>
           </div>
           <div style="margin-top:16px;padding:14px;border:1px solid #272d38;border-radius:8px;background:#11151d;">
-            <label for="vest-ci-alert-voice" style="display:block;font-size:12px;color:#e4e4e7;margin-bottom:8px;">Spoken alert voice</label>
+            <label for="vest-ci-alert-voice" style="display:block;font-size:12px;font-weight:600;color:#e4e4e7;margin-bottom:8px;">Global Spoken Alert Voice (Used For All Cortex Voice Alerts)</label>
             <div style="display:flex;gap:8px;align-items:center;">
               <select id="vest-ci-alert-voice" style="flex:1;min-width:0;padding:9px;border-radius:6px;background:#0b0e14;color:#e4e4e7;border:1px solid #343a46;">${voiceOptions}</select>
               <button type="button" class="vest-tvs-action-btn" id="vest-ci-test-alert-voice">Test voice</button>
             </div>
-            <div id="vest-ci-alert-voice-status" role="status" style="margin-top:9px;font-size:11px;color:#94a3b8;">Choose Irish English to use an en-IE voice supplied by your browser. Browser voices do not expose gender, so use Test voice to check how it sounds.</div>
+            <div id="vest-ci-alert-voice-status" role="status" style="margin-top:9px;font-size:11px;color:#94a3b8;">Applies globally to Cortex Indicator, Hypernova / Perp Firm SL &amp; TP outcomes, On-Chart Price Alerts, Order Blocks, and Range Detector. Choose Irish English to use an en-IE voice supplied by your browser.</div>
           </div>
         `;
       }
@@ -12354,6 +12376,12 @@
                 <span>Blue Glowing Halo Effect</span>
               </label>
             </div>
+            <div style="grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:6px;background:#0b0e14;border:1px solid #343a46;">
+              <div style="font-size:11.5px;color:#cbd5e1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                🔊 Uses global Cortex Voice: <strong style="color:#38bdf8;">${escapeHtml(getGlobalCortexAlertVoiceLabel(draftSettings))}</strong>
+              </div>
+              <button type="button" class="vest-tvs-action-btn" id="vest-rd-open-voice-settings-btn" style="padding:4px 10px;font-size:11px;white-space:nowrap;">Alerts &amp; Voice Settings →</button>
+            </div>
             <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;gap:10px;margin-top:10px;">
               <button type="button" class="vest-tvs-action-btn" id="vest-rd-reset-pos-btn" style="padding:6px 12px;font-size:11px;">Reset Box Position</button>
               <button type="button" class="vest-tvs-action-btn" id="vest-rd-reset-defaults-btn" style="padding:6px 12px;font-size:11px;">Reset Defaults</button>
@@ -12625,15 +12653,18 @@
                 <span>Synthesized Web Audio ascending/descending chime</span>
               </label>
             </div>
-            <label for="vest-ob-voice-uri" style="display:block;font-size:12px;color:#e4e4e7;margin-bottom:6px;">Alert Voice</label>
-            <div style="display:flex;gap:8px;">
-              <select id="vest-ob-voice-uri" style="flex:1;padding:8px;border-radius:6px;background:#0b0e14;color:#e4e4e7;border:1px solid #343a46;">
-                <option value="">Browser Default Voice</option>
-                ${voices.map(v => `<option value="${escapeHtml(v.voiceURI)}" ${ob.voiceURI === v.voiceURI ? 'selected' : ''}>${escapeHtml(v.name)}${v.lang ? ` (${v.lang})` : ''}</option>`).join('')}
-              </select>
-              <button type="button" class="vest-tvs-action-btn" id="vest-ob-test-voice-btn" style="height:35px;padding:0 12px;font-size:11px;">
-                Test Alert
-              </button>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:6px;background:#0b0e14;border:1px solid #343a46;">
+              <div style="font-size:11.5px;color:#cbd5e1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                🔊 Uses global Cortex Voice: <strong style="color:#38bdf8;">${escapeHtml(getGlobalCortexAlertVoiceLabel(draftSettings))}</strong>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button type="button" class="vest-tvs-action-btn" id="vest-ob-open-voice-settings-btn" style="height:30px;padding:0 10px;font-size:11px;">
+                  Alerts &amp; Voice Settings →
+                </button>
+                <button type="button" class="vest-tvs-action-btn" id="vest-ob-test-voice-btn" style="height:30px;padding:0 12px;font-size:11px;">
+                  Test Alert
+                </button>
+              </div>
             </div>
           </div>
         `;
@@ -13204,27 +13235,17 @@
           targetIndicatorToScroll = null;
         }, 120);
       }
-      if ((activeTab === 'alertsvoice' || activeTab === 'perpfirms') && typeof window.speechSynthesis !== 'undefined') {
+      if (activeTab === 'alertsvoice' && typeof window.speechSynthesis !== 'undefined') {
         voicesChangedHandler = () => {
-          const voices = window.speechSynthesis.getVoices();
           const select = overlay.querySelector('#vest-ci-alert-voice');
-          if (select && overlay.isConnected) {
-            const preferred = select.value || normalizeCortexIndicatorConfig(draftSettings.cortexIndicator).signalAlertVoiceURI;
-            select.innerHTML = cortexVoiceOptionsMarkup(voices, preferred);
-            select.value = preferred === CORTEX_IRISH_VOICE_PRESET || voices.some(voice => voice.voiceURI === preferred) ? preferred : '';
-            const status = overlay.querySelector('#vest-ci-alert-voice-status');
-            if (status && !findCortexIrishVoice(voices)) {
-              status.textContent = 'This browser has not supplied an en-IE voice. Choose another browser voice or check again after browser voices finish loading.';
-            }
-          }
-          const hnVoiceSelect = overlay.querySelector('#vest-pf-hn-alert-voice-uri');
-          if (hnVoiceSelect && overlay.isConnected) {
-            const curFirmId = overlay.querySelector('#vest-pf-current-id')?.value;
-            const curFirm = (draftSettings.perpFirms || []).find(f => f.id === curFirmId);
-            const curVis = normalizeHypernovaVisualsConfig((curFirm && (curFirm.chartVisuals || curFirm.hypernovaVisuals)) || {});
-            const preferred = hnVoiceSelect.value || curVis.tradeAlertVoiceURI;
-            hnVoiceSelect.innerHTML = cortexVoiceOptionsMarkup(voices, preferred);
-            hnVoiceSelect.value = preferred === CORTEX_IRISH_VOICE_PRESET || voices.some(voice => voice.voiceURI === preferred) ? preferred : '';
+          if (!select || !overlay.isConnected) return;
+          const preferred = select.value || normalizeCortexIndicatorConfig(draftSettings.cortexIndicator).signalAlertVoiceURI;
+          const voices = window.speechSynthesis.getVoices();
+          select.innerHTML = cortexVoiceOptionsMarkup(voices, preferred);
+          select.value = preferred === CORTEX_IRISH_VOICE_PRESET || voices.some(voice => voice.voiceURI === preferred) ? preferred : '';
+          const status = overlay.querySelector('#vest-ci-alert-voice-status');
+          if (status && !findCortexIrishVoice(voices)) {
+            status.textContent = 'This browser has not supplied an en-IE voice. Choose another browser voice or check again after browser voices finish loading.';
           }
         };
         window.speechSynthesis.addEventListener('voiceschanged', voicesChangedHandler);
@@ -13319,7 +13340,6 @@
           const hnTradeAlertChime = overlay.querySelector('#vest-pf-hn-trade-alert-chime');
           const hnStopOutTemplate = overlay.querySelector('#vest-pf-hn-stopout-template');
           const hnTpTemplate = overlay.querySelector('#vest-pf-hn-tp-template');
-          const hnAlertVoiceURI = overlay.querySelector('#vest-pf-hn-alert-voice-uri');
           const hnPriceAlertsEnabled = overlay.querySelector('#vest-pf-hn-price-alerts-enabled');
           const hnPriceAlertVoice = overlay.querySelector('#vest-pf-hn-price-alert-voice');
           const hnPriceAlertChime = overlay.querySelector('#vest-pf-hn-price-alert-chime');
@@ -13374,7 +13394,6 @@
             tradeAlertChimeEnabled: hnTradeAlertChime ? Boolean(hnTradeAlertChime.checked) : prevHn.tradeAlertChimeEnabled,
             stopOutAlertTemplate: hnStopOutTemplate ? hnStopOutTemplate.value : prevHn.stopOutAlertTemplate,
             profitTargetAlertTemplate: hnTpTemplate ? hnTpTemplate.value : prevHn.profitTargetAlertTemplate,
-            tradeAlertVoiceURI: hnAlertVoiceURI ? hnAlertVoiceURI.value : prevHn.tradeAlertVoiceURI,
             priceAlertsEnabled: hnPriceAlertsEnabled ? Boolean(hnPriceAlertsEnabled.checked) : prevHn.priceAlertsEnabled,
             priceAlertVoiceEnabled: hnPriceAlertVoice ? Boolean(hnPriceAlertVoice.checked) : prevHn.priceAlertVoiceEnabled,
             priceAlertChimeEnabled: hnPriceAlertChime ? Boolean(hnPriceAlertChime.checked) : prevHn.priceAlertChimeEnabled,
@@ -13936,7 +13955,6 @@
         if (q('#vest-ob-icon-size')) ob.orderIconSize = Number(q('#vest-ob-icon-size').value) || 13;
         if (q('#vest-ob-voice-alert')) ob.voiceAlertEnabled = Boolean(q('#vest-ob-voice-alert').checked);
         if (q('#vest-ob-chime-alert')) ob.chimeAlertEnabled = Boolean(q('#vest-ob-chime-alert').checked);
-        if (q('#vest-ob-voice-uri')) ob.voiceURI = q('#vest-ob-voice-uri').value || '';
         if (q('#vest-ob-show-target-lines')) ob.showTargetLines = Boolean(q('#vest-ob-show-target-lines').checked);
         if (q('#vest-ob-rr-ratio')) ob.riskRewardRatio = Number(q('#vest-ob-rr-ratio').value) || 2.0;
         if (q('#vest-ob-show-stats-box')) ob.showStatsBox = Boolean(q('#vest-ob-show-stats-box').checked);
@@ -14963,6 +14981,10 @@
           showToast('Reset Range Detector box position');
         });
 
+        overlay.querySelector('#vest-rd-open-voice-settings-btn')?.addEventListener('click', () => {
+          overlay.querySelector('.vest-tvs-nav-item[data-tab="alertsvoice"]')?.click();
+        });
+
         ['#vest-rd-master-enabled', '#vest-rd-mode', '#vest-rd-voice-alert', '#vest-rd-chime-alert', '#vest-rd-glow-effect'].forEach(sel => {
           overlay.querySelector(sel)?.addEventListener('change', () => {
             syncCurrentPaneToDraft();
@@ -15142,21 +15164,23 @@
           showToast('Order Block Stats Box position reset');
         });
 
+        overlay.querySelector('#vest-ob-open-voice-settings-btn')?.addEventListener('click', () => {
+          overlay.querySelector('.vest-tvs-nav-item[data-tab="alertsvoice"]')?.click();
+        });
+
         overlay.querySelector('#vest-ob-test-voice-btn')?.addEventListener('click', () => {
-          markUserInteractionForAudio();
+          markUserInteractionForAudio({ isTrusted: true });
           if (sharedCortexAudioContext && sharedCortexAudioContext.state === 'suspended') {
             sharedCortexAudioContext.resume().then(() => playOrderBlockChime('long')).catch(() => {});
           } else {
             playOrderBlockChime('long');
           }
-          const ob = normalizeOrderBlocksConfig(draftSettings.orderBlocks);
-          const voiceUri = overlay.querySelector('#vest-ob-voice-uri')?.value || ob.voiceURI;
-          speakCortexVoicePhrase('Bullish Order Block Mitigated. Enter Long.', voiceUri);
+          speakCortexVoicePhrase('Bullish Order Block Mitigated. Enter Long.', getGlobalCortexAlertVoiceURI(draftSettings));
         });
 
         const obChangeSelectors = [
           '#vest-ob-master-enabled', '#vest-ob-learning-enabled', '#vest-ob-show-entry-icon', '#vest-ob-show-target-lines', '#vest-ob-show-stats-box',
-          '#vest-ob-voice-alert', '#vest-ob-chime-alert', '#vest-ob-extend-mode', '#vest-ob-voice-uri',
+          '#vest-ob-voice-alert', '#vest-ob-chime-alert', '#vest-ob-extend-mode',
           '#vest-ob-bull-color', '#vest-ob-bear-color'
         ];
         const obInputSelectors = [
@@ -15458,7 +15482,7 @@
               side: 'Long',
               label: 'Key Level'
             });
-            const voiceUri = detailCard.querySelector('#vest-pf-hn-alert-voice-uri')?.value || '';
+            const voiceUri = getGlobalCortexAlertVoiceURI(draftSettings);
             if (detailCard.querySelector(chimeSelector)?.checked !== false) {
               playHypernovaTradeAlertChime(kind);
             }
@@ -15467,6 +15491,10 @@
             }
             showToast(`🔊 Preview: ${phrase}`);
           };
+
+          detailCard.querySelector('#vest-pf-hn-open-voice-settings-btn')?.addEventListener('click', () => {
+            overlay.querySelector('.vest-tvs-nav-item[data-tab="alertsvoice"]')?.click();
+          });
 
           detailCard.querySelector('#vest-pf-hn-test-stopout-btn')?.addEventListener('click', () => {
             runAlertPreview('stop_out', '#vest-pf-hn-stopout-template', '#vest-pf-hn-trade-alert-chime', '#vest-pf-hn-trade-alert-voice');
@@ -17993,7 +18021,7 @@ if (activeTab === 'diagnostics') {
     }
     if (rdConfig.voiceAlertEnabled !== false) {
       const phrase = `Range detected on ${spokenInstrument} on ${venueName}, ${spokenTf} timeframe.`;
-      speakCortexVoicePhrase(phrase, rdConfig.voiceURI);
+      speakCortexVoicePhrase(phrase, getGlobalCortexAlertVoiceURI());
     }
     showToast(`Range detected on ${spokenInstrument} on ${venueName} (${spokenTf})`);
   }

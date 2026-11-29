@@ -1366,8 +1366,9 @@ function extractBlock(src, startMarker, endMarker) {
     'id="vest-pf-hn-price-alert-rearm"',
     'id="vest-pf-hn-price-alert-color"',
     'id="vest-pf-hn-price-alert-style"',
-    'id="vest-pf-hn-alert-voice-uri"',
+    'id="vest-pf-hn-open-voice-settings-btn"',
     'id="vest-pf-hn-add-alert-btn"',
+    'function getGlobalCortexAlertVoiceURI(',
     'VEST_TV_CHART_PRICE_ALERT_UPSERT',
     'VEST_TV_CHART_PRICE_ALERT_REMOVE',
     'VEST_TV_CHART_PRICE_ALERT_TRIGGERED',
@@ -1376,6 +1377,53 @@ function extractBlock(src, startMarker, endMarker) {
   for (const token of requiredAlertIsoTokens) {
     assert.strictEqual(isolatedSrc.includes(token), true, `content-isolated.js missing audible alert token: ${token}`);
   }
+  // Ensure ALL spoken alerts use the single global Cortex Voice audio setting (no duplicate per-feature dropdowns)
+  assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-alert-voice-uri"'), false, 'Hypernova settings must not render a duplicate voice dropdown');
+  assert.strictEqual(isolatedSrc.includes('id="vest-ob-voice-uri"'), false, 'Order Blocks settings must not render a duplicate voice dropdown');
+  assert.strictEqual(isolatedSrc.includes('speakCortexVoicePhrase(phrase, visCfg.tradeAlertVoiceURI)'), false, 'Hypernova alerts must use global Cortex Voice');
+  assert.strictEqual(isolatedSrc.includes('speakCortexVoicePhrase(phrase, obConfig.voiceURI)'), false, 'Order Block alerts must use global Cortex Voice');
+  assert.strictEqual(isolatedSrc.includes('speakCortexVoicePhrase(phrase, rdConfig.voiceURI)'), false, 'Range Detector alerts must use global Cortex Voice');
+
+  // VM test: speakCortexVoicePhrase defaults to global Cortex Alerts & Voice setting (signalAlertVoiceURI)
+  const voiceBlock = extractBlock(
+    isolatedSrc,
+    'const CORTEX_IRISH_VOICE_PRESET =',
+    'function speakCortexSignalAlert('
+  );
+  const spokenUtterances = [];
+  const mockVoices = [
+    { voiceURI: 'sys-default', name: 'System Default', lang: 'en-US', default: true },
+    { voiceURI: 'custom-uk', name: 'British Voice', lang: 'en-GB', default: false },
+    { voiceURI: 'irish-ie', name: 'Moira', lang: 'en-IE', default: false }
+  ];
+  const voiceCtx = {
+    settings: { cortexIndicator: { signalAlertVoiceURI: 'custom-uk' } },
+    normalizeCortexIndicatorConfig: (c) => ({ signalAlertVoiceURI: (c && c.signalAlertVoiceURI) || '' }),
+    escapeHtml: (s) => String(s),
+    SpeechSynthesisUtterance: function(text) { this.text = text; },
+    window: {
+      speechSynthesis: {
+        getVoices: () => mockVoices,
+        speak: (u) => spokenUtterances.push(u)
+      }
+    }
+  };
+  vm.runInNewContext(
+    `${voiceBlock}
+     this.getGlobalCortexAlertVoiceURI = getGlobalCortexAlertVoiceURI;
+     this.getGlobalCortexAlertVoiceLabel = getGlobalCortexAlertVoiceLabel;
+     this.speakCortexVoicePhrase = speakCortexVoicePhrase;`,
+    voiceCtx
+  );
+  assert.strictEqual(voiceCtx.getGlobalCortexAlertVoiceURI(), 'custom-uk');
+  assert.strictEqual(voiceCtx.getGlobalCortexAlertVoiceLabel(), 'British Voice (en-GB)');
+  assert.strictEqual(voiceCtx.speakCortexVoicePhrase('Hypernova - Bitcoin - Price approached'), true);
+  assert.strictEqual(spokenUtterances.length, 1);
+  assert.strictEqual(spokenUtterances[0].voice.voiceURI, 'custom-uk', 'Unqualified speakCortexVoicePhrase must use global Cortex Voice');
+  voiceCtx.settings.cortexIndicator.signalAlertVoiceURI = '__cortex_female_irish__';
+  assert.strictEqual(voiceCtx.speakCortexVoicePhrase('Hypernova - Nasdaq - Profit target hit', voiceCtx.getGlobalCortexAlertVoiceURI()), true);
+  assert.strictEqual(spokenUtterances[1].voice.voiceURI, 'irish-ie');
+  assert.strictEqual(spokenUtterances[1].pitch, 1.1);
 
   const requiredAlertMainTokens = [
     'function tryInjectPriceAlertMenuItem(',

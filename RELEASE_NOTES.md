@@ -1,3 +1,7 @@
+Trading Cortex v1.1.168 — Unified Global Cortex Voice Across All Spoken Alerts
+
+- **One Global Voice Setting for Everything (`v1.1.168`)**: Every spoken alert across Trading Cortex — Cortex Indicator signals, Hypernova / Perp Firm Stop Loss & Profit Target hits, On-Chart Price Alerts, Order Blocks, and Range Detector (plus all Test Alert preview buttons) — now uses your single selected voice from **Cortex Settings → Alerts & Voice Settings**. Removed redundant per-feature voice dropdowns and added 1-click **Alerts & Voice Settings →** links inside Hypernova, Order Blocks, and Range Detector settings.
+
 Trading Cortex v1.1.167 — Audible Trade Outcome Alerts (Stop Loss / Profit Target) & On-Chart Price Alerts
 
 - **Audible Stop Loss & Profit Target Alerts (`v1.1.167`)**: Under **Perp Firms → Hypernova → Chart Visuals** (and My Funded Perpetuals / Kalshi Pro), enable spoken voice + distinct chime alerts whenever a live trade is stopped out or hits your profit target, with customizable phrase templates (`{platform}`, `{instrument}`, `{price}`, `{pnl}`, `{side}`), browser voice selection, **Test SL / Test TP** buttons, and automatic manual-close & account-switch suppression.
