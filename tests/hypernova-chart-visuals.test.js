@@ -1487,4 +1487,84 @@ function extractBlock(src, startMarker, endMarker) {
   console.log('✓ Audible Trade Outcome Alerts (SL/TP), On-Chart Price Alerts, Mobile Long-Hold Menu & TradingView "+" Drawer actions verified');
 }
 
+// 13. Mobile Right-Edge Collapsible Pull-Out Tabs (Entry PnL-only collapsed pill + TP/SL pull-out tabs)
+{
+  const pulloutBlock = extractBlock(
+    mainSrc,
+    'function classifyMobilePulloutGesture(',
+    'function handleMobilePulloutPointerDown('
+  );
+  let renderCalls = 0;
+  const pullCtx = {
+    mobileTradeTabExpanded: { entry: false, tp: false, sl: false },
+    scheduleIctSessionsRender: () => { renderCalls++; }
+  };
+  vm.runInNewContext(
+    `${pulloutBlock}
+     this.classifyMobilePulloutGesture = classifyMobilePulloutGesture;
+     this.setMobileTradeTabExpanded = setMobileTradeTabExpanded;`,
+    pullCtx
+  );
+
+  // Gesture classification
+  assert.strictEqual(pullCtx.classifyMobilePulloutGesture(-18, 2, false, false), 'expand', 'Swipe left on collapsed tab must expand');
+  assert.strictEqual(pullCtx.classifyMobilePulloutGesture(18, 3, true, false), 'collapse', 'Swipe right on expanded tab must collapse');
+  assert.strictEqual(pullCtx.classifyMobilePulloutGesture(-20, 1, true, false), 'none', 'Swipe left when already expanded is a no-op');
+  assert.strictEqual(pullCtx.classifyMobilePulloutGesture(20, 1, false, false), 'none', 'Swipe right when already collapsed is a no-op');
+  assert.strictEqual(pullCtx.classifyMobilePulloutGesture(2, -12, false, true), 'vertical_drag', 'Vertical drag on collapsed TP/SL tab must hand off to TP/SL drag');
+  assert.strictEqual(pullCtx.classifyMobilePulloutGesture(-3, 14, true, true), 'vertical_drag', 'Vertical drag on expanded TP/SL tab must hand off to TP/SL drag');
+  assert.strictEqual(pullCtx.classifyMobilePulloutGesture(1, -15, false, false), 'none', 'Entry tab must not start vertical drag');
+  assert.strictEqual(pullCtx.classifyMobilePulloutGesture(-4, 3, false, true), 'none', 'Tiny movement must stay none so pointerup handles tap');
+
+  // Independent tab state toggles & re-render scheduling
+  pullCtx.setMobileTradeTabExpanded('entry', true);
+  assert.strictEqual(pullCtx.mobileTradeTabExpanded.entry, true);
+  assert.strictEqual(pullCtx.mobileTradeTabExpanded.tp, false);
+  assert.strictEqual(pullCtx.mobileTradeTabExpanded.sl, false);
+  assert.strictEqual(renderCalls, 1);
+  pullCtx.setMobileTradeTabExpanded('sl', true);
+  assert.strictEqual(pullCtx.mobileTradeTabExpanded.sl, true);
+  assert.strictEqual(renderCalls, 2);
+  pullCtx.setMobileTradeTabExpanded('entry', false);
+  assert.strictEqual(pullCtx.mobileTradeTabExpanded.entry, false);
+  assert.strictEqual(renderCalls, 3);
+
+  // Structural assertions: collapsed entry pill shows ONLY PnL (+ chevron), desktop untouched, flush right edge on mobile
+  assert.strictEqual(mainSrc.includes('const mobileTradeTabExpanded = { entry: false, tp: false, sl: false };'), true, 'Mobile trade tabs must default to collapsed');
+  const entryHtmlBlock = extractBlock(
+    mainSrc,
+    'entryBox.innerHTML = `',
+    '`;'
+  );
+  const entryCollapsedBlock = extractBlock(
+    entryHtmlBlock,
+    '<div class="vest-hn-tab-collapsed-pill"',
+    '</div>'
+  );
+  assert.strictEqual(entryCollapsedBlock.includes('vest-hn-collapsed-pnl'), true, 'Collapsed entry pill must show live PnL');
+  assert.strictEqual(entryCollapsedBlock.includes('vest-hn-side-badge'), false, 'Collapsed entry pill must show PnL only (no side badge)');
+  assert.strictEqual(entryCollapsedBlock.includes('vest-hn-qty-val'), false, 'Collapsed entry pill must show PnL only (no qty)');
+  assert.strictEqual(entryCollapsedBlock.includes('vest-hn-entry-price'), false, 'Collapsed entry pill must show PnL only (no entry price)');
+  assert.strictEqual(entryCollapsedBlock.includes('vest-hn-ctrl-btn'), false, 'Collapsed entry pill must show PnL only (no action buttons)');
+
+  const requiredPulloutTokens = [
+    '.vest-hn-chart-box.is-mobile-pullout',
+    '.vest-hn-chart-box.is-mobile-pullout.is-collapsed',
+    '.vest-hn-chart-box.is-mobile-pullout.is-expanded',
+    '.vest-hn-tab-handle',
+    '.vest-hn-tab-body',
+    'vest-hn-collapsed-tag',
+    'vest-hn-collapsed-usd',
+    'vest-hn-collapsed-drag-px',
+    'is-offset-left',
+    'const entryRightEdge = isEntryPullout ? 0 : 14;',
+    'let rightEdgeOffset = isTpSlPullout ? 0 : 14;',
+    'handleMobilePulloutPointerDown('
+  ];
+  for (const token of requiredPulloutTokens) {
+    assert.strictEqual(mainSrc.includes(token), true, `content-main.js missing mobile pull-out tab token: ${token}`);
+  }
+  console.log('✓ Mobile right-edge collapsible pull-out tabs (Entry PnL-only pill + TP/SL tabs + swipe/drag gestures) verified');
+}
+
 console.log('All Hypernova Chart Visuals tests passed!');

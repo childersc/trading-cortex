@@ -1,6 +1,19 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.169`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.170`) are documented in this file.
+
+---
+
+## [v1.1.170] — 2026-11-29
+
+### 📱 Mobile Right-Edge Collapsible Pull-Out Tabs for Entry, Stop Loss & Take Profit
+- **Clean Unobstructed Mobile Charts (`content/content-main.js`)**:
+  - On mobile viewports (`isCompactMobileChart`), the **Entry Bar**, **Take Profit (TP)**, and **Stop Loss (SL)** boxes now dock flush to the right edge of the chart as independent collapsible pull-out tabs (defaulting to collapsed on each new trade while leaving desktop 100% unchanged).
+  - **Collapsed Entry Pill (PnL Only)**: When collapsed, the Entry Bar shrinks into an ultra-compact right-docked pill showing **only** the subtle pull chevron (`‹`) and live color-coded **PnL** (e.g. `‹ +$14.50` / `‹ -$9.86`) with a Long/Short accent edge — freeing the candles completely. Tap or swipe left to pull out the full Entry Bar (`LONG/SHORT`, qty, `BE | TP | SL | AT`, entry price, `×`) with a right-edge `›` collapse tab (tap `›` or swipe right to tuck back in).
+  - **Collapsed TP & SL Pull-Out Tabs**: When collapsed, TP and SL dock flush to the right edge as compact single-line pills (`‹ TP +$24.50` / `‹ SL -$11.83`). Tap or swipe left to pull out the full 3-line TP/SL box (with qty, exact price, `%`, `×` clear, and `›` collapse handle), OR drag straight up/down even while collapsed to adjust TP/SL vertically (live `$price` peeks automatically during drag!).
+  - **Smart Breakeven Anti-Overlap**: If SL/TP sits right at the Entry line (e.g., after clicking `BE`), the tab offsets cleanly to the left with full rounded borders so both tabs remain readable and tappable.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added VM gesture-classifier tests (swipe left expand, swipe right collapse, vertical TP/SL drag handoff, tap pass-through), independent tab state toggling, and structural verification ensuring the collapsed Entry pill displays PnL only.
 
 ---
 

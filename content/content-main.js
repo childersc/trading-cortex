@@ -9789,6 +9789,7 @@
   let liveHypernovaOrderTicketBreach = null;
   const hypernovaManualTpSlBySymbol = {};
   const hypernovaOverlayEls = { entry: null, tp: null, sl: null };
+  const mobileTradeTabExpanded = { entry: false, tp: false, sl: false };
   const hypernovaPriceAlertEls = new Map();
   const chartPriceAlertRuntimeById = new Map();
   const prevChartPriceForAlertsByKey = new Map();
@@ -11714,9 +11715,240 @@
           background: rgba(239, 68, 68, 0.35) !important;
           color: #fecaca !important;
         }
+        /* Mobile Right-Edge Pull-Out Tabs (Entry PnL-only pill + TP/SL compact pull-out tabs; desktop untouched!) */
+        .vest-hn-tab-body {
+          display: flex !important;
+          flex-direction: column !important;
+          align-items: stretch !important;
+          justify-content: center !important;
+          gap: inherit !important;
+          width: 100% !important;
+        }
+        .vest-hn-tab-collapsed-pill,
+        .vest-hn-tab-handle {
+          display: none !important;
+        }
+        .vest-hn-chart-box.is-mobile-pullout {
+          border-radius: 7px 0 0 7px !important;
+          border-right: none !important;
+        }
+        .vest-hn-chart-box.is-mobile-pullout.is-offset-left {
+          border-radius: 6px !important;
+          border-right: 1px solid rgba(148, 163, 184, 0.35) !important;
+        }
+        .vest-hn-tp-box.is-mobile-pullout.is-offset-left {
+          border-right-color: rgba(16, 185, 129, 0.85) !important;
+        }
+        .vest-hn-sl-box.is-mobile-pullout.is-offset-left {
+          border-right-color: rgba(239, 68, 68, 0.85) !important;
+        }
+        .vest-hn-chart-box.is-mobile-pullout.is-collapsed {
+          flex-direction: row !important;
+          align-items: center !important;
+          min-width: 0 !important;
+          min-height: 0 !important;
+          height: auto !important;
+          padding: 3px 6px 3px 5px !important;
+          gap: 0 !important;
+          cursor: pointer !important;
+        }
+        .vest-hn-entry-box.is-mobile-pullout.is-collapsed {
+          border-left-width: 2.5px !important;
+        }
+        .vest-hn-chart-box.is-mobile-pullout.is-collapsed .vest-hn-tab-body,
+        .vest-hn-chart-box.is-mobile-pullout.is-collapsed .vest-hn-tab-handle {
+          display: none !important;
+        }
+        .vest-hn-chart-box.is-mobile-pullout.is-collapsed .vest-hn-tab-collapsed-pill {
+          display: inline-flex !important;
+          align-items: center !important;
+          gap: 4px !important;
+          line-height: 1.1 !important;
+          white-space: nowrap !important;
+        }
+        .vest-hn-tab-chevron {
+          font-size: 11px !important;
+          font-weight: 800 !important;
+          line-height: 1 !important;
+          opacity: 0.72 !important;
+        }
+        .vest-hn-collapsed-pnl {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+          font-size: calc(var(--hn-fs, 10px) * 1.05) !important;
+          font-weight: 800 !important;
+          letter-spacing: 0.01em !important;
+        }
+        .vest-hn-collapsed-pnl.pos { color: #34d399 !important; }
+        .vest-hn-collapsed-pnl.neg { color: #fb7185 !important; }
+        .vest-hn-collapsed-pnl.flat { color: #e2e8f0 !important; }
+        .vest-hn-collapsed-tag {
+          padding: 1px 3.5px !important;
+          border-radius: 3px !important;
+          font-size: calc(var(--hn-fs, 9.5px) * 0.86) !important;
+          font-weight: 800 !important;
+          letter-spacing: 0.04em !important;
+        }
+        .vest-hn-tp-box .vest-hn-collapsed-tag {
+          background: rgba(16, 185, 129, 0.3) !important;
+          color: #6ee7b7 !important;
+        }
+        .vest-hn-sl-box .vest-hn-collapsed-tag {
+          background: rgba(239, 68, 68, 0.3) !important;
+          color: #fca5a5 !important;
+        }
+        .vest-hn-collapsed-usd {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+          font-size: var(--hn-fs, 9.5px) !important;
+          font-weight: 800 !important;
+        }
+        .vest-hn-collapsed-usd.pos { color: #34d399 !important; }
+        .vest-hn-collapsed-usd.neg { color: #fca5a5 !important; }
+        .vest-hn-collapsed-usd.flat { color: #e2e8f0 !important; }
+        .vest-hn-collapsed-drag-px {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+          font-size: calc(var(--hn-fs, 9px) * 0.9) !important;
+          font-weight: 600 !important;
+          color: rgba(248, 250, 252, 0.86) !important;
+        }
+        .vest-hn-chart-box.is-mobile-pullout.is-expanded {
+          flex-direction: row !important;
+          align-items: stretch !important;
+          padding: 0 !important;
+          gap: 0 !important;
+          z-index: 20 !important;
+        }
+        .vest-hn-entry-box.is-mobile-pullout.is-expanded .vest-hn-tab-body {
+          padding: 3px 5px !important;
+          gap: 2px !important;
+          width: auto !important;
+        }
+        .vest-hn-tpsl-box.is-mobile-pullout.is-expanded .vest-hn-tab-body {
+          padding: 3px 5px !important;
+          gap: 1.5px !important;
+          width: auto !important;
+        }
+        .vest-hn-chart-box.is-mobile-pullout.is-expanded .vest-hn-tab-handle {
+          -webkit-appearance: none !important;
+          appearance: none !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          width: 18px !important;
+          min-width: 18px !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          border: none !important;
+          border-left: 1px solid rgba(255, 255, 255, 0.14) !important;
+          background: rgba(255, 255, 255, 0.08) !important;
+          color: #e2e8f0 !important;
+          cursor: pointer !important;
+          touch-action: manipulation !important;
+          -webkit-tap-highlight-color: transparent !important;
+        }
+        .vest-hn-chart-box.is-mobile-pullout.is-expanded .vest-hn-tab-handle:active {
+          background: rgba(255, 255, 255, 0.2) !important;
+        }
       `;
       doc.head.appendChild(style);
     } catch (e) {}
+  }
+
+  function classifyMobilePulloutGesture(dx, dy, isExpanded, allowVerticalDrag = false) {
+    const absX = Math.abs(Number(dx) || 0);
+    const absY = Math.abs(Number(dy) || 0);
+    if (allowVerticalDrag && absY >= 8 && absY >= absX) {
+      return 'vertical_drag';
+    }
+    if (absX >= 14 && absX > absY * 1.2) {
+      if (dx < 0 && !isExpanded) return 'expand';
+      if (dx > 0 && isExpanded) return 'collapse';
+    }
+    return 'none';
+  }
+
+  function setMobileTradeTabExpanded(kind, expanded) {
+    if (kind !== 'entry' && kind !== 'tp' && kind !== 'sl') return;
+    const next = Boolean(expanded);
+    if (mobileTradeTabExpanded[kind] === next) return;
+    mobileTradeTabExpanded[kind] = next;
+    scheduleIctSessionsRender(false);
+  }
+
+  function handleMobilePulloutPointerDown(ev, kind, { ownerDoc, isExpanded, allowVerticalDrag = false, onVerticalDragStart = null }) {
+    if (!ev) return;
+    const isPrimaryOrTouch = ev.pointerType === 'touch'
+      ? (ev.button === 0 || ev.button === -1 || ev.button === undefined)
+      : ev.button === 0;
+    if (!isPrimaryOrTouch) return;
+
+    const target = ev.target;
+    if (target && target.closest) {
+      if (target.closest('.vest-hn-tab-handle')) {
+        ev.stopPropagation();
+        ev.preventDefault();
+        setMobileTradeTabExpanded(kind, !isExpanded);
+        return;
+      }
+      if (isExpanded && target.closest('.vest-hn-ctrl-btn, .vest-hn-tpsl-clear')) {
+        return;
+      }
+    }
+
+    const view = (ownerDoc && ownerDoc.defaultView) || window;
+    const pointerId = ev.pointerId;
+    const boxEl = ev.currentTarget;
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    let maxMove = 0;
+    let decided = false;
+
+    const cleanup = () => {
+      view.removeEventListener('pointermove', onMove, true);
+      view.removeEventListener('pointerup', onUp, true);
+      view.removeEventListener('pointercancel', onCancel, true);
+    };
+
+    const onMove = (mv) => {
+      if (decided) return;
+      if (mv.pointerType === 'touch' && pointerId !== undefined && mv.pointerId !== undefined && mv.pointerId !== pointerId) return;
+      const dx = mv.clientX - startX;
+      const dy = mv.clientY - startY;
+      maxMove = Math.max(maxMove, Math.hypot(dx, dy));
+      const gesture = classifyMobilePulloutGesture(dx, dy, isExpanded, allowVerticalDrag);
+      if (gesture === 'vertical_drag' && typeof onVerticalDragStart === 'function') {
+        decided = true;
+        cleanup();
+        onVerticalDragStart(ev, boxEl);
+      } else if (gesture === 'expand') {
+        decided = true;
+        cleanup();
+        try { mv.preventDefault(); mv.stopPropagation(); } catch (err) {}
+        setMobileTradeTabExpanded(kind, true);
+      } else if (gesture === 'collapse') {
+        decided = true;
+        cleanup();
+        try { mv.preventDefault(); mv.stopPropagation(); } catch (err) {}
+        setMobileTradeTabExpanded(kind, false);
+      }
+    };
+
+    const onUp = (upEv) => {
+      cleanup();
+      if (decided) return;
+      if (upEv && upEv.pointerType === 'touch' && pointerId !== undefined && upEv.pointerId !== undefined && upEv.pointerId !== pointerId) return;
+      if (maxMove < 9 && !isExpanded) {
+        setMobileTradeTabExpanded(kind, true);
+      }
+    };
+
+    const onCancel = () => {
+      decided = true;
+      cleanup();
+    };
+
+    view.addEventListener('pointermove', onMove, true);
+    view.addEventListener('pointerup', onUp, true);
+    view.addEventListener('pointercancel', onCancel, true);
   }
 
   function removeHypernovaPriceAlertWidgets(keepIds = null) {
@@ -11738,9 +11970,14 @@
       }
       hypernovaOverlayEls[k] = null;
     });
+    if (!onlyKey) {
+      mobileTradeTabExpanded.entry = false;
+      mobileTradeTabExpanded.tp = false;
+      mobileTradeTabExpanded.sl = false;
+    }
   }
 
-  function startHypernovaTpSlDrag(e, kind, pos, ownerDoc) {
+  function startHypernovaTpSlDrag(e, kind, pos, ownerDoc, explicitCaptureEl = null) {
     const isPrimaryOrTouch = e && e.pointerType === 'touch'
       ? (e.button === 0 || e.button === -1 || e.button === undefined)
       : Boolean(e && e.button === 0);
@@ -11748,7 +11985,7 @@
     e.stopPropagation();
     e.preventDefault();
     const pointerId = e.pointerId;
-    const captureEl = e.currentTarget;
+    const captureEl = explicitCaptureEl || e.currentTarget;
     const view = (ownerDoc && ownerDoc.defaultView) || window;
     const initialPrice = kind === 'tp'
       ? (pos.tpPrice || (pos.side === 'short' ? pos.entryPrice * 0.99 : pos.entryPrice * 1.01))
@@ -12748,31 +12985,38 @@
 
       if (parentEl) {
         let entryBox = hypernovaOverlayEls.entry;
-        if (!entryBox || !entryBox.isConnected || entryBox.parentElement !== parentEl || !entryBox.querySelector('.trail-btn')) {
+        if (!entryBox || !entryBox.isConnected || entryBox.parentElement !== parentEl || !entryBox.querySelector('.trail-btn') || !entryBox.querySelector('.vest-hn-tab-collapsed-pill')) {
           if (entryBox && entryBox.isConnected) entryBox.remove();
           entryBox = ownerDoc.createElement('div');
           entryBox.id = 'vest-hn-position-box';
           entryBox.className = 'vest-hn-chart-box vest-hn-entry-box';
           entryBox.innerHTML = `
-            <div class="vest-hn-entry-top">
-              <div class="vest-hn-entry-top-left">
-                <span class="vest-hn-side-badge"></span>
-                <span class="vest-hn-qty-val"></span>
+            <div class="vest-hn-tab-collapsed-pill" title="Tap or swipe left to expand position controls">
+              <span class="vest-hn-tab-chevron">‹</span>
+              <span class="vest-hn-collapsed-pnl"></span>
+            </div>
+            <div class="vest-hn-tab-body">
+              <div class="vest-hn-entry-top">
+                <div class="vest-hn-entry-top-left">
+                  <span class="vest-hn-side-badge"></span>
+                  <span class="vest-hn-qty-val"></span>
+                </div>
+                <div class="vest-hn-entry-top-right">
+                  <span class="vest-hn-pnl-val"></span>
+                  <button type="button" class="vest-hn-ctrl-btn close-btn" title="Close position">×</button>
+                </div>
               </div>
-              <div class="vest-hn-entry-top-right">
-                <span class="vest-hn-pnl-val"></span>
-                <button type="button" class="vest-hn-ctrl-btn close-btn" title="Close position">×</button>
+              <div class="vest-hn-entry-bottom">
+                <div class="vest-hn-btn-group">
+                  <button type="button" class="vest-hn-ctrl-btn be-btn" title="Move Stop Loss to Breakeven (Entry Price)">BE</button>
+                  <button type="button" class="vest-hn-ctrl-btn tp-btn" title="Grab &amp; drag vertically to set Take Profit (right-click or Esc to cancel)">TP</button>
+                  <button type="button" class="vest-hn-ctrl-btn sl-btn" title="Grab &amp; drag vertically to set Stop Loss (right-click or Esc to cancel)">SL</button>
+                  <button type="button" class="vest-hn-ctrl-btn trail-btn" title="Auto-Trail: Click to immediately arm &amp; set Stop Loss to your pre-defined Auto-Trail">AT</button>
+                </div>
+                <span class="vest-hn-entry-price"></span>
               </div>
             </div>
-            <div class="vest-hn-entry-bottom">
-              <div class="vest-hn-btn-group">
-                <button type="button" class="vest-hn-ctrl-btn be-btn" title="Move Stop Loss to Breakeven (Entry Price)">BE</button>
-                <button type="button" class="vest-hn-ctrl-btn tp-btn" title="Grab &amp; drag vertically to set Take Profit (right-click or Esc to cancel)">TP</button>
-                <button type="button" class="vest-hn-ctrl-btn sl-btn" title="Grab &amp; drag vertically to set Stop Loss (right-click or Esc to cancel)">SL</button>
-                <button type="button" class="vest-hn-ctrl-btn trail-btn" title="Auto-Trail: Click to immediately arm &amp; set Stop Loss to your pre-defined Auto-Trail">AT</button>
-              </div>
-              <span class="vest-hn-entry-price"></span>
-            </div>
+            <button type="button" class="vest-hn-tab-handle" title="Collapse position bar" aria-label="Collapse position bar"><span class="vest-hn-tab-chevron">›</span></button>
           `;
           ['mousedown', 'pointerdown', 'click'].forEach(evt => {
             entryBox.addEventListener(evt, ev => ev.stopPropagation());
@@ -12782,10 +13026,15 @@
         }
 
         const isShort = pos.side === 'short';
+        const isEntryPullout = isCompactMobileChart;
+        const isEntryExpanded = !isEntryPullout || Boolean(mobileTradeTabExpanded.entry);
         entryBox.style.setProperty('--hn-fs', `${boxesFontSize}px`);
         entryBox.style.setProperty('--hn-scale', boxesScale.toFixed(3));
         entryBox.classList.toggle('is-mobile-compact', isCompactMobileChart);
         entryBox.classList.toggle('is-mobile-ultra', isUltraNarrowChart);
+        entryBox.classList.toggle('is-mobile-pullout', isEntryPullout);
+        entryBox.classList.toggle('is-collapsed', isEntryPullout && !isEntryExpanded);
+        entryBox.classList.toggle('is-expanded', isEntryPullout && isEntryExpanded);
         entryBox.classList.toggle('is-long', !isShort);
         entryBox.classList.toggle('is-short', isShort);
         const sideBadge = entryBox.querySelector('.vest-hn-side-badge');
@@ -12804,19 +13053,38 @@
           }
         }
         const pnlEl = entryBox.querySelector('.vest-hn-pnl-val');
+        const collapsedPnlEl = entryBox.querySelector('.vest-hn-collapsed-pnl');
+        const hasLivePnl = Number.isFinite(pos.unrealizedPnl);
+        const pnlFormatted = hasLivePnl ? formatHypernovaDollarAmount(pos.unrealizedPnl) : '$0.00';
+        const pnlTone = hasLivePnl
+          ? (pos.unrealizedPnl > 0 ? 'pos' : (pos.unrealizedPnl < 0 ? 'neg' : 'flat'))
+          : 'flat';
         if (pnlEl) {
-          if (Number.isFinite(pos.unrealizedPnl)) {
-            pnlEl.textContent = formatHypernovaDollarAmount(pos.unrealizedPnl);
-            pnlEl.className = `vest-hn-pnl-val ${pos.unrealizedPnl > 0 ? 'pos' : (pos.unrealizedPnl < 0 ? 'neg' : 'flat')}`;
+          if (hasLivePnl) {
+            pnlEl.textContent = pnlFormatted;
+            pnlEl.className = `vest-hn-pnl-val ${pnlTone}`;
             pnlEl.style.display = '';
           } else {
             pnlEl.style.display = 'none';
           }
         }
+        if (collapsedPnlEl) {
+          collapsedPnlEl.textContent = pnlFormatted;
+          collapsedPnlEl.className = `vest-hn-collapsed-pnl ${pnlTone}`;
+        }
         const entryPriceEl = entryBox.querySelector('.vest-hn-entry-price');
         if (entryPriceEl) {
           entryPriceEl.textContent = formatHypernovaDisplayPrice(pos.entryPrice);
         }
+
+        // Mobile pull-out / collapse gesture handler (tap or swipe left to expand; tap '›' or swipe right to collapse)
+        entryBox.onpointerdown = isEntryPullout
+          ? (ev) => handleMobilePulloutPointerDown(ev, 'entry', {
+              ownerDoc,
+              isExpanded: isEntryExpanded,
+              allowVerticalDrag: false
+            })
+          : null;
 
         // Bind live position callbacks (refreshed with latest pos snapshot)
         const beBtn = entryBox.querySelector('.be-btn');
@@ -12906,9 +13174,9 @@
           };
         }
 
-        const boxH = entryBox.offsetHeight || (isCompactMobileChart ? 34 : 44);
-        const boxW = entryBox.offsetWidth || (isCompactMobileChart ? 124 : 196);
-        const entryRightEdge = isCompactMobileChart ? 6 : 14;
+        const boxH = entryBox.offsetHeight || (isEntryPullout ? (isEntryExpanded ? 34 : 21) : 44);
+        const boxW = entryBox.offsetWidth || (isEntryPullout ? (isEntryExpanded ? 142 : 58) : 196);
+        const entryRightEdge = isEntryPullout ? 0 : 14;
         const leftPx = Math.max(4, cssWidth - boxW - entryRightEdge);
         const topPx = Math.max(4, Math.min(cssHeight - boxH - 4, clampedEntryY - boxH / 2));
         entryBox.style.left = `${Math.round(leftPx)}px`;
@@ -12944,27 +13212,36 @@
 
       if (!parentEl) return;
       let box = hypernovaOverlayEls[kind];
-      if (!box || !box.isConnected || box.parentElement !== parentEl || !box.querySelector('.vest-hn-tpsl-row-mid')) {
+      if (!box || !box.isConnected || box.parentElement !== parentEl || !box.querySelector('.vest-hn-tpsl-row-mid') || !box.querySelector('.vest-hn-tab-collapsed-pill')) {
         if (box && box.isConnected) box.remove();
         box = ownerDoc.createElement('div');
         box.id = isTp ? 'vest-hn-tp-box' : 'vest-hn-sl-box';
         box.className = `vest-hn-chart-box vest-hn-tpsl-box ${isTp ? 'vest-hn-tp-box' : 'vest-hn-sl-box'}`;
         box.title = `Drag vertically to adjust ${isTp ? 'Take Profit' : 'Stop Loss'} (right-click or Esc to cancel)`;
         box.innerHTML = `
-          <div class="vest-hn-tpsl-row-top">
-            <div class="vest-hn-tpsl-top-left">
-              <span class="vest-hn-tpsl-tag">${isTp ? 'TP' : 'SL'}</span>
-              <span class="vest-hn-tpsl-qty"></span>
+          <div class="vest-hn-tab-collapsed-pill" title="Tap or swipe left to expand · Drag vertically to move ${isTp ? 'TP' : 'SL'}">
+            <span class="vest-hn-tab-chevron">‹</span>
+            <span class="vest-hn-collapsed-tag">${isTp ? 'TP' : 'SL'}</span>
+            <span class="vest-hn-collapsed-usd"></span>
+            <span class="vest-hn-collapsed-drag-px" style="display:none;"></span>
+          </div>
+          <div class="vest-hn-tab-body">
+            <div class="vest-hn-tpsl-row-top">
+              <div class="vest-hn-tpsl-top-left">
+                <span class="vest-hn-tpsl-tag">${isTp ? 'TP' : 'SL'}</span>
+                <span class="vest-hn-tpsl-qty"></span>
+              </div>
+              <button type="button" class="vest-hn-tpsl-clear" title="Clear ${isTp ? 'Take Profit' : 'Stop Loss'} line">×</button>
             </div>
-            <button type="button" class="vest-hn-tpsl-clear" title="Clear ${isTp ? 'Take Profit' : 'Stop Loss'} line">×</button>
+            <div class="vest-hn-tpsl-row-mid">
+              <span class="vest-hn-tpsl-usd"></span>
+            </div>
+            <div class="vest-hn-tpsl-row-bot">
+              <span class="vest-hn-tpsl-price"></span>
+              <span class="vest-hn-tpsl-pct"></span>
+            </div>
           </div>
-          <div class="vest-hn-tpsl-row-mid">
-            <span class="vest-hn-tpsl-usd"></span>
-          </div>
-          <div class="vest-hn-tpsl-row-bot">
-            <span class="vest-hn-tpsl-price"></span>
-            <span class="vest-hn-tpsl-pct"></span>
-          </div>
+          <button type="button" class="vest-hn-tab-handle" title="Collapse ${isTp ? 'TP' : 'SL'} tab" aria-label="Collapse ${isTp ? 'TP' : 'SL'} tab"><span class="vest-hn-tab-chevron">›</span></button>
         `;
         ['mousedown', 'click'].forEach(evt => {
           box.addEventListener(evt, ev => ev.stopPropagation());
@@ -13000,13 +13277,27 @@
         qtyEl.textContent = qtyStr;
         qtyEl.style.display = qtyStr ? '' : 'none';
       }
+      const pnlClass = (pnlUsd !== null && Number.isFinite(pnlUsd))
+        ? (pnlUsd > 0.005 ? 'pos' : (pnlUsd < -0.005 ? 'neg' : 'flat'))
+        : (isTp ? 'pos' : 'neg');
       const usdEl = box.querySelector('.vest-hn-tpsl-usd');
       if (usdEl) {
         usdEl.textContent = usdText;
-        const pnlClass = (pnlUsd !== null && Number.isFinite(pnlUsd))
-          ? (pnlUsd > 0.005 ? 'pos' : (pnlUsd < -0.005 ? 'neg' : 'flat'))
-          : (isTp ? 'pos' : 'neg');
         usdEl.className = `vest-hn-tpsl-usd ${pnlClass}`;
+      }
+      const collapsedUsdEl = box.querySelector('.vest-hn-collapsed-usd');
+      if (collapsedUsdEl) {
+        collapsedUsdEl.textContent = usdText;
+        collapsedUsdEl.className = `vest-hn-collapsed-usd ${pnlClass}`;
+      }
+      const collapsedDragPxEl = box.querySelector('.vest-hn-collapsed-drag-px');
+      if (collapsedDragPxEl) {
+        if (isDraggingThis) {
+          collapsedDragPxEl.textContent = `· ${priceText}`;
+          collapsedDragPxEl.style.display = '';
+        } else {
+          collapsedDragPxEl.style.display = 'none';
+        }
       }
       const priceEl = box.querySelector('.vest-hn-tpsl-price');
       if (priceEl) priceEl.textContent = priceText;
@@ -13016,14 +13307,30 @@
         pctEl.style.display = (pctText && !isUltraNarrowChart) ? '' : 'none';
       }
 
+      const isTpSlPullout = isCompactMobileChart;
+      const isTpSlExpanded = !isTpSlPullout || Boolean(mobileTradeTabExpanded[kind]);
+
       box.style.setProperty('--hn-fs', `${boxesFontSize}px`);
       box.style.setProperty('--hn-scale', boxesScale.toFixed(3));
       box.classList.toggle('is-mobile-compact', isCompactMobileChart);
       box.classList.toggle('is-mobile-ultra', isUltraNarrowChart);
+      box.classList.toggle('is-mobile-pullout', isTpSlPullout);
+      box.classList.toggle('is-collapsed', isTpSlPullout && !isTpSlExpanded);
+      box.classList.toggle('is-expanded', isTpSlPullout && isTpSlExpanded);
       box.classList.toggle('is-dragging', isDraggingThis);
       box.onpointerdown = (ev) => {
         if (ev.target && ev.target.closest && ev.target.closest('.vest-hn-tpsl-clear')) {
           ev.stopPropagation();
+          return;
+        }
+        if (isTpSlPullout) {
+          ev.stopPropagation();
+          handleMobilePulloutPointerDown(ev, kind, {
+            ownerDoc,
+            isExpanded: isTpSlExpanded,
+            allowVerticalDrag: true,
+            onVerticalDragStart: (origEv, captureEl) => startHypernovaTpSlDrag(origEv, kind, pos, ownerDoc, captureEl)
+          });
           return;
         }
         startHypernovaTpSlDrag(ev, kind, pos, ownerDoc);
@@ -13053,20 +13360,23 @@
         };
       }
 
-      const boxH = box.offsetHeight || (isCompactMobileChart ? Math.round(42 * boxesScale) : Math.round(58 * boxesScale));
-      const boxW = box.offsetWidth || (isCompactMobileChart ? Math.round(92 * boxesScale) : Math.round(142 * boxesScale));
-      const entryBoxH = (hypernovaOverlayEls.entry && hypernovaOverlayEls.entry.offsetHeight) || (isCompactMobileChart ? 34 : Math.round(44 * boxesScale));
+      const boxH = box.offsetHeight || (isTpSlPullout ? (isTpSlExpanded ? Math.round(42 * boxesScale) : 21) : Math.round(58 * boxesScale));
+      const boxW = box.offsetWidth || (isTpSlPullout ? (isTpSlExpanded ? Math.round(108 * boxesScale) : 74) : Math.round(142 * boxesScale));
+      const entryBoxH = (hypernovaOverlayEls.entry && hypernovaOverlayEls.entry.offsetHeight) || (isTpSlPullout ? 24 : Math.round(44 * boxesScale));
       // Anti-overlap: if this TP/SL sits right on top of the Entry box (e.g., SL moved to Breakeven!),
       // offset horizontally to the left of the Entry box so BOTH remain 100% readable & clickable!
-      let rightEdgeOffset = isCompactMobileChart ? 6 : 14;
+      let rightEdgeOffset = isTpSlPullout ? 0 : 14;
+      let isOffsetLeft = false;
       if (
         hypernovaOverlayEls.entry &&
         hypernovaOverlayEls.entry.isConnected &&
         entryY !== null &&
-        Math.abs(clampedY - Math.max(24, Math.min(cssHeight - 24, entryY))) < Math.max(isCompactMobileChart ? 28 : 36, Math.round((entryBoxH + boxH) * 0.56))
+        Math.abs(clampedY - Math.max(24, Math.min(cssHeight - 24, entryY))) < Math.max(isTpSlPullout ? 22 : 36, Math.round((entryBoxH + boxH) * 0.56))
       ) {
-        rightEdgeOffset = (hypernovaOverlayEls.entry.offsetWidth || (isCompactMobileChart ? 124 : Math.round(196 * boxesScale))) + (isCompactMobileChart ? 10 : 22);
+        rightEdgeOffset = (hypernovaOverlayEls.entry.offsetWidth || (isTpSlPullout ? 68 : Math.round(196 * boxesScale))) + (isTpSlPullout ? 6 : 22);
+        isOffsetLeft = true;
       }
+      box.classList.toggle('is-offset-left', isTpSlPullout && isOffsetLeft);
       const leftPx = Math.max(4, cssWidth - boxW - rightEdgeOffset);
       const topPx = Math.max(4, Math.min(cssHeight - boxH - 4, clampedY - boxH / 2));
       box.style.left = `${Math.round(leftPx)}px`;

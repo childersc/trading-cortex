@@ -1,3 +1,9 @@
+Trading Cortex v1.1.170 — Mobile Right-Edge Collapsible Pull-Out Tabs (Entry PnL-Only Pill, SL & TP)
+
+- **Mobile Right-Edge Pull-Out Tabs (`v1.1.170`)**: On mobile viewports, the Entry Bar, Stop Loss, and Take Profit boxes now collapse flush against the right edge of the chart as pull-out tabs so your candles stay completely clear (desktop layout untouched):
+  - **Entry Bar (PnL-Only Collapsed Pill)**: Collapses down to just `‹` + your live color-coded **PnL** (`+$14.50` / `-$9.86`). Tap or swipe left anytime to pull out the full Entry controls (`BE | TP | SL | AT | ×`), and tap `›` or swipe right to collapse it back.
+  - **Stop Loss & Take Profit Tabs**: Collapse down to compact single-line right-edge tabs (`‹ SL -$11.83` / `‹ TP +$24.50`). Tap or swipe left to pull out full details & `×` clear, tap `›` or swipe right to tuck away, or drag vertically up/down right from the tab to move SL/TP anytime.
+
 Trading Cortex v1.1.169 — Mobile Long-Hold Context Menu & Price-Axis `+` Button (Copy Price & Set Alert)
 
 - **Mobile Long-Hold Chart Menu (`v1.1.169`)**: Touch & hold anywhere on the chart canvas (`~0.5s`) to pop up a mobile action menu right at that price with **Copy Price** (clean numeric clipboard copy ready to paste into Limit/TP/SL inputs, iOS Safari-safe) and **Set Alert Here** (drops an audible Cortex Price Alert at that exact level).
