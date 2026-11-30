@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.172`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.173`) are documented in this file.
+
+---
+
+## [v1.1.173] — 2026-11-30
+
+### 🔧 Replaced My Funded Perps Native `Net Pos` Overlay + Added Reverse Position (`⇄`) Button
+- **Clean In-Place Replacement on My Funded Perps (`content/content-main.js`)**:
+  - **Root Cause**: Unlike Hypernova (which uses TradingView's canvas `LineToolPosition`/`LineToolOrder`), My Funded Perps renders its native `Net Pos | +$... | qty | ⇄ | ×` bar and TP/SL pills as a React DOM portal (`[data-funding-perps-chart-labels]` at `z-index: 30`) inside the chart iframe plus hidden `LineToolHorzLine` shapes (`showInObjectsTree: false`), causing the original MFP bar to draw right on top of Trading Cortex's Entry Bar (`z-index: 16`).
+  - Added `syncMfpNativeChartLabelSuppression()` and scoped CSS (`html.vest-hn-suppress-mfp-pos` / `html.vest-hn-suppress-mfp-tpsl`) to cleanly hide MFP's native `position`, `take_profit`, and `stop_loss` DOM pills (leaving `limit`, `liquidation`, and `draft_*` labels untouched, and restoring originals immediately if Chart Visuals are disabled), raised `.vest-hn-chart-box` z-index to `34`/`38`, and suppressed MFP's matching hidden `LineToolHorzLine` entry/TP/SL lines so our line style renders cleanly without duplicates.
+  - Added `extractMfpDomChartPositionInfo()` to read 0ms live PnL directly from MFP's mounted `[data-chart-trading-label-value="true"]` and trigger MFP's native chart Reverse (`[data-chart-trading-label-reverse="true"]`), Close (`[data-chart-trading-label-close="true"]`), and TP/SL cancel handlers instantaneously.
+- **1-Click Reverse Position (`⇄`) Option (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Added a configurable **Reverse Position Button (`⇄`) on Entry Bar** toggle (`reverseButtonEnabled`, default ON) under **Perp Firms → Chart Visuals**.
+  - Added an amber **`⇄`** Reverse button right on the Position Entry Bar (`BE | TP | SL | AT | ⇄` + `×`) that suppresses false SL/TP outcome alerts (`VEST_TV_HYPERNOVA_MANUAL_CLOSE_NOTICE`), invokes native chart Reverse (`nativeReverseFn`) when available, and falls back to `VEST_TV_HYPERNOVA_REVERSE_POSITION` (`executeHypernovaReversePositionAction`, supporting MFP's `[data-testid="position-reverse"]` and `More → Reverse` menu plus mobile card auto-collapse).
+  - Also added exact MFP `[data-testid="position-tp-sl"]` and `[data-execution-shortcut-action="closeFocusedPosition"]` selectors to `findHypernovaPositionRowBySymbol`.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added VM & structural tests verifying MFP DOM portal suppression/restoration, live PnL parsing, native Reverse/Close bridge, and Reverse button settings & handler wiring.
 
 ---
 

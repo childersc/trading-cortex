@@ -1895,6 +1895,7 @@
     enabled: true,
     positionOverlayEnabled: true,
     tpSlBoxesEnabled: true,
+    reverseButtonEnabled: true,
     tradeBoxesFontSize: 11,
     mobileTradeBoxesFontSize: 12,
     tradeLineStyle: 'solid',
@@ -1999,6 +2000,7 @@
       enabled: src.enabled !== false,
       positionOverlayEnabled: src.positionOverlayEnabled !== false,
       tpSlBoxesEnabled: src.tpSlBoxesEnabled !== false,
+      reverseButtonEnabled: src.reverseButtonEnabled !== false,
       tradeBoxesFontSize: Number.isFinite(boxesFontNum) ? Math.max(8, Math.min(24, Math.round(boxesFontNum))) : DEFAULT_HYPERNOVA_VISUALS.tradeBoxesFontSize,
       mobileTradeBoxesFontSize: Number.isFinite(mobileBoxesFontNum) ? Math.max(8, Math.min(24, Math.round(mobileBoxesFontNum))) : DEFAULT_HYPERNOVA_VISUALS.mobileTradeBoxesFontSize,
       tradeLineStyle,
@@ -4557,6 +4559,12 @@
         markHypernovaManualCloseRequested(closePayload.symbol || currentInstrument);
         executeHypernovaClosePositionAction(closePayload);
       }
+    } else if (type === 'VEST_TV_HYPERNOVA_REVERSE_POSITION') {
+      if (isTopWindow && isChartVisualsHost()) {
+        const revPayload = event.data.payload || {};
+        markHypernovaManualCloseRequested(revPayload.symbol || currentInstrument);
+        executeHypernovaReversePositionAction(revPayload);
+      }
     } else if (type === 'VEST_TV_HYPERNOVA_MANUAL_CLOSE_NOTICE') {
       if (isTopWindow && isChartVisualsHost()) {
         const noticePayload = event.data.payload || {};
@@ -6684,11 +6692,23 @@
             null;
           const closeTrigger =
             row.querySelector('[data-testid="close-position-menu-trigger"]') ||
+            row.querySelector('[data-execution-shortcut-action="closeFocusedPosition"]') ||
             rowButtons.find(b => {
               const t = (b.innerText || b.textContent || '').trim();
               const aria = (b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
               return /^(market|close|market\s+close|exit)$/i.test(t) || /close\s*position/i.test(aria);
             }) ||
+            null;
+          const reverseTrigger =
+            row.querySelector('[data-testid="position-reverse"]') ||
+            rowButtons.find(b => {
+              const t = (b.innerText || b.textContent || '').trim();
+              const aria = (b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
+              return /^(reverse|flip)$/i.test(t) || /^reverse(\s+position)?$/i.test(aria);
+            }) ||
+            null;
+          const moreTrigger =
+            rowButtons.find(b => /^more$/i.test((b.innerText || b.textContent || '').trim())) ||
             null;
           return {
             row,
@@ -6697,6 +6717,8 @@
             idxTpSl: -1,
             tpSlTrigger,
             closeTrigger,
+            reverseTrigger,
+            moreTrigger,
             mobileExpandBtn,
             priceDecimals,
             existingTpPrice: null,
@@ -6736,6 +6758,7 @@
         const rowButtons = Array.from(row.querySelectorAll('button, [role="button"]'));
         const tpSlTrigger =
           row.querySelector('[data-testid="position-tpsl"]') ||
+          row.querySelector('[data-testid="position-tp-sl"]') ||
           row.querySelector('.trade-positions-tpsl-cell') ||
           (idxTpSl >= 0 && cells[idxTpSl]
             ? (cells[idxTpSl].querySelector('button, [role="button"], span') || cells[idxTpSl])
@@ -6748,13 +6771,25 @@
           null;
         const closeTrigger =
           row.querySelector('[data-testid="close-position-menu-trigger"]') ||
+          row.querySelector('[data-execution-shortcut-action="closeFocusedPosition"]') ||
           rowButtons.find(b => {
             const t = (b.innerText || b.textContent || '').trim();
             const aria = (b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
             return /^(market|close|market\s+close|exit|×|x)$/i.test(t) || /close|exit/i.test(aria);
           }) ||
           null;
-        return { row, cells, headers, idxTpSl, tpSlTrigger, closeTrigger, priceDecimals, existingTpPrice: null, existingSlPrice: null, isKalshiPro: false };
+        const reverseTrigger =
+          row.querySelector('[data-testid="position-reverse"]') ||
+          rowButtons.find(b => {
+            const t = (b.innerText || b.textContent || '').trim();
+            const aria = (b.getAttribute('aria-label') || b.getAttribute('title') || '').trim();
+            return /^(reverse|flip)$/i.test(t) || /^reverse(\s+position)?$/i.test(aria);
+          }) ||
+          null;
+        const moreTrigger =
+          rowButtons.find(b => /^more$/i.test((b.innerText || b.textContent || '').trim())) ||
+          null;
+        return { row, cells, headers, idxTpSl, tpSlTrigger, closeTrigger, reverseTrigger, moreTrigger, priceDecimals, existingTpPrice: null, existingSlPrice: null, isKalshiPro: false };
       }
     }
     return null;
@@ -7080,6 +7115,55 @@
       await collapseAutoExpandedMobilePositionCard(symbol, savedScrollY);
     }
     showToast(`Use ${venueLabel}'s Close button to exit ${symbol || 'position'}`);
+  }
+
+  async function executeHypernovaReversePositionAction(payload) {
+    const symbol = payload.symbol || '';
+    const venueLabel = getChartVisualsHostDisplayName();
+    let didAutoExpandMobileCard = false;
+    const savedScrollY = (typeof window !== 'undefined' && Number.isFinite(window.scrollY)) ? window.scrollY : null;
+    try {
+      await ensureHypernovaPositionsTabActive();
+      let rowInfo = findHypernovaPositionRowBySymbol(symbol);
+      if (rowInfo && rowInfo.isMobileCard && !rowInfo.reverseTrigger && !rowInfo.moreTrigger && rowInfo.mobileExpandBtn) {
+        didAutoExpandMobileCard = true;
+        dispatchHypernovaClick(rowInfo.mobileExpandBtn);
+        rowInfo = await waitForHypernovaCondition(() => {
+          const next = findHypernovaPositionRowBySymbol(symbol);
+          return next && (next.reverseTrigger || next.moreTrigger) ? next : null;
+        }, 650, 40) || rowInfo;
+      }
+
+      if (rowInfo && rowInfo.reverseTrigger) {
+        dispatchHypernovaClick(rowInfo.reverseTrigger);
+        showToast(`⇄ Triggered ${venueLabel} Reverse for ${symbol || 'active trade'}`);
+        setTimeout(() => syncHypernovaPositionsToMainWorld(true), 600);
+        setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1500);
+        return;
+      }
+
+      // On My Funded Perps, Reverse may be nested inside the row's "More" menu if unpinned from quick actions
+      if (rowInfo && rowInfo.moreTrigger) {
+        dispatchHypernovaClick(rowInfo.moreTrigger);
+        const reverseMenuItem = await waitForHypernovaCondition(() => {
+          const items = Array.from(document.querySelectorAll('[role="menuitem"], [data-slot="dropdown-menu-item"], button'));
+          return items.find(it => /^reverse(\s+position)?$/i.test((it.innerText || it.textContent || '').trim())) || null;
+        }, 650, 40);
+        if (reverseMenuItem) {
+          dispatchHypernovaClick(reverseMenuItem);
+          showToast(`⇄ Triggered ${venueLabel} Reverse for ${symbol || 'active trade'}`);
+          setTimeout(() => syncHypernovaPositionsToMainWorld(true), 600);
+          setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1500);
+          return;
+        }
+      }
+
+      showToast(`${venueLabel} does not expose a native 1-click Reverse button for ${symbol || 'this position'}`);
+    } finally {
+      if (didAutoExpandMobileCard) {
+        setTimeout(() => collapseAutoExpandedMobilePositionCard(symbol, savedScrollY), 260);
+      }
+    }
   }
 
   if (isTopWindow && isChartVisualsHost() && !hypernovaPositionsTimer) {
@@ -9893,6 +9977,17 @@
                   </div>
                   <label class="vest-tvs-switch">
                     <input type="checkbox" id="vest-pf-hn-tpsl-boxes" ${hnVis.tpSlBoxesEnabled ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.6); border:1px solid rgba(255,255,255,0.06);">
+                  <div style="max-width:80%;">
+                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Reverse Position Button (⇄) on Entry Bar</div>
+                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Adds a 1-click Reverse (⇄) button right on the Position Entry bar to flip Long ↔ Short directly from the chart.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-pf-hn-reverse-btn" ${hnVis.reverseButtonEnabled ? 'checked' : ''} />
                     <span class="vest-tvs-switch-slider"></span>
                   </label>
                 </div>
@@ -13377,6 +13472,7 @@
           const prevHn = normalizeHypernovaVisualsConfig(firm.chartVisuals || firm.hypernovaVisuals);
           const hnPos = overlay.querySelector('#vest-pf-hn-pos-overlay');
           const hnTpSl = overlay.querySelector('#vest-pf-hn-tpsl-boxes');
+          const hnRevBtn = overlay.querySelector('#vest-pf-hn-reverse-btn');
           const hnBoxesFont = overlay.querySelector('#vest-pf-hn-boxes-font-size');
           const hnMobileBoxesFont = overlay.querySelector('#vest-pf-hn-mobile-boxes-font-size');
           const hnTradeLineStyle = overlay.querySelector('#vest-pf-hn-trade-line-style');
@@ -13432,6 +13528,7 @@
             enabled: Boolean(hnEn.checked),
             positionOverlayEnabled: hnPos ? Boolean(hnPos.checked) : prevHn.positionOverlayEnabled,
             tpSlBoxesEnabled: hnTpSl ? Boolean(hnTpSl.checked) : prevHn.tpSlBoxesEnabled,
+            reverseButtonEnabled: hnRevBtn ? Boolean(hnRevBtn.checked) : prevHn.reverseButtonEnabled,
             tradeBoxesFontSize: hnBoxesFont ? Number(hnBoxesFont.value) : prevHn.tradeBoxesFontSize,
             mobileTradeBoxesFontSize: hnMobileBoxesFont ? Number(hnMobileBoxesFont.value) : prevHn.mobileTradeBoxesFontSize,
             tradeLineStyle: hnTradeLineStyle ? hnTradeLineStyle.value : prevHn.tradeLineStyle,

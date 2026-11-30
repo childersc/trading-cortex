@@ -1,3 +1,8 @@
+Trading Cortex v1.1.173 — Clean My Funded Perps Entry Bar Replacement & Reverse Position (`⇄`) Button
+
+- **Clean Entry Bar Replacement on My Funded Perps (`v1.1.173`)**: Fixed My Funded Perps' original `Net Pos` pill drawing on top of Trading Cortex's Entry Bar. Trading Cortex now cleanly hides MFP's native `[data-funding-perps-chart-labels]` position, TP, and SL pills (plus matching hidden horizontal lines) whenever Chart Visuals are enabled—and restores them immediately if toggled off—while reading 0ms live PnL and wiring instant native Close, Reverse, and TP/SL cancel directly into our Entry Bar.
+- **Reverse Position (`⇄`) Button (`v1.1.173`)**: Added a 1-click amber **`⇄`** Reverse button directly to the Position Entry Bar (`BE | TP | SL | AT | ⇄`) with a toggle under **Perp Firms → Chart Visuals** (`Reverse Position Button (⇄) on Entry Bar`, ON by default) so you can flip Long ↔ Short directly from the chart.
+
 Trading Cortex v1.1.172 — Fixed Mobile Position Card Staying Open After Moving SL / TP
 
 - **Auto-Collapse Mobile Position Card (`v1.1.172`)**: Fixed an issue on mobile where dragging your Stop Loss, Take Profit, or clicking Breakeven expanded Hypernova's bottom position details card and left it open over the chart. Trading Cortex now automatically collapses the mobile position card right back down (and restores scroll position) as soon as your SL/TP update finishes, while leaving cards you expanded manually untouched.

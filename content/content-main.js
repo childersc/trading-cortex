@@ -9838,6 +9838,7 @@
       enabled: true,
       positionOverlayEnabled: true,
       tpSlBoxesEnabled: true,
+      reverseButtonEnabled: true,
       tradeBoxesFontSize: 11,
       mobileTradeBoxesFontSize: 12,
       tradeLineStyle: 'solid',
@@ -9945,6 +9946,7 @@
       enabled: raw.enabled !== false,
       positionOverlayEnabled: raw.positionOverlayEnabled !== false,
       tpSlBoxesEnabled: raw.tpSlBoxesEnabled !== false,
+      reverseButtonEnabled: raw.reverseButtonEnabled !== false,
       tradeBoxesFontSize: Number.isFinite(boxesFont) ? Math.max(8, Math.min(24, Math.round(boxesFont))) : defaults.tradeBoxesFontSize,
       mobileTradeBoxesFontSize: Number.isFinite(mobileBoxesFont) ? Math.max(8, Math.min(24, Math.round(mobileBoxesFont))) : defaults.mobileTradeBoxesFontSize,
       tradeLineStyle,
@@ -10818,13 +10820,45 @@
 
       for (const src of sources) {
         if (!src || src === mainSeries) continue;
-        // Never match indicators/studies or user chart drawings (LineToolRectangle, LineToolHorzLine, etc.)
+        // Never match indicators/studies or user chart drawings (LineToolRectangle, user LineToolHorzLine, etc.)
         // IMPORTANT: TradingView's native OrderLine & PositionLine ARE LineToolOrder / LineToolPosition — NEVER skip them!
+        // On My Funded Perps, entry/TP/SL horizontal lines are created via createShape({ shape: "horizontal_line", showInObjectsTree: false, text: "" }).
         if (typeof src.metaInfo === 'function' || src._metaInfo || src._studyId) continue;
         const toolName = String(src.toolname || src._toolName || (typeof src.name === 'function' ? src.name() : '') || '');
         const isTvLineToolOrder = /^LineToolOrder$/i.test(toolName);
         const isTvLineToolPosition = /^LineToolPosition$/i.test(toolName);
-        if (/^LineTool/i.test(toolName) && !isTvLineToolOrder && !isTvLineToolPosition) continue;
+        const isMfpHiddenHorzLine = Boolean(
+          typeof getChartVisualsMainWorldFirmId === 'function' &&
+          getChartVisualsMainWorldFirmId() === 'myfundedperpetuals' &&
+          /^LineToolHorzLine$/i.test(toolName) &&
+          knownPosHint &&
+          ((typeof src.showInObjectTree === 'function' && src.showInObjectTree() === false) || src._showInObjectTree === false)
+        );
+        if (/^LineTool/i.test(toolName) && !isTvLineToolOrder && !isTvLineToolPosition && !isMfpHiddenHorzLine) continue;
+
+        if (isMfpHiddenHorzLine) {
+          let hPrice = NaN;
+          try {
+            if (typeof src.points === 'function') {
+              const pts = src.points();
+              if (Array.isArray(pts) && pts[0] && Number.isFinite(Number(pts[0].price))) hPrice = Number(pts[0].price);
+            }
+            if ((!Number.isFinite(hPrice) || hPrice <= 0) && Array.isArray(src._points) && src._points[0]) {
+              hPrice = Number(src._points[0].price);
+            }
+          } catch (e) {}
+          if (Number.isFinite(hPrice) && hPrice > 0) {
+            const matchNear = (ref) => Number.isFinite(Number(ref)) && Number(ref) > 0 && Math.abs(hPrice - Number(ref)) / Number(ref) < 0.0006;
+            if (matchNear(knownPosHint.entryPrice)) {
+              result.positionLines.push({ entryPrice: hPrice, src, adapter: null });
+            } else if (matchNear(knownPosHint.tpPrice)) {
+              result.tpLines.push({ price: hPrice, src, adapter: null });
+            } else if (matchNear(knownPosHint.slPrice)) {
+              result.slLines.push({ price: hPrice, src, adapter: null });
+            }
+          }
+          continue;
+        }
 
         const ctorName = String((src.constructor && src.constructor.name) || '').toLowerCase();
         const adapter = getSourceTradingAdapter(src);
@@ -10969,6 +11003,17 @@
           return false;
         };
 
+        const makeNativeReverseFn = () => {
+          try {
+            if (adapter && typeof adapter.callReverseCallback === 'function') { adapter.callReverseCallback(); return true; }
+            if (adapter && typeof adapter._reverseCallback === 'function') { adapter._reverseCallback(); return true; }
+            if (typeof src.callReverseCallback === 'function') { src.callReverseCallback(); return true; }
+            if (src._reverseCallback && typeof src._reverseCallback === 'function') { src._reverseCallback(); return true; }
+            if (src._onReverse && typeof src._onReverse === 'function') { src._onReverse(); return true; }
+          } catch (e) {}
+          return false;
+        };
+
         const makeNativeCancelFn = () => {
           try {
             if (adapter && typeof adapter.callCancelCallback === 'function') { adapter.callCancelCallback(); return true; }
@@ -11021,7 +11066,8 @@
             isExplicitPnlText,
             src,
             adapter,
-            nativeCloseFn: makeNativeCloseFn
+            nativeCloseFn: makeNativeCloseFn,
+            nativeReverseFn: makeNativeReverseFn
           };
           result.positionLines.push(posObj);
           if (!result.position) result.position = posObj;
@@ -11119,12 +11165,81 @@
     return null;
   }
 
-  function resolveActiveHypernovaPosition(symbolKey, model, livePrice) {
+  function syncMfpNativeChartLabelSuppression(ownerDoc, hnCfg) {
+    const isMfp = getChartVisualsMainWorldFirmId() === 'myfundedperpetuals';
+    const suppressPos = Boolean(isMfp && hnCfg && hnCfg.enabled && hnCfg.positionOverlayEnabled);
+    const suppressTpSl = Boolean(isMfp && hnCfg && hnCfg.enabled && hnCfg.tpSlBoxesEnabled);
+    const docs = [];
+    if (ownerDoc && ownerDoc.documentElement) docs.push(ownerDoc);
+    if (typeof document !== 'undefined' && document && document.documentElement && !docs.includes(document)) {
+      docs.push(document);
+    }
+    for (const d of docs) {
+      try {
+        d.documentElement.classList.toggle('vest-hn-suppress-mfp-pos', suppressPos);
+        d.documentElement.classList.toggle('vest-hn-suppress-mfp-tpsl', suppressTpSl);
+      } catch (e) {}
+    }
+  }
+
+  function extractMfpDomChartPositionInfo(ownerDoc) {
+    if (getChartVisualsMainWorldFirmId() !== 'myfundedperpetuals') return null;
+    const docs = [];
+    if (ownerDoc) docs.push(ownerDoc);
+    if (typeof document !== 'undefined' && document && !docs.includes(document)) docs.push(document);
+    for (const d of docs) {
+      try {
+        const portal = d.querySelector('[data-funding-perps-chart-labels]');
+        if (!portal) continue;
+        const posLabel = portal.querySelector('[data-chart-trading-label="position"]');
+        let livePnl = null;
+        if (posLabel) {
+          const valEl = posLabel.querySelector('[data-chart-trading-label-value="true"]');
+          const rawVal = valEl ? String(valEl.innerText || valEl.textContent || '').trim() : '';
+          const normVal = rawVal.replace(/[\u2212\u2013]/g, '-').replace(/,/g, '');
+          const m = normVal.match(/([+-])?\s*\$\s*(\d+(?:\.\d+)?)/);
+          if (m && m[2]) {
+            const parsed = parseFloat(m[2]) * (m[1] === '-' ? -1 : 1);
+            if (Number.isFinite(parsed)) livePnl = parsed;
+          }
+        }
+        const makeDomClickFn = (selector) => () => {
+          try {
+            const btn = portal.querySelector(selector);
+            if (btn && typeof btn.click === 'function') {
+              btn.click();
+              return true;
+            }
+          } catch (e) {}
+          return false;
+        };
+        return {
+          livePnl,
+          nativeCloseFn: posLabel && posLabel.querySelector('[data-chart-trading-label-close="true"]')
+            ? makeDomClickFn('[data-chart-trading-label="position"] [data-chart-trading-label-close="true"]')
+            : null,
+          nativeReverseFn: posLabel && posLabel.querySelector('[data-chart-trading-label-reverse="true"]')
+            ? makeDomClickFn('[data-chart-trading-label="position"] [data-chart-trading-label-reverse="true"]')
+            : null,
+          tpNativeCancelFn: portal.querySelector('[data-chart-trading-label="take_profit"] [data-chart-trading-label-close="true"]')
+            ? makeDomClickFn('[data-chart-trading-label="take_profit"] [data-chart-trading-label-close="true"]')
+            : null,
+          slNativeCancelFn: portal.querySelector('[data-chart-trading-label="stop_loss"] [data-chart-trading-label-close="true"]')
+            ? makeDomClickFn('[data-chart-trading-label="stop_loss"] [data-chart-trading-label-close="true"]')
+            : null
+        };
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function resolveActiveHypernovaPosition(symbolKey, model, livePrice, ownerDoc = null) {
     const normSym = normalizeHypernovaMainSymbol(symbolKey);
     const domMatch = Array.isArray(liveHypernovaPositions)
       ? liveHypernovaPositions.find(p => p && normalizeHypernovaMainSymbol(p.symbol) === normSym)
       : null;
     const nativeLines = extractNativeHypernovaChartLines(model, domMatch);
+    const mfpDomInfo = extractMfpDomChartPositionInfo(ownerDoc);
 
     if (!nativeLines.position && !domMatch) {
       if (normSym && hypernovaManualTpSlBySymbol[normSym]) {
@@ -11146,9 +11261,12 @@
       ? domMatch.notionalUsd
       : (sizeQty ? sizeQty * entryPrice : null);
 
+    const nativePosForPnl = (mfpDomInfo && Number.isFinite(mfpDomInfo.livePnl))
+      ? { ...(nativeLines.position || {}), unrealizedPnl: mfpDomInfo.livePnl, isExplicitPnlText: true }
+      : nativeLines.position;
     const unrealizedPnl = computeLiveHypernovaUnrealizedPnl(
       domMatch,
-      nativeLines.position,
+      nativePosForPnl,
       side,
       entryPrice,
       sizeQty,
@@ -11192,9 +11310,10 @@
         ? Number(domMatch.breachPrice)
         : null,
       priceDecimals: (domMatch && Number.isInteger(domMatch.priceDecimals)) ? domMatch.priceDecimals : null,
-      nativeCloseFn: nativeLines.position ? nativeLines.position.nativeCloseFn : null,
-      tpNativeCancelFn: nativeLines.tpLine ? nativeLines.tpLine.nativeCancelFn : null,
-      slNativeCancelFn: nativeLines.slLine ? nativeLines.slLine.nativeCancelFn : null,
+      nativeCloseFn: (mfpDomInfo && mfpDomInfo.nativeCloseFn) || (nativeLines.position ? nativeLines.position.nativeCloseFn : null),
+      nativeReverseFn: (mfpDomInfo && mfpDomInfo.nativeReverseFn) || (nativeLines.position ? nativeLines.position.nativeReverseFn : null),
+      tpNativeCancelFn: (mfpDomInfo && mfpDomInfo.tpNativeCancelFn) || (nativeLines.tpLine ? nativeLines.tpLine.nativeCancelFn : null),
+      slNativeCancelFn: (mfpDomInfo && mfpDomInfo.slNativeCancelFn) || (nativeLines.slLine ? nativeLines.slLine.nativeCancelFn : null),
       nativeTpPrice: nativeLines.tpLine ? nativeLines.tpLine.price : null,
       nativeSlPrice: nativeLines.slLine ? nativeLines.slLine.price : null,
       nativeTpPnlUsd: nativeLines.tpLine && Number.isFinite(nativeLines.tpLine.pnlUsd) ? nativeLines.tpLine.pnlUsd : null,
@@ -11262,7 +11381,7 @@
       style.textContent = `
         .vest-hn-chart-box {
           position: absolute !important;
-          z-index: 16 !important;
+          z-index: 34 !important;
           display: inline-flex !important;
           align-items: center !important;
           gap: calc(5px * var(--hn-scale, 1)) !important;
@@ -11406,6 +11525,29 @@
           border-color: rgba(196, 181, 253, 0.95) !important;
           color: #ffffff !important;
           box-shadow: 0 0 8px rgba(139, 92, 246, 0.55) !important;
+        }
+        .vest-hn-ctrl-btn.rev-btn {
+          background: rgba(245, 158, 11, 0.2) !important;
+          border-color: rgba(251, 191, 36, 0.72) !important;
+          color: #fde68a !important;
+          cursor: pointer !important;
+        }
+        .vest-hn-ctrl-btn.rev-btn:hover {
+          background: rgba(245, 158, 11, 0.36) !important;
+          border-color: rgba(252, 211, 77, 0.95) !important;
+          color: #ffffff !important;
+        }
+        /* Cleanly replace My Funded Perps' native DOM chart position/TP/SL pills when Cortex Chart Visuals are active */
+        html.vest-hn-suppress-mfp-pos [data-funding-perps-chart-labels] [data-chart-trading-label="position"] {
+          visibility: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        }
+        html.vest-hn-suppress-mfp-tpsl [data-funding-perps-chart-labels] [data-chart-trading-label="take_profit"],
+        html.vest-hn-suppress-mfp-tpsl [data-funding-perps-chart-labels] [data-chart-trading-label="stop_loss"] {
+          visibility: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
         }
         .vest-hn-ctrl-btn.close-btn {
           width: calc(17px * var(--hn-scale, 1)) !important;
@@ -11818,7 +11960,7 @@
           align-items: stretch !important;
           padding: 0 !important;
           gap: 0 !important;
-          z-index: 20 !important;
+          z-index: 38 !important;
         }
         .vest-hn-entry-box.is-mobile-pullout.is-expanded .vest-hn-tab-body {
           padding: calc(4px * var(--hn-scale, 1)) calc(6px * var(--hn-scale, 1)) !important;
@@ -12325,7 +12467,9 @@
   }
 
   function renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, model, mainSeries, priceToY, yToPrice, cssWidth, cssHeight) {
+    const earlyOwnerDoc = (ictSessionsCanvas && ictSessionsCanvas.ownerDocument) || (targetCanvas && targetCanvas.ownerDocument) || document;
     if (!isHypernovaMainWorldHost()) {
+      syncMfpNativeChartLabelSuppression(earlyOwnerDoc, { enabled: false });
       removeHypernovaOverlayWidgets();
       removeHypernovaPriceAlertWidgets();
       return;
@@ -12334,6 +12478,7 @@
     if (!hnCfg.enabled) {
       restoreHypernovaNativeCurrentPriceLine(model, mainSeries);
       syncHypernovaNativeTradeLineSuppression(model, extractNativeHypernovaChartLines(model, null), hnCfg);
+      syncMfpNativeChartLabelSuppression(earlyOwnerDoc, hnCfg);
       removeHypernovaOverlayWidgets();
       removeHypernovaPriceAlertWidgets();
       return;
@@ -12428,8 +12573,9 @@
     const boxesScale = Math.max(0.72, Math.min(2.25, boxesFontSize / 11));
 
     // Resolve Active Position early so Breach Price can track pre-trade state AND we can suppress duplicate native TP/SL/Position boxes
-    const pos = resolveActiveHypernovaPosition(symbolKey, model, latestChartMarketPrice);
+    const pos = resolveActiveHypernovaPosition(symbolKey, model, latestChartMarketPrice, ownerDoc);
     syncHypernovaNativeTradeLineSuppression(model, pos ? pos._nativeLines : null, hnCfg);
+    syncMfpNativeChartLabelSuppression(ownerDoc, hnCfg);
 
     // 1b. Hypernova Live "Breach Price" Red Line & Badge Box (moves dynamically with Order Ticket & Open Position)
     const breachData = hnCfg.breachPriceLineEnabled ? resolveActiveHypernovaBreachPrice(symbolKey, pos) : null;
@@ -12991,7 +13137,7 @@
 
       if (parentEl) {
         let entryBox = hypernovaOverlayEls.entry;
-        if (!entryBox || !entryBox.isConnected || entryBox.parentElement !== parentEl || !entryBox.querySelector('.trail-btn') || !entryBox.querySelector('.vest-hn-tab-collapsed-pill')) {
+        if (!entryBox || !entryBox.isConnected || entryBox.parentElement !== parentEl || !entryBox.querySelector('.trail-btn') || !entryBox.querySelector('.rev-btn') || !entryBox.querySelector('.vest-hn-tab-collapsed-pill')) {
           if (entryBox && entryBox.isConnected) entryBox.remove();
           entryBox = ownerDoc.createElement('div');
           entryBox.id = 'vest-hn-position-box';
@@ -13018,6 +13164,7 @@
                   <button type="button" class="vest-hn-ctrl-btn tp-btn" title="Grab &amp; drag vertically to set Take Profit (right-click or Esc to cancel)">TP</button>
                   <button type="button" class="vest-hn-ctrl-btn sl-btn" title="Grab &amp; drag vertically to set Stop Loss (right-click or Esc to cancel)">SL</button>
                   <button type="button" class="vest-hn-ctrl-btn trail-btn" title="Auto-Trail: Click to immediately arm &amp; set Stop Loss to your pre-defined Auto-Trail">AT</button>
+                  <button type="button" class="vest-hn-ctrl-btn rev-btn" title="Reverse position (flip Long ↔ Short)">⇄</button>
                 </div>
                 <span class="vest-hn-entry-price"></span>
               </div>
@@ -13156,6 +13303,30 @@
               scheduleIctSessionsRender(false);
             };
           }
+        }
+        const revBtn = entryBox.querySelector('.rev-btn');
+        if (revBtn) {
+          revBtn.style.display = hnCfg.reverseButtonEnabled !== false ? '' : 'none';
+          revBtn.title = `Reverse ${isShort ? 'Short → Long' : 'Long → Short'} position`;
+          revBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            try {
+              window.top.postMessage({
+                type: 'VEST_TV_HYPERNOVA_MANUAL_CLOSE_NOTICE',
+                payload: { symbol: pos.symbol, side: pos.side }
+              }, '*');
+            } catch (err) {}
+            const reversedNative = typeof pos.nativeReverseFn === 'function' ? pos.nativeReverseFn() : false;
+            if (!reversedNative) {
+              try {
+                window.top.postMessage({
+                  type: 'VEST_TV_HYPERNOVA_REVERSE_POSITION',
+                  payload: { symbol: pos.symbol, side: pos.side }
+                }, '*');
+              } catch (err) {}
+            }
+          };
         }
         const closeBtn = entryBox.querySelector('.close-btn');
         if (closeBtn) {

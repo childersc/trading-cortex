@@ -1611,6 +1611,83 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(clickCount, 2, 'Already-collapsed mobile card must not be clicked again');
       assert.strictEqual(isolatedSrc.includes('if (didAutoExpandMobileCard) {') && isolatedSrc.includes('await collapseAutoExpandedMobilePositionCard(symbol, savedScrollY);'), true, 'submitHypernovaTpSlModalValue finally block must auto-collapse mobile card');
       console.log('✓ Mobile position card auto-collapse after TP/SL submission (with retry + scroll restore) verified');
+
+      // 15. My Funded Perps native DOM label suppression ([data-funding-perps-chart-labels]) + Reverse Position (⇄) button & handler
+      const mfpBlock = extractBlock(
+        mainSrc,
+        'function syncMfpNativeChartLabelSuppression(',
+        'function resolveActiveHypernovaPosition('
+      );
+      const classSet = new Set();
+      let reverseClicked = false;
+      let closeClicked = false;
+      const mockPortal = {
+        querySelector: (sel) => {
+          if (sel === '[data-chart-trading-label="position"]') {
+            return {
+              querySelector: (sub) => {
+                if (sub === '[data-chart-trading-label-value="true"]') return { innerText: '+$3.50' };
+                if (sub === '[data-chart-trading-label-reverse="true"]') return { click: () => { reverseClicked = true; } };
+                if (sub === '[data-chart-trading-label-close="true"]') return { click: () => { closeClicked = true; } };
+                return null;
+              }
+            };
+          }
+          if (sel === '[data-chart-trading-label="position"] [data-chart-trading-label-reverse="true"]') {
+            return { click: () => { reverseClicked = true; } };
+          }
+          if (sel === '[data-chart-trading-label="position"] [data-chart-trading-label-close="true"]') {
+            return { click: () => { closeClicked = true; } };
+          }
+          return null;
+        }
+      };
+      const mockDoc = {
+        documentElement: {
+          classList: {
+            toggle: (cls, on) => { if (on) classSet.add(cls); else classSet.delete(cls); }
+          }
+        },
+        querySelector: (sel) => (sel === '[data-funding-perps-chart-labels]' ? mockPortal : null)
+      };
+      const mfpCtx = { firmId: 'myfundedperpetuals', document: mockDoc };
+      vm.runInNewContext(
+        `function getChartVisualsMainWorldFirmId() { return firmId; }
+         ${mfpBlock}
+         this.syncMfpNativeChartLabelSuppression = syncMfpNativeChartLabelSuppression;
+         this.extractMfpDomChartPositionInfo = extractMfpDomChartPositionInfo;`,
+        mfpCtx
+      );
+
+      // When enabled on MFP: both position & TP/SL native DOM labels are suppressed
+      mfpCtx.syncMfpNativeChartLabelSuppression(mockDoc, { enabled: true, positionOverlayEnabled: true, tpSlBoxesEnabled: true });
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-pos'), true, 'MFP native position pill must be suppressed when positionOverlayEnabled is ON');
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-tpsl'), true, 'MFP native TP/SL pills must be suppressed when tpSlBoxesEnabled is ON');
+
+      // When disabled: suppression classes are cleanly removed so original MFP pills return immediately
+      mfpCtx.syncMfpNativeChartLabelSuppression(mockDoc, { enabled: false, positionOverlayEnabled: true, tpSlBoxesEnabled: true });
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-pos'), false, 'Disabling Chart Visuals must restore MFP native position pill');
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-tpsl'), false, 'Disabling Chart Visuals must restore MFP native TP/SL pills');
+
+      // Live PnL + native Reverse & Close bridge extracted from MFP DOM portal
+      const domInfo = mfpCtx.extractMfpDomChartPositionInfo(mockDoc);
+      assert.ok(domInfo, 'Must extract MFP DOM portal position info');
+      assert.strictEqual(domInfo.livePnl, 3.5, 'Must parse live PnL from MFP data-chart-trading-label-value');
+      assert.strictEqual(domInfo.nativeReverseFn(), true);
+      assert.strictEqual(reverseClicked, true, 'nativeReverseFn must click MFP data-chart-trading-label-reverse');
+      assert.strictEqual(domInfo.nativeCloseFn(), true);
+      assert.strictEqual(closeClicked, true, 'nativeCloseFn must click MFP data-chart-trading-label-close');
+
+      // Structural checks for Reverse button config, UI toggle, Entry bar button & isolated-world handler
+      assert.strictEqual(isolatedSrc.includes('reverseButtonEnabled: true'), true, 'reverseButtonEnabled must default to true');
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-reverse-btn"'), true, 'Settings must expose Reverse Position Button toggle');
+      assert.strictEqual(isolatedSrc.includes("type === 'VEST_TV_HYPERNOVA_REVERSE_POSITION'"), true, 'Isolated world must handle VEST_TV_HYPERNOVA_REVERSE_POSITION');
+      assert.strictEqual(isolatedSrc.includes('[data-testid="position-reverse"]'), true, 'Isolated world must support MFP position-reverse button');
+      assert.strictEqual(isolatedSrc.includes('[data-testid="position-tp-sl"]'), true, 'Isolated world must support MFP position-tp-sl button');
+      assert.strictEqual(mainSrc.includes('vest-hn-ctrl-btn rev-btn'), true, 'Entry box must include Reverse (⇄) button');
+      assert.strictEqual(mainSrc.includes('VEST_TV_HYPERNOVA_REVERSE_POSITION'), true, 'Entry box Reverse button must post VEST_TV_HYPERNOVA_REVERSE_POSITION fallback');
+      assert.strictEqual(mainSrc.includes('html.vest-hn-suppress-mfp-pos [data-funding-perps-chart-labels] [data-chart-trading-label="position"]'), true, 'CSS must hide MFP native position pill when active');
+      console.log('✓ My Funded Perps native DOM pill replacement (Net Pos / TP / SL) & Reverse Position (⇄) button verified');
       console.log('All Hypernova Chart Visuals tests passed!');
     });
   }).catch(err => {
