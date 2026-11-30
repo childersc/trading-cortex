@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.174`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.175`) are documented in this file.
+
+---
+
+## [v1.1.175] — 2026-11-30
+
+### 🔧 Fixed Cross-Asset Pair Trade Collision Hijacking Chart Entry / TP / SL Labels (e.g., `HYPE/SKY Pair` vs `HYPE/USD`)
+- **Root Cause (`content/content-isolated.js`, `content/content-main.js`)**:
+  - `extractSymbolFromCellText()` only recognized USD/stablecoin/PERP quote suffixes (`USD|USDT|USDC|PERP`), so cross-asset Pair Trade rows like **`HYPE/SKY Pair`** in Hypernova's Positions table were truncated to **`HYPE`**!
+  - Whenever a Pair Trade sharing the same base ticker sat above the single-asset perp row (e.g. Row 1 `HYPE/SKY Pair` @ `1,315.9` above Row 2 `HYPE 2x` Short @ `$64.705`), both the chart overlay AND TP/SL/Close row lookup matched the Pair Trade row instead—clamping the Entry/TP/SL labels to completely wrong prices (`1,315.90` / `1,342.20`) and even routing SL drags to the wrong position row.
+- **Fix**:
+  - Updated `normalizeHypernovaBaseSymbol()`, `normalizeHypernovaMainSymbol()`, and `extractSymbolFromCellText()` to preserve cross-asset Pair symbols (`HYPE/SKY Pair` → `HYPE/SKY`, `ETH/BTC` → `ETH/BTC`, `1000PEPE/1000BONK` → `1000PEPE/1000BONK`) while still normalizing standard USD/stablecoin/perp quotes (`HYPE/USD`, `BTC-USD`, `ETH-PERP`, `KXTSMPERP`) to their base symbol.
+  - Updated desktop & mobile Positions scraping (`scrapeVenueOpenPositionsWithMeta`, `scrapeHypernovaMobilePositions`) and `findHypernovaPositionRowBySymbol()` to inspect the full coin cell whenever a `Pair` badge or `/` separator is present, tag `isPair` explicitly, enforce strict pair-vs-single-asset matching on both chart lookup and TP/SL/BE/Close/Reverse row targeting, and add `data-side` + Breach/Mark-vs-PnL side fallback on desktop rows.
+  - Added defense-in-depth in `resolveActiveHypernovaPosition()`: matches exact pair-ness, picks the closest `entryPrice` if multiple rows match, and rejects any scraped DOM row whose `entryPrice` deviates by `>15%` from the chart's own native TradingView position line.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added Section 16 VM regression tests covering `HYPE/SKY Pair` vs `HYPE/USD` normalization, cell extraction, `resolveActiveHypernovaPosition` isolation, and the `>15%` native-entry sanity guard.
 
 ---
 

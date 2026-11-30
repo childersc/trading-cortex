@@ -1737,6 +1737,91 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(mainSrc.includes('VEST_TV_HYPERNOVA_REVERSE_POSITION'), true, 'Entry box Reverse button must post VEST_TV_HYPERNOVA_REVERSE_POSITION fallback');
       assert.strictEqual(mainSrc.includes('html.vest-hn-suppress-mfp-pos [data-funding-perps-chart-labels] [data-chart-trading-label="position"]'), true, 'CSS must hide MFP native position pill when active');
       console.log('✓ My Funded Perps native DOM pill replacement (Net Pos / TP / SL) & Reverse Position (⇄) button verified');
+
+      // 16. Cross-Asset Pair Trade Isolation (e.g. "HYPE/SKY Pair" must NEVER collide with single-asset "HYPE/USD")
+      const pairSymIsoBlock = extractBlock(
+        isolatedSrc,
+        'function normalizeHypernovaBaseSymbol(raw)',
+        'function parseHypernovaNumber(text)'
+      );
+      const pairSymMainBlock = extractBlock(
+        mainSrc,
+        'function normalizeHypernovaMainSymbol(raw)',
+        'function formatHypernovaDisplayPrice(price)'
+      );
+      const resolvePosBlock = extractBlock(
+        mainSrc,
+        'function resolveActiveHypernovaPosition(',
+        'function resolveActiveHypernovaBreachPrice('
+      );
+      const pairCtx = {
+        liveHypernovaPositions: [
+          { symbol: 'HYPE/SKY', side: 'long', entryPrice: 1315.9, sizeQty: 0.07575, notionalUsd: 99.61, unrealizedPnl: -0.12, tpPrice: 1342.2, slPrice: 64.9, isPair: true, source: 'dom' },
+          { symbol: 'HYPE', side: 'short', entryPrice: 64.705, markPrice: 64.594, sizeQty: 11.5, notionalUsd: 742.83, unrealizedPnl: 1.28, breachPrice: 69.191, tpPrice: null, slPrice: null, isPair: false, source: 'dom' }
+        ],
+        hypernovaManualTpSlBySymbol: {},
+        mfpCachedChartTpSlBySymbol: {},
+        extractNativeHypernovaChartLines: (model) => model.__native || { position: null, tpLine: null, slLine: null, positionLines: [], tpLines: [], slLines: [] },
+        extractMfpDomChartPositionInfo: () => null,
+        computeLiveHypernovaUnrealizedPnl: (domMatch, nativePos) => (nativePos && nativePos.unrealizedPnl !== undefined ? nativePos.unrealizedPnl : (domMatch ? domMatch.unrealizedPnl : null))
+      };
+      vm.runInNewContext(
+        `${pairSymIsoBlock}
+         ${pairSymMainBlock}
+         ${resolvePosBlock}
+         this.normalizeHypernovaBaseSymbol = normalizeHypernovaBaseSymbol;
+         this.extractSymbolFromCellText = extractSymbolFromCellText;
+         this.normalizeHypernovaMainSymbol = normalizeHypernovaMainSymbol;
+         this.resolveActiveHypernovaPosition = resolveActiveHypernovaPosition;`,
+        pairCtx
+      );
+
+      // Symbol normalization & cell text extraction must distinguish cross-asset pairs from USD perps
+      assert.strictEqual(pairCtx.extractSymbolFromCellText('HYPE/SKY Pair'), 'HYPE/SKY');
+      assert.strictEqual(pairCtx.extractSymbolFromCellText('HYPE 2x'), 'HYPE');
+      assert.strictEqual(pairCtx.extractSymbolFromCellText('HYPE/USD'), 'HYPE');
+      assert.strictEqual(pairCtx.extractSymbolFromCellText('HYPE 2x 11.50 $742.83 TP/SL Close'), 'HYPE');
+      assert.strictEqual(pairCtx.extractSymbolFromCellText('ETH/BTC Pair'), 'ETH/BTC');
+      assert.strictEqual(pairCtx.extractSymbolFromCellText('1000PEPE/1000BONK Pair'), '1000PEPE/1000BONK');
+      assert.strictEqual(pairCtx.normalizeHypernovaMainSymbol('HYPERLIQUID:HYPE/SKY'), 'HYPE/SKY');
+      assert.strictEqual(pairCtx.normalizeHypernovaMainSymbol('HYPE/SKY Pair'), 'HYPE/SKY');
+      assert.strictEqual(pairCtx.normalizeHypernovaMainSymbol('HYPE-SKY'), 'HYPE/SKY');
+      assert.strictEqual(pairCtx.normalizeHypernovaMainSymbol('HYPE/USD'), 'HYPE');
+      assert.strictEqual(pairCtx.normalizeHypernovaMainSymbol('HYPE-PERP'), 'HYPE');
+
+      // On HYPE/USD chart: must resolve HYPE Short @ 64.705 (NOT HYPE/SKY Pair @ 1315.9!)
+      const hypePos = pairCtx.resolveActiveHypernovaPosition('HYPE/USD', {}, 64.594);
+      assert.ok(hypePos, 'Must resolve single-asset HYPE position on HYPE/USD chart');
+      assert.strictEqual(hypePos.symbol, 'HYPE');
+      assert.strictEqual(hypePos.side, 'short');
+      assert.strictEqual(hypePos.entryPrice, 64.705);
+      assert.strictEqual(hypePos.sizeQty, 11.5);
+      assert.strictEqual(hypePos.tpPrice, null, 'Must never bleed HYPE/SKY TP into HYPE/USD');
+      assert.strictEqual(hypePos.slPrice, null, 'Must never bleed HYPE/SKY SL into HYPE/USD');
+
+      // On HYPE/SKY pair chart: must resolve HYPE/SKY Pair @ 1315.9 with its own TP/SL
+      const pairPos = pairCtx.resolveActiveHypernovaPosition('HYPE/SKY', {}, 1312.7);
+      assert.ok(pairPos, 'Must resolve HYPE/SKY pair position on HYPE/SKY chart');
+      assert.strictEqual(pairPos.symbol, 'HYPE/SKY');
+      assert.strictEqual(pairPos.entryPrice, 1315.9);
+      assert.strictEqual(pairPos.tpPrice, 1342.2);
+      assert.strictEqual(pairPos.slPrice, 64.9);
+
+      // Defense-in-depth: if a bogus DOM row shares a symbol but deviates >15% from the chart's native position line, reject the DOM row
+      pairCtx.liveHypernovaPositions = [
+        { symbol: 'HYPE', side: 'long', entryPrice: 1315.9, sizeQty: 0.07575, tpPrice: 1342.2, slPrice: 64.9, isPair: false, source: 'dom' }
+      ];
+      const guardedPos = pairCtx.resolveActiveHypernovaPosition('HYPE/USD', {
+        __native: {
+          position: { entryPrice: 64.705, side: 'short', sizeQty: 11.5, unrealizedPnl: 1.28, isExplicitPnlText: true },
+          tpLine: null, slLine: null, positionLines: [], tpLines: [], slLines: []
+        }
+      }, 64.594);
+      assert.ok(guardedPos, 'Must fall back cleanly to native chart position when DOM row entry price mismatches >15%');
+      assert.strictEqual(guardedPos.entryPrice, 64.705);
+      assert.strictEqual(guardedPos.side, 'short');
+      assert.strictEqual(guardedPos.tpPrice, null);
+      console.log('✓ Cross-asset Pair Trade isolation (HYPE/SKY Pair vs HYPE/USD) & >15% entry sanity guard verified');
       console.log('All Hypernova Chart Visuals tests passed!');
     });
   }).catch(err => {

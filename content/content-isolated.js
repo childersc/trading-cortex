@@ -5506,9 +5506,40 @@
   let hypernovaSyncTickCount = 0;
 
   function normalizeHypernovaBaseSymbol(raw) {
-    const rawStr = String(raw || '').toUpperCase().trim();
+    let rawStr = String(raw || '').toUpperCase().trim();
+    if (!rawStr) return '';
+    rawStr = rawStr.replace(/^.*:/, '').trim();
+    const hadPairTag = /\b(PAIR|PAIRS)\b/i.test(rawStr);
+    rawStr = rawStr
+      .replace(/\b(PAIR|PAIRS|PERP|PERPETUAL|SPOT|MARGIN|CROSS|ISOLATED|NEUTRAL)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Preserve explicit cross-asset Pair Trades (e.g. "HYPE/SKY Pair" -> "HYPE/SKY", "ETH/BTC" -> "ETH/BTC")
+    // while still stripping standard fiat/stablecoin/perp quotes ("HYPE/USD", "BTC-USD", "SOLUSDT" -> "HYPE", "BTC", "SOL")!
+    const quoteSet = /^(USD|USDT|USDC|USDH|USDE|PERP|PERPETUAL)$/;
+    const slashPair = rawStr.match(/^([A-Z0-9]{1,16})\s*\/\s*([A-Z0-9]{1,16})$/);
+    if (slashPair) {
+      const legA = slashPair[1].replace(/(PERPETUAL|PERP|USDT|USDC|USD)$/i, '') || slashPair[1];
+      const legB = slashPair[2];
+      if (!quoteSet.test(legB)) {
+        const cleanB = legB.replace(/(PERPETUAL|PERP|USDT|USDC|USD)$/i, '') || legB;
+        if (legA && cleanB && legA !== cleanB) {
+          return `${legA}/${cleanB}`;
+        }
+      }
+    }
+    const dashPair = rawStr.match(/^([A-Z0-9]{2,16})\s*[-_]\s*([A-Z0-9]{2,16})$/);
+    if (dashPair && !quoteSet.test(dashPair[2])) {
+      const legA = dashPair[1];
+      const legB = dashPair[2];
+      const looksLikeAlphaPair = /^[A-Z]{2,10}$/.test(legA) && /^[A-Z]{2,10}$/.test(legB) && !legA.startsWith('KX');
+      if ((hadPairTag || looksLikeAlphaPair) && legA !== legB) {
+        return `${legA}/${legB}`;
+      }
+    }
+
     let s = rawStr
-      .replace(/^.*:/, '')
       .replace(/\b(PERP|PERPETUAL|USD|USDT|USDC)\b/gi, '')
       .replace(/[^A-Z0-9]/g, '');
     s = s.replace(/(PERPETUAL|PERP|USDT|USDC|USD)$/i, '');
@@ -5522,10 +5553,13 @@
 
   function extractSymbolFromCellText(raw) {
     const cleaned = String(raw || '')
+      .replace(/\b(?:tp\s*\/\s*sl|n\s*\/\s*a|p\s*\/\s*l|r\s*\/\s*r|buy\s*\/\s*sell|long\s*\/\s*short)\b/gi, ' ')
       .replace(/\b\d+(?:\.\d+)?x\b/gi, ' ')
-      .replace(/\b(long|short|cross|isolated|perp|perpetual)\b/gi, ' ')
+      .replace(/\b(long|short|cross|isolated|perp|perpetual|pair|pairs|neutral)\b/gi, ' ')
       .trim();
-    const m = cleaned.match(/\b([A-Z][A-Z0-9]{1,13}(?:[-/_](?:USD|USDT|USDC|PERP))?|\d{2,4}[A-Z]{2,10}(?:[-/_](?:USD|USDT|USDC|PERP))?)\b/i);
+    // Single left-to-right regex: match explicit A/B pairs (e.g. "HYPE/SKY Pair", "HYPE/USD") at the earliest position
+    // so cross-asset pair trades are never truncated to their first leg ("HYPE")!
+    const m = cleaned.match(/\b((?:[A-Z][A-Z0-9]{0,13}|\d{2,4}[A-Z]{2,10})\s*\/\s*(?:[A-Z][A-Z0-9]{0,13}|\d{2,4}[A-Z]{2,10})|[A-Z][A-Z0-9]{1,13}(?:[-_](?:USD|USDT|USDC|PERP))?|\d{2,4}[A-Z]{2,10}(?:[-_](?:USD|USDT|USDC|PERP))?)\b/i);
     return m ? normalizeHypernovaBaseSymbol(m[1]) : '';
   }
 
@@ -6072,12 +6106,16 @@
       };
 
       for (const row of visibleRows) {
-        const symTextEl = row.querySelector('[data-testid="symbol-text"]') || row.querySelector('[data-testid$="-coin"]');
-        const rawSymStr = symTextEl
-          ? (symTextEl.innerText || symTextEl.textContent || '').replace(/^market\b/i, '').trim()
-          : '';
+        const symTextEl = row.querySelector('[data-testid="symbol-text"]');
+        const coinCellEl = row.querySelector('[data-testid$="-coin"]');
+        const symElText = symTextEl ? (symTextEl.innerText || symTextEl.textContent || '').replace(/^market\b/i, '').trim() : '';
+        const coinCellText = coinCellEl ? (coinCellEl.innerText || coinCellEl.textContent || '').replace(/^market\b/i, '').trim() : '';
+        const rawSymStr = (symElText && !symElText.includes('/') && (/\bpair\b/i.test(coinCellText) || /[A-Z0-9]\s*\/\s*[A-Z0-9]/i.test(coinCellText)))
+          ? coinCellText
+          : (symElText || coinCellText);
         const symbol = extractSymbolFromCellText(rawSymStr);
         if (!symbol) continue;
+        const isPairPosition = Boolean(symbol.includes('/') || /\bpair\b/i.test(coinCellText || rawSymStr));
 
         const dataSide = String(row.getAttribute('data-side') || '').toLowerCase();
         const rowCls = String(row.className || '').toLowerCase();
@@ -6167,6 +6205,7 @@
           tpPrice,
           slPrice,
           priceDecimals,
+          isPair: isPairPosition,
           isMobileCard: true
         });
       }
@@ -6227,9 +6266,12 @@
         const pnlTd = row.querySelector('td[data-testid$="-pnl"]');
         const tpSlEl = row.querySelector('[data-testid="position-tpsl"]') || row.querySelector('td[data-testid$="-tpsl"]');
 
-        const rawSymStr = symTextEl
-          ? (symTextEl.innerText || symTextEl.textContent || '').trim()
-          : (cellTexts[idxSym] || cellTexts[0] || '');
+        const symCellText = cellTexts[idxSym] || cellTexts[0] || '';
+        const symElText = symTextEl ? (symTextEl.innerText || symTextEl.textContent || '').trim() : '';
+        // If the coin cell contains a Pair trade (e.g. "HYPE/SKY Pair") while symbol-text only wraps the first leg, prefer the full cell!
+        const rawSymStr = (symElText && !symElText.includes('/') && (/\bpair\b/i.test(symCellText) || /[A-Z0-9]\s*\/\s*[A-Z0-9]/i.test(symCellText)))
+          ? symCellText
+          : (symElText || symCellText);
         const symbol = extractSymbolFromCellText(rawSymStr);
         if (!symbol) continue;
 
@@ -6241,12 +6283,14 @@
         const valueText = valueTd ? (valueTd.innerText || valueTd.textContent || '').trim() : (idxValue >= 0 ? cellTexts[idxValue] : '');
         const pnlText = pnlTd ? (pnlTd.innerText || pnlTd.textContent || '').trim() : (idxPnl >= 0 ? cellTexts[idxPnl] : '');
         const tpSlText = tpSlEl ? (tpSlEl.innerText || tpSlEl.textContent || '').trim() : (idxTpSl >= 0 ? cellTexts[idxTpSl] : '');
+        const isPairPosition = Boolean(symbol.includes('/') || /\bpair\b/i.test(symCellText) || /^\s*neutral\s*$/i.test(sizeText));
 
-        // Detect side across Hypernova (`row-short`), MFP (`Side` column), and Kalshi (`Yes`/`No`/`Long`/`Short`)
+        // Detect side across Hypernova (`data-side` / `row-short`), MFP (`Side` column), and Kalshi (`Yes`/`No`/`Long`/`Short`)
+        const dataSide = String(row.getAttribute('data-side') || '').toLowerCase();
         const rowCls = String(row.className || '').toLowerCase();
         let side = null;
-        if (rowCls.includes('row-short') || /\b(short|sell|no)\b/i.test(sideText) || /\bshort\b/i.test(rawSymStr) || /\bshort\b/i.test(rowText)) side = 'short';
-        else if (rowCls.includes('row-long') || /\b(long|buy|yes)\b/i.test(sideText) || /\blong\b/i.test(rawSymStr) || /\blong\b/i.test(rowText)) side = 'long';
+        if (dataSide === 'short' || rowCls.includes('row-short') || /\b(short|sell|no)\b/i.test(sideText) || /\bshort\b/i.test(rawSymStr) || /\bshort\b/i.test(rowText)) side = 'short';
+        else if (dataSide === 'long' || rowCls.includes('row-long') || /\b(long|buy|yes)\b/i.test(sideText) || /\blong\b/i.test(rawSymStr) || /\blong\b/i.test(rowText)) side = 'long';
 
         const entryPrice = Math.abs(parseHypernovaNumber(entryText));
         if (!Number.isFinite(entryPrice) || entryPrice <= 0) continue;
@@ -6255,15 +6299,15 @@
         const rawSizeNum = parseHypernovaNumber(sizeText);
         const rawValNum = Math.abs(parseHypernovaNumber(valueText));
 
-        if (!side && Number.isFinite(rawSizeNum) && rawSizeNum !== 0) {
-          side = rawSizeNum < 0 ? 'short' : 'long';
+        if (!side && Number.isFinite(rawSizeNum) && rawSizeNum < 0) {
+          side = 'short';
         }
         if (!side) {
           const checkCell = (idxSide >= 0 && cells[idxSide]) || cells[idxSym];
           const coloredEl = checkCell?.querySelector('[class*="red"], [class*="rose"], [class*="short"], [class*="sell"], [class*="danger"], [class*="destructive"]');
           const greenEl = checkCell?.querySelector('[class*="green"], [class*="emerald"], [class*="long"], [class*="buy"], [class*="success"]');
           if (coloredEl && !greenEl) side = 'short';
-          else side = 'long';
+          else if (greenEl && !coloredEl) side = 'long';
         }
 
         let sizeQty = Number.isFinite(rawSizeNum) && rawSizeNum !== 0 ? Math.abs(rawSizeNum) : NaN;
@@ -6302,6 +6346,18 @@
 
         const breachPriceRaw = breachText && !/n\/a|^[-—]+$/i.test(breachText) ? Math.abs(parseHypernovaNumber(breachText)) : NaN;
         const breachPrice = Number.isFinite(breachPriceRaw) && breachPriceRaw > 0 ? breachPriceRaw : null;
+        // Infer side from breachPrice or mark-vs-entry PnL sign if DOM classes/attributes didn't specify side explicitly
+        if (!side && breachPrice && entryPrice > 0) {
+          if (breachPrice > entryPrice * 1.001) side = 'short';
+          else if (breachPrice < entryPrice * 0.999) side = 'long';
+        }
+        if (!side && Number.isFinite(markPrice) && markPrice > 0 && Number.isFinite(unrealizedPnl) && Math.abs(unrealizedPnl) > 0.02) {
+          const delta = markPrice - entryPrice;
+          if (Math.abs(delta) / entryPrice > 0.0005) {
+            side = (delta * unrealizedPnl) < 0 ? 'short' : 'long';
+          }
+        }
+        if (!side) side = 'long';
         const priceDecimals = Math.max(
           getHypernovaDecimalPlaces(entryText),
           getHypernovaDecimalPlaces(markText),
@@ -6319,7 +6375,8 @@
           unrealizedPnl: Number.isFinite(unrealizedPnl) ? unrealizedPnl : null,
           tpPrice,
           slPrice,
-          priceDecimals
+          priceDecimals,
+          isPair: isPairPosition
         });
       }
       return { foundTable: true, positions };
@@ -6353,7 +6410,8 @@
         tpPrice: Number.isFinite(Number(raw.tpPrice)) && Number(raw.tpPrice) > 0 ? Number(raw.tpPrice) : null,
         slPrice: Number.isFinite(Number(raw.slPrice)) && Number(raw.slPrice) > 0 ? Number(raw.slPrice) : null,
         breachPrice: Number.isFinite(Number(raw.breachPrice)) && Number(raw.breachPrice) > 0 ? Number(raw.breachPrice) : null,
-        priceDecimals: Number.isInteger(raw.priceDecimals) ? raw.priceDecimals : null
+        priceDecimals: Number.isInteger(raw.priceDecimals) ? raw.priceDecimals : null,
+        isPair: Boolean(raw.isPair || sym.includes('/'))
       });
     }
     lastApiCapturedPositions = normalized;
@@ -6662,6 +6720,7 @@
       return findKalshiProPositionRowBySymbol(symbol);
     }
     const targetSym = normalizeHypernovaBaseSymbol(symbol);
+    const targetIsPair = Boolean(targetSym && targetSym.includes('/'));
     const found = findHypernovaPositionsTableAndRows();
     if (!found || !found.rows.length) {
       // Fallback: Hypernova mobile positions cards (`[data-testid^="positions-mobile-row-"]`)
@@ -6670,10 +6729,16 @@
         return rr.width > 0 && rr.height > 0;
       });
       for (const row of mobileRows) {
-        const symTextEl = row.querySelector('[data-testid="symbol-text"]') || row.querySelector('[data-testid$="-coin"]');
-        const symText = symTextEl ? (symTextEl.innerText || symTextEl.textContent || '').replace(/^market\b/i, '').trim() : '';
+        const symTextEl = row.querySelector('[data-testid="symbol-text"]');
+        const coinCellEl = row.querySelector('[data-testid$="-coin"]');
+        const symElText = symTextEl ? (symTextEl.innerText || symTextEl.textContent || '').replace(/^market\b/i, '').trim() : '';
+        const coinCellText = coinCellEl ? (coinCellEl.innerText || coinCellEl.textContent || '').replace(/^market\b/i, '').trim() : '';
+        const symText = (symElText && !symElText.includes('/') && (/\bpair\b/i.test(coinCellText) || /[A-Z0-9]\s*\/\s*[A-Z0-9]/i.test(coinCellText)))
+          ? coinCellText
+          : (symElText || coinCellText);
         const rowSym = extractSymbolFromCellText(symText);
-        if (!targetSym || rowSym === targetSym) {
+        const rowIsPair = Boolean(rowSym.includes('/') || /\bpair\b/i.test(coinCellText || symText));
+        if (!targetSym || (rowSym === targetSym && rowIsPair === targetIsPair)) {
           const entryEl = row.querySelector('[data-testid$="-entry"] .trade-positions-mobile-detail-value') || row.querySelector('[data-testid$="-entry"]');
           const markEl = row.querySelector('[data-testid$="-mark"] .trade-positions-mobile-detail-value') || row.querySelector('[data-testid$="-mark"]');
           const entryText = entryEl ? (entryEl.innerText || entryEl.textContent || '') : '';
@@ -6740,11 +6805,14 @@
       const cells = Array.from(row.querySelectorAll('td, [role="cell"]'));
       if (cells.length < 3) continue;
       const symTextEl = row.querySelector('[data-testid="symbol-text"]');
-      const symText = symTextEl
-        ? (symTextEl.innerText || symTextEl.textContent || '').trim()
-        : (cells[idxSym] ? (cells[idxSym].innerText || cells[idxSym].textContent) : (row.innerText || '')).trim();
+      const symCellText = (cells[idxSym] ? (cells[idxSym].innerText || cells[idxSym].textContent) : (row.innerText || '')).trim();
+      const symElText = symTextEl ? (symTextEl.innerText || symTextEl.textContent || '').trim() : '';
+      const symText = (symElText && !symElText.includes('/') && (/\bpair\b/i.test(symCellText) || /[A-Z0-9]\s*\/\s*[A-Z0-9]/i.test(symCellText)))
+        ? symCellText
+        : (symElText || symCellText);
       const rowSym = extractSymbolFromCellText(symText);
-      if (!targetSym || rowSym === targetSym) {
+      const rowIsPair = Boolean(rowSym.includes('/') || /\bpair\b/i.test(symCellText));
+      if (!targetSym || (rowSym === targetSym && rowIsPair === targetIsPair)) {
         const entryTd = row.querySelector('td[data-testid$="-entry"]') || (idxEntry >= 0 ? cells[idxEntry] : null);
         const markTd = row.querySelector('td[data-testid$="-mark"]') || (idxMark >= 0 ? cells[idxMark] : null);
         const entryText = entryTd ? (entryTd.innerText || entryTd.textContent || '') : '';

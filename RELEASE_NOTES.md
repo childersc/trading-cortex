@@ -1,3 +1,7 @@
+Trading Cortex v1.1.175 — Fixed Pair Trade Symbol Collision Hijacking Entry / TP / SL Labels
+
+- **Fixed Wrong Chart Labels When Holding Pair Trades (`v1.1.175`)**: Fixed a bug where cross-asset Pair Trades in the Positions table (like `HYPE/SKY Pair` at `1,315.9`) were truncated to the first ticker (`HYPE`) and matched instead of your single-asset perp (`HYPE/USD` at `$64.705`), causing Entry, TP, and SL labels to jump to completely wrong prices and routing SL/TP drags to the Pair row. Trading Cortex now keeps cross-asset Pair symbols distinct (`HYPE/SKY` vs `HYPE`), isolates Pair rows from single-asset rows across both chart overlays and TP/SL/BE/Close/Reverse actions, and rejects any table row whose entry price deviates by >15% from the chart's native position line.
+
 Trading Cortex v1.1.174 — Fixed Missing Stop Loss & Take Profit Lines/Pills on My Funded Perps
 
 - **Restored & Replaced Stop Loss / Take Profit Lines + Pills (`v1.1.174`)**: Fixed an issue on My Funded Perps where hiding MFP's native TP/SL DOM pills before reading their prices caused Stop Loss and Take Profit lines and pills to disappear. Trading Cortex now extracts exact full-precision TP & SL prices and dollar PnL directly from MFP's mounted chart pills + hidden horizontal lines (including off-screen retention), renders our green TP and red SL lines + draggable pills cleanly in their place, and uses fail-closed per-element suppression so a native pill is never hidden unless ours is actively rendering.

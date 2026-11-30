@@ -10333,9 +10333,40 @@
   }
 
   function normalizeHypernovaMainSymbol(raw) {
-    let s = String(raw || '')
-      .toUpperCase()
-      .replace(/^.*:/, '')
+    let rawStr = String(raw || '').toUpperCase().trim();
+    if (!rawStr) return '';
+    rawStr = rawStr.replace(/^.*:/, '').trim();
+    const hadPairTag = /\b(PAIR|PAIRS)\b/i.test(rawStr);
+    rawStr = rawStr
+      .replace(/\b(PAIR|PAIRS|PERP|PERPETUAL|SPOT|MARGIN|CROSS|ISOLATED|NEUTRAL)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    // Preserve explicit cross-asset Pair Trades (e.g. "HYPE/SKY" -> "HYPE/SKY", "ETH/BTC" -> "ETH/BTC")
+    // while normalizing standard USD/stablecoin/perp quotes ("HYPE/USD", "BTC-USD", "SOLUSDT") to base symbol!
+    const quoteSet = /^(USD|USDT|USDC|USDH|USDE|PERP|PERPETUAL)$/;
+    const slashPair = rawStr.match(/^([A-Z0-9]{1,16})\s*\/\s*([A-Z0-9]{1,16})$/);
+    if (slashPair) {
+      const legA = slashPair[1].replace(/(PERPETUAL|PERP|USDT|USDC|USD)$/i, '') || slashPair[1];
+      const legB = slashPair[2];
+      if (!quoteSet.test(legB)) {
+        const cleanB = legB.replace(/(PERPETUAL|PERP|USDT|USDC|USD)$/i, '') || legB;
+        if (legA && cleanB && legA !== cleanB) {
+          return `${legA}/${cleanB}`;
+        }
+      }
+    }
+    const dashPair = rawStr.match(/^([A-Z0-9]{2,16})\s*[-_]\s*([A-Z0-9]{2,16})$/);
+    if (dashPair && !quoteSet.test(dashPair[2])) {
+      const legA = dashPair[1];
+      const legB = dashPair[2];
+      const looksLikeAlphaPair = /^[A-Z]{2,10}$/.test(legA) && /^[A-Z]{2,10}$/.test(legB) && !legA.startsWith('KX');
+      if ((hadPairTag || looksLikeAlphaPair) && legA !== legB) {
+        return `${legA}/${legB}`;
+      }
+    }
+
+    let s = rawStr
       .replace(/\b(PERP|PERPETUAL|USD|USDT|USDC)\b/gi, '')
       .replace(/[^A-Z0-9]/g, '');
     s = s.replace(/(PERPETUAL|PERP|USDT|USDC|USD)$/i, '');
@@ -11406,10 +11437,49 @@
 
   function resolveActiveHypernovaPosition(symbolKey, model, livePrice, ownerDoc = null, priceToY = null, yToPrice = null, paneRect = null) {
     const normSym = normalizeHypernovaMainSymbol(symbolKey);
-    const domMatch = Array.isArray(liveHypernovaPositions)
-      ? liveHypernovaPositions.find(p => p && normalizeHypernovaMainSymbol(p.symbol) === normSym)
+    const chartIsPair = Boolean(normSym && normSym.includes('/'));
+    const domCandidates = Array.isArray(liveHypernovaPositions)
+      ? liveHypernovaPositions.filter(p => {
+          if (!p) return false;
+          const pSym = normalizeHypernovaMainSymbol(p.symbol);
+          if (pSym !== normSym) return false;
+          const pIsPair = Boolean(p.isPair || pSym.includes('/'));
+          return pIsPair === chartIsPair;
+        })
+      : [];
+    const pickClosestDomCandidate = (candidates, refPrice) => {
+      if (!candidates.length) return null;
+      if (candidates.length === 1 || !Number.isFinite(refPrice) || refPrice <= 0) return candidates[0];
+      let best = candidates[0];
+      let bestDiff = Infinity;
+      for (const c of candidates) {
+        const ep = Number(c && c.entryPrice);
+        if (!Number.isFinite(ep) || ep <= 0) continue;
+        const diff = Math.abs(ep - refPrice) / refPrice;
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = c;
+        }
+      }
+      return best;
+    };
+    const preliminaryDomMatch = pickClosestDomCandidate(domCandidates, livePrice);
+    const nativeLines = extractNativeHypernovaChartLines(model, preliminaryDomMatch);
+    const nativeEntryPx = (nativeLines.position && Number.isFinite(Number(nativeLines.position.entryPrice)) && Number(nativeLines.position.entryPrice) > 0)
+      ? Number(nativeLines.position.entryPrice)
       : null;
-    const nativeLines = extractNativeHypernovaChartLines(model, domMatch);
+    let domMatch = pickClosestDomCandidate(domCandidates, nativeEntryPx || livePrice);
+    // Defense-in-depth: if the chart has its own native TradingView position line AND the scraped DOM row's entry price
+    // deviates by >15% (e.g. a pair trade or different contract sharing a ticker prefix), never let the wrong row hijack the chart!
+    if (
+      domMatch &&
+      nativeEntryPx &&
+      Number.isFinite(Number(domMatch.entryPrice)) &&
+      Number(domMatch.entryPrice) > 0 &&
+      Math.abs(Number(domMatch.entryPrice) - nativeEntryPx) / nativeEntryPx > 0.15
+    ) {
+      domMatch = null;
+    }
     const mfpDomInfo = extractMfpDomChartPositionInfo(ownerDoc, model, priceToY, yToPrice, paneRect, normSym);
 
     if (mfpDomInfo) {
@@ -23064,7 +23134,7 @@
         const hasOpenSize = (Number.isFinite(rawSize) && Math.abs(rawSize) > 1e-12) || (Number.isFinite(rawNotional) && rawNotional > 0.01);
         if (!hasClosedMarker && Number.isFinite(entryPrice) && entryPrice > 0 && hasOpenSize) {
           const sym = normalizeHypernovaMainSymbol(rawSym);
-          if (sym && /^[A-Z0-9]{2,14}$/.test(sym) && !seenSym.has(sym)) {
+          if (sym && /^[A-Z0-9]{2,14}(?:\/[A-Z0-9]{2,14})?$/.test(sym) && !seenSym.has(sym)) {
             let side = null;
             const rawSide = String(node.side || node.direction || node.positionSide || '').toLowerCase();
             if (/short|sell|no/.test(rawSide)) side = 'short';
@@ -23095,7 +23165,8 @@
               notionalUsd: Number.isFinite(notionalUsd) && notionalUsd > 0 ? notionalUsd : null,
               unrealizedPnl: Number.isFinite(unrealizedPnl) ? unrealizedPnl : null,
               tpPrice: Number.isFinite(tpPrice) && tpPrice > 0 ? tpPrice : null,
-              slPrice: Number.isFinite(slPrice) && slPrice > 0 ? slPrice : null
+              slPrice: Number.isFinite(slPrice) && slPrice > 0 ? slPrice : null,
+              isPair: sym.includes('/')
             });
           }
         }
