@@ -1,3 +1,7 @@
+Trading Cortex v1.1.174 — Fixed Missing Stop Loss & Take Profit Lines/Pills on My Funded Perps
+
+- **Restored & Replaced Stop Loss / Take Profit Lines + Pills (`v1.1.174`)**: Fixed an issue on My Funded Perps where hiding MFP's native TP/SL DOM pills before reading their prices caused Stop Loss and Take Profit lines and pills to disappear. Trading Cortex now extracts exact full-precision TP & SL prices and dollar PnL directly from MFP's mounted chart pills + hidden horizontal lines (including off-screen retention), renders our green TP and red SL lines + draggable pills cleanly in their place, and uses fail-closed per-element suppression so a native pill is never hidden unless ours is actively rendering.
+
 Trading Cortex v1.1.173 — Clean My Funded Perps Entry Bar Replacement & Reverse Position (`⇄`) Button
 
 - **Clean Entry Bar Replacement on My Funded Perps (`v1.1.173`)**: Fixed My Funded Perps' original `Net Pos` pill drawing on top of Trading Cortex's Entry Bar. Trading Cortex now cleanly hides MFP's native `[data-funding-perps-chart-labels]` position, TP, and SL pills (plus matching hidden horizontal lines) whenever Chart Visuals are enabled—and restores them immediately if toggled off—while reading 0ms live PnL and wiring instant native Close, Reverse, and TP/SL cancel directly into our Entry Bar.

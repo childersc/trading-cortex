@@ -9788,6 +9788,7 @@
   let liveHypernovaPositions = [];
   let liveHypernovaOrderTicketBreach = null;
   const hypernovaManualTpSlBySymbol = {};
+  const mfpCachedChartTpSlBySymbol = {};
   const hypernovaOverlayEls = { entry: null, tp: null, sl: null };
   const mobileTradeTabExpanded = { entry: false, tp: false, sl: false };
   const hypernovaPriceAlertEls = new Map();
@@ -10832,7 +10833,14 @@
           getChartVisualsMainWorldFirmId() === 'myfundedperpetuals' &&
           /^LineToolHorzLine$/i.test(toolName) &&
           knownPosHint &&
-          ((typeof src.showInObjectTree === 'function' && src.showInObjectTree() === false) || src._showInObjectTree === false)
+          (
+            (typeof src.showInObjectTree === 'function' && src.showInObjectTree() === false) ||
+            (typeof src.showInObjectsTree === 'function' && src.showInObjectsTree() === false) ||
+            src._showInObjectTree === false ||
+            src._showInObjectsTree === false ||
+            (typeof src.isSavedInChart === 'function' && src.isSavedInChart() === false) ||
+            (src._options && (src._options.showInObjectsTree === false || src._options.disableSave === true))
+          )
         );
         if (/^LineTool/i.test(toolName) && !isTvLineToolOrder && !isTvLineToolPosition && !isMfpHiddenHorzLine) continue;
 
@@ -11165,10 +11173,14 @@
     return null;
   }
 
-  function syncMfpNativeChartLabelSuppression(ownerDoc, hnCfg) {
+  function syncMfpNativeChartLabelSuppression(ownerDoc, hnCfg, presence = null) {
     const isMfp = getChartVisualsMainWorldFirmId() === 'myfundedperpetuals';
-    const suppressPos = Boolean(isMfp && hnCfg && hnCfg.enabled && hnCfg.positionOverlayEnabled);
-    const suppressTpSl = Boolean(isMfp && hnCfg && hnCfg.enabled && hnCfg.tpSlBoxesEnabled);
+    const hasPos = presence ? Boolean(presence.hasPos) : true;
+    const hasTp = presence ? Boolean(presence.hasTp) : false;
+    const hasSl = presence ? Boolean(presence.hasSl) : false;
+    const suppressPos = Boolean(isMfp && hnCfg && hnCfg.enabled && hnCfg.positionOverlayEnabled && hasPos);
+    const suppressTp = Boolean(isMfp && hnCfg && hnCfg.enabled && hnCfg.tpSlBoxesEnabled && hasTp);
+    const suppressSl = Boolean(isMfp && hnCfg && hnCfg.enabled && hnCfg.tpSlBoxesEnabled && hasSl);
     const docs = [];
     if (ownerDoc && ownerDoc.documentElement) docs.push(ownerDoc);
     if (typeof document !== 'undefined' && document && document.documentElement && !docs.includes(document)) {
@@ -11177,32 +11189,183 @@
     for (const d of docs) {
       try {
         d.documentElement.classList.toggle('vest-hn-suppress-mfp-pos', suppressPos);
-        d.documentElement.classList.toggle('vest-hn-suppress-mfp-tpsl', suppressTpSl);
+        d.documentElement.classList.toggle('vest-hn-suppress-mfp-tp', suppressTp);
+        d.documentElement.classList.toggle('vest-hn-suppress-mfp-sl', suppressSl);
       } catch (e) {}
     }
   }
 
-  function extractMfpDomChartPositionInfo(ownerDoc) {
+  function parseMfpLabelTransformY(styleTransform) {
+    const s = String(styleTransform || '');
+    const m3 = s.match(/translate3d\(\s*[^,]+,\s*([+-]?\d+(?:\.\d+)?)px/i);
+    if (m3 && m3[1]) return Number(m3[1]);
+    const mY = s.match(/translateY\(\s*([+-]?\d+(?:\.\d+)?)px/i);
+    if (mY && mY[1]) return Number(mY[1]);
+    return NaN;
+  }
+
+  function extractMfpDomChartPositionInfo(ownerDoc, model = null, priceToY = null, yToPrice = null, paneRect = null, normSym = '') {
     if (getChartVisualsMainWorldFirmId() !== 'myfundedperpetuals') return null;
+
+    // Collect MFP's hidden horizontal_line shapes (showInObjectsTree === false) so we can resolve exact full-precision prices
+    const hiddenHorzLines = [];
+    if (model && typeof collectModelChartSources === 'function') {
+      try {
+        const sources = collectModelChartSources(model);
+        for (const src of sources) {
+          if (!src || typeof src.metaInfo === 'function' || src._metaInfo || src._studyId) continue;
+          const toolName = String(src.toolname || src._toolName || (typeof src.name === 'function' ? src.name() : '') || '');
+          if (!/^LineToolHorzLine$/i.test(toolName)) continue;
+          let isHidden =
+            (typeof src.showInObjectTree === 'function' && src.showInObjectTree() === false) ||
+            (typeof src.showInObjectsTree === 'function' && src.showInObjectsTree() === false) ||
+            src._showInObjectTree === false ||
+            src._showInObjectsTree === false ||
+            (typeof src.isSavedInChart === 'function' && src.isSavedInChart() === false) ||
+            Boolean(src._options && (src._options.showInObjectsTree === false || src._options.disableSave === true));
+          if (!isHidden) {
+            try {
+              const rawProps = typeof src.properties === 'function' ? src.properties() : null;
+              const props = rawProps && typeof rawProps.childs === 'function' ? rawProps.childs() : rawProps;
+              if (props && props.showInObjectsTree !== undefined) {
+                const sv = typeof props.showInObjectsTree.value === 'function'
+                  ? props.showInObjectsTree.value()
+                  : props.showInObjectsTree;
+                if (sv === false) isHidden = true;
+              }
+            } catch (e) {}
+          }
+          if (!isHidden) continue;
+          let hPrice = NaN;
+          try {
+            if (typeof src.points === 'function') {
+              const pts = src.points();
+              if (Array.isArray(pts) && pts[0] && Number.isFinite(Number(pts[0].price))) hPrice = Number(pts[0].price);
+            }
+            if ((!Number.isFinite(hPrice) || hPrice <= 0) && Array.isArray(src._points) && src._points[0]) {
+              hPrice = Number(src._points[0].price);
+            }
+          } catch (e) {}
+          if (!Number.isFinite(hPrice) || hPrice <= 0) continue;
+          const hy = typeof priceToY === 'function' ? Number(priceToY(hPrice)) : NaN;
+          hiddenHorzLines.push({ src, price: hPrice, y: hy });
+        }
+      } catch (e) {}
+    }
+
     const docs = [];
     if (ownerDoc) docs.push(ownerDoc);
     if (typeof document !== 'undefined' && document && !docs.includes(document)) docs.push(document);
+
+    const parseDollarPnl = (el) => {
+      if (!el) return null;
+      const valEl = el.querySelector('[data-chart-trading-label-value="true"]') || el;
+      const rawVal = String(valEl.innerText || valEl.textContent || '').trim();
+      const normVal = rawVal.replace(/[\u2212\u2013]/g, '-').replace(/,/g, '');
+      const m = normVal.match(/([+-])?\s*\$\s*(\d+(?:\.\d+)?)/);
+      if (m && m[2]) {
+        const parsed = parseFloat(m[2]) * (m[1] === '-' ? -1 : 1);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      return null;
+    };
+
+    const resolveLabelPriceAndLine = (labelEl) => {
+      if (!labelEl) return { price: null, horzLineSrc: null };
+      let localY = NaN;
+      const rectTopOffset = (paneRect && Number.isFinite(paneRect.top)) ? paneRect.top : 0;
+      try {
+        const r = typeof labelEl.getBoundingClientRect === 'function' ? labelEl.getBoundingClientRect() : null;
+        if (r && (r.height > 0 || r.width > 0)) {
+          localY = (r.top + r.height / 2) - rectTopOffset;
+        }
+      } catch (e) {}
+      if (!Number.isFinite(localY)) {
+        const tY = parseMfpLabelTransformY(labelEl.style && labelEl.style.transform);
+        if (Number.isFinite(tY)) localY = tY - rectTopOffset;
+      }
+
+      // 1. Prefer exact full-precision price from MFP's matching hidden LineToolHorzLine within 18px
+      if (Number.isFinite(localY) && hiddenHorzLines.length > 0) {
+        let best = null;
+        let bestDist = Infinity;
+        for (const h of hiddenHorzLines) {
+          if (!Number.isFinite(h.y)) continue;
+          const dist = Math.abs(h.y - localY);
+          if (dist <= 18 && dist < bestDist) {
+            bestDist = dist;
+            best = h;
+          }
+        }
+        if (best) {
+          return { price: best.price, horzLineSrc: best.src };
+        }
+      }
+
+      // 2. Fallback: convert pill screen Y directly via yToPrice (snapped to tick size)
+      if (Number.isFinite(localY) && typeof yToPrice === 'function') {
+        try {
+          const rawPx = Number(yToPrice(localY));
+          if (Number.isFinite(rawPx) && rawPx > 0) {
+            const snapped = (typeof snapPriceToAutoTrailTick === 'function' && Number.isFinite(latestHypernovaTickSize) && latestHypernovaTickSize > 0)
+              ? snapPriceToAutoTrailTick(rawPx, latestHypernovaTickSize)
+              : Number(rawPx.toPrecision(6));
+            return { price: (Number.isFinite(snapped) && snapped > 0) ? snapped : rawPx, horzLineSrc: null };
+          }
+        } catch (e) {}
+      }
+      return { price: null, horzLineSrc: null };
+    };
+
     for (const d of docs) {
       try {
         const portal = d.querySelector('[data-funding-perps-chart-labels]');
         if (!portal) continue;
         const posLabel = portal.querySelector('[data-chart-trading-label="position"]');
-        let livePnl = null;
-        if (posLabel) {
-          const valEl = posLabel.querySelector('[data-chart-trading-label-value="true"]');
-          const rawVal = valEl ? String(valEl.innerText || valEl.textContent || '').trim() : '';
-          const normVal = rawVal.replace(/[\u2212\u2013]/g, '-').replace(/,/g, '');
-          const m = normVal.match(/([+-])?\s*\$\s*(\d+(?:\.\d+)?)/);
-          if (m && m[2]) {
-            const parsed = parseFloat(m[2]) * (m[1] === '-' ? -1 : 1);
-            if (Number.isFinite(parsed)) livePnl = parsed;
+        const tpLabel = portal.querySelector('[data-chart-trading-label="take_profit"]');
+        const slLabel = portal.querySelector('[data-chart-trading-label="stop_loss"]');
+
+        const livePnl = parseDollarPnl(posLabel);
+        const posResolved = resolveLabelPriceAndLine(posLabel);
+        const tpResolved = resolveLabelPriceAndLine(tpLabel);
+        const slResolved = resolveLabelPriceAndLine(slLabel);
+        const tpPnlUsd = parseDollarPnl(tpLabel);
+        const slPnlUsd = parseDollarPnl(slLabel);
+
+        let tpPrice = tpResolved.price;
+        let slPrice = slResolved.price;
+        let tpHorzLineSrc = tpResolved.horzLineSrc;
+        let slHorzLineSrc = slResolved.horzLineSrc;
+
+        // Preserve off-screen TP/SL while their matching hidden horizontal line still exists in the chart model
+        const cacheKey = normSym || '';
+        const prevCache = cacheKey ? mfpCachedChartTpSlBySymbol[cacheKey] : null;
+        const findStillMountedLine = (cachedPx) => {
+          if (!Number.isFinite(cachedPx) || cachedPx <= 0) return null;
+          return hiddenHorzLines.find(h => Math.abs(h.price - cachedPx) / cachedPx < 0.0006) || null;
+        };
+        if (!tpPrice && !tpLabel && prevCache && prevCache.tpPrice) {
+          const stillThere = findStillMountedLine(prevCache.tpPrice);
+          if (stillThere) {
+            tpPrice = stillThere.price;
+            tpHorzLineSrc = stillThere.src;
           }
         }
+        if (!slPrice && !slLabel && prevCache && prevCache.slPrice) {
+          const stillThere = findStillMountedLine(prevCache.slPrice);
+          if (stillThere) {
+            slPrice = stillThere.price;
+            slHorzLineSrc = stillThere.src;
+          }
+        }
+        if (cacheKey) {
+          if (tpPrice || slPrice) {
+            mfpCachedChartTpSlBySymbol[cacheKey] = { tpPrice: tpPrice || null, slPrice: slPrice || null };
+          } else {
+            delete mfpCachedChartTpSlBySymbol[cacheKey];
+          }
+        }
+
         const makeDomClickFn = (selector) => () => {
           try {
             const btn = portal.querySelector(selector);
@@ -11215,16 +11378,24 @@
         };
         return {
           livePnl,
+          entryPrice: posResolved.price,
+          entryHorzLineSrc: posResolved.horzLineSrc,
+          tpPrice,
+          slPrice,
+          tpPnlUsd,
+          slPnlUsd,
+          tpHorzLineSrc,
+          slHorzLineSrc,
           nativeCloseFn: posLabel && posLabel.querySelector('[data-chart-trading-label-close="true"]')
             ? makeDomClickFn('[data-chart-trading-label="position"] [data-chart-trading-label-close="true"]')
             : null,
           nativeReverseFn: posLabel && posLabel.querySelector('[data-chart-trading-label-reverse="true"]')
             ? makeDomClickFn('[data-chart-trading-label="position"] [data-chart-trading-label-reverse="true"]')
             : null,
-          tpNativeCancelFn: portal.querySelector('[data-chart-trading-label="take_profit"] [data-chart-trading-label-close="true"]')
+          tpNativeCancelFn: tpLabel && tpLabel.querySelector('[data-chart-trading-label-close="true"]')
             ? makeDomClickFn('[data-chart-trading-label="take_profit"] [data-chart-trading-label-close="true"]')
             : null,
-          slNativeCancelFn: portal.querySelector('[data-chart-trading-label="stop_loss"] [data-chart-trading-label-close="true"]')
+          slNativeCancelFn: slLabel && slLabel.querySelector('[data-chart-trading-label-close="true"]')
             ? makeDomClickFn('[data-chart-trading-label="stop_loss"] [data-chart-trading-label-close="true"]')
             : null
         };
@@ -11233,22 +11404,37 @@
     return null;
   }
 
-  function resolveActiveHypernovaPosition(symbolKey, model, livePrice, ownerDoc = null) {
+  function resolveActiveHypernovaPosition(symbolKey, model, livePrice, ownerDoc = null, priceToY = null, yToPrice = null, paneRect = null) {
     const normSym = normalizeHypernovaMainSymbol(symbolKey);
     const domMatch = Array.isArray(liveHypernovaPositions)
       ? liveHypernovaPositions.find(p => p && normalizeHypernovaMainSymbol(p.symbol) === normSym)
       : null;
     const nativeLines = extractNativeHypernovaChartLines(model, domMatch);
-    const mfpDomInfo = extractMfpDomChartPositionInfo(ownerDoc);
+    const mfpDomInfo = extractMfpDomChartPositionInfo(ownerDoc, model, priceToY, yToPrice, paneRect, normSym);
+
+    if (mfpDomInfo) {
+      if (mfpDomInfo.entryHorzLineSrc && !nativeLines.positionLines.some(l => l && l.src === mfpDomInfo.entryHorzLineSrc)) {
+        nativeLines.positionLines.push({ entryPrice: mfpDomInfo.entryPrice, src: mfpDomInfo.entryHorzLineSrc, adapter: null });
+      }
+      if (mfpDomInfo.tpHorzLineSrc && !nativeLines.tpLines.some(l => l && l.src === mfpDomInfo.tpHorzLineSrc)) {
+        nativeLines.tpLines.push({ price: mfpDomInfo.tpPrice, src: mfpDomInfo.tpHorzLineSrc, adapter: null });
+      }
+      if (mfpDomInfo.slHorzLineSrc && !nativeLines.slLines.some(l => l && l.src === mfpDomInfo.slHorzLineSrc)) {
+        nativeLines.slLines.push({ price: mfpDomInfo.slPrice, src: mfpDomInfo.slHorzLineSrc, adapter: null });
+      }
+    }
 
     if (!nativeLines.position && !domMatch) {
       if (normSym && hypernovaManualTpSlBySymbol[normSym]) {
         delete hypernovaManualTpSlBySymbol[normSym];
       }
+      if (normSym && mfpCachedChartTpSlBySymbol[normSym]) {
+        delete mfpCachedChartTpSlBySymbol[normSym];
+      }
       return null;
     }
 
-    const entryPrice = Number((domMatch && domMatch.entryPrice) || (nativeLines.position && nativeLines.position.entryPrice));
+    const entryPrice = Number((domMatch && domMatch.entryPrice) || (nativeLines.position && nativeLines.position.entryPrice) || (mfpDomInfo && mfpDomInfo.entryPrice));
     if (!Number.isFinite(entryPrice) || entryPrice <= 0) return null;
 
     const side = (domMatch && domMatch.side) || (nativeLines.position && nativeLines.position.side) || 'long';
@@ -11292,10 +11478,10 @@
 
     const tpPrice = activeManual.tpPrice !== undefined
       ? activeManual.tpPrice
-      : ((domMatch && domMatch.tpPrice) || (nativeLines.tpLine && nativeLines.tpLine.price) || null);
+      : ((domMatch && domMatch.tpPrice) || (nativeLines.tpLine && nativeLines.tpLine.price) || (mfpDomInfo && mfpDomInfo.tpPrice) || null);
     const slPrice = activeManual.slPrice !== undefined
       ? activeManual.slPrice
-      : ((domMatch && domMatch.slPrice) || (nativeLines.slLine && nativeLines.slLine.price) || null);
+      : ((domMatch && domMatch.slPrice) || (nativeLines.slLine && nativeLines.slLine.price) || (mfpDomInfo && mfpDomInfo.slPrice) || null);
 
     return {
       symbol: normSym || symbolKey || 'PERP',
@@ -11314,10 +11500,14 @@
       nativeReverseFn: (mfpDomInfo && mfpDomInfo.nativeReverseFn) || (nativeLines.position ? nativeLines.position.nativeReverseFn : null),
       tpNativeCancelFn: (mfpDomInfo && mfpDomInfo.tpNativeCancelFn) || (nativeLines.tpLine ? nativeLines.tpLine.nativeCancelFn : null),
       slNativeCancelFn: (mfpDomInfo && mfpDomInfo.slNativeCancelFn) || (nativeLines.slLine ? nativeLines.slLine.nativeCancelFn : null),
-      nativeTpPrice: nativeLines.tpLine ? nativeLines.tpLine.price : null,
-      nativeSlPrice: nativeLines.slLine ? nativeLines.slLine.price : null,
-      nativeTpPnlUsd: nativeLines.tpLine && Number.isFinite(nativeLines.tpLine.pnlUsd) ? nativeLines.tpLine.pnlUsd : null,
-      nativeSlPnlUsd: nativeLines.slLine && Number.isFinite(nativeLines.slLine.pnlUsd) ? nativeLines.slLine.pnlUsd : null,
+      nativeTpPrice: (nativeLines.tpLine ? nativeLines.tpLine.price : null) || (mfpDomInfo ? mfpDomInfo.tpPrice : null),
+      nativeSlPrice: (nativeLines.slLine ? nativeLines.slLine.price : null) || (mfpDomInfo ? mfpDomInfo.slPrice : null),
+      nativeTpPnlUsd: (nativeLines.tpLine && Number.isFinite(nativeLines.tpLine.pnlUsd))
+        ? nativeLines.tpLine.pnlUsd
+        : (mfpDomInfo && Number.isFinite(mfpDomInfo.tpPnlUsd) ? mfpDomInfo.tpPnlUsd : null),
+      nativeSlPnlUsd: (nativeLines.slLine && Number.isFinite(nativeLines.slLine.pnlUsd))
+        ? nativeLines.slLine.pnlUsd
+        : (mfpDomInfo && Number.isFinite(mfpDomInfo.slPnlUsd) ? mfpDomInfo.slPnlUsd : null),
       _nativeLines: nativeLines
     };
   }
@@ -11537,14 +11727,18 @@
           border-color: rgba(252, 211, 77, 0.95) !important;
           color: #ffffff !important;
         }
-        /* Cleanly replace My Funded Perps' native DOM chart position/TP/SL pills when Cortex Chart Visuals are active */
+        /* Cleanly replace My Funded Perps' native DOM chart position/TP/SL pills only when Cortex has resolved & rendered ours */
         html.vest-hn-suppress-mfp-pos [data-funding-perps-chart-labels] [data-chart-trading-label="position"] {
           visibility: hidden !important;
           opacity: 0 !important;
           pointer-events: none !important;
         }
-        html.vest-hn-suppress-mfp-tpsl [data-funding-perps-chart-labels] [data-chart-trading-label="take_profit"],
-        html.vest-hn-suppress-mfp-tpsl [data-funding-perps-chart-labels] [data-chart-trading-label="stop_loss"] {
+        html.vest-hn-suppress-mfp-tp [data-funding-perps-chart-labels] [data-chart-trading-label="take_profit"] {
+          visibility: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        }
+        html.vest-hn-suppress-mfp-sl [data-funding-perps-chart-labels] [data-chart-trading-label="stop_loss"] {
           visibility: hidden !important;
           opacity: 0 !important;
           pointer-events: none !important;
@@ -12573,9 +12767,19 @@
     const boxesScale = Math.max(0.72, Math.min(2.25, boxesFontSize / 11));
 
     // Resolve Active Position early so Breach Price can track pre-trade state AND we can suppress duplicate native TP/SL/Position boxes
-    const pos = resolveActiveHypernovaPosition(symbolKey, model, latestChartMarketPrice, ownerDoc);
+    const pos = resolveActiveHypernovaPosition(symbolKey, model, latestChartMarketPrice, ownerDoc, priceToY, yToPrice, latestHypernovaPaneRect);
+    const resolvedTpForSuppress = (activeHypernovaDrag && activeHypernovaDrag.kind === 'tp')
+      ? activeHypernovaDrag.previewPrice
+      : (pos && pos.tpPrice);
+    const resolvedSlForSuppress = (activeHypernovaDrag && activeHypernovaDrag.kind === 'sl')
+      ? activeHypernovaDrag.previewPrice
+      : (pos && pos.slPrice);
     syncHypernovaNativeTradeLineSuppression(model, pos ? pos._nativeLines : null, hnCfg);
-    syncMfpNativeChartLabelSuppression(ownerDoc, hnCfg);
+    syncMfpNativeChartLabelSuppression(ownerDoc, hnCfg, {
+      hasPos: Boolean(pos),
+      hasTp: Number.isFinite(Number(resolvedTpForSuppress)) && Number(resolvedTpForSuppress) > 0,
+      hasSl: Number.isFinite(Number(resolvedSlForSuppress)) && Number(resolvedSlForSuppress) > 0
+    });
 
     // 1b. Hypernova Live "Breach Price" Red Line & Badge Box (moves dynamically with Order Ticket & Open Position)
     const breachData = hnCfg.breachPriceLineEnabled ? resolveActiveHypernovaBreachPrice(symbolKey, pos) : null;

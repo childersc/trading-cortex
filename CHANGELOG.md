@@ -1,6 +1,18 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.173`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.174`) are documented in this file.
+
+---
+
+## [v1.1.174] — 2026-11-30
+
+### 🔧 Fixed Missing Stop Loss & Take Profit Lines and On-Screen Pills on My Funded Perps
+- **Root Cause (`content/content-main.js`)**: My Funded Perps' Positions table only renders a `TP/SL` button (no numeric TP/SL prices in text), so `v1.1.173` hid MFP's native `[data-chart-trading-label="take_profit" | "stop_loss"]` pills before extracting their prices—leaving `pos.tpPrice` / `pos.slPrice` as `null` and hiding both MFP's and Cortex's TP/SL lines and pills.
+- **Fix**:
+  - Extended `extractMfpDomChartPositionInfo()` to extract exact full-precision `tpPrice`, `slPrice`, `tpPnlUsd`, `slPnlUsd`, and matching hidden `LineToolHorzLine` sources directly from MFP's mounted `[data-chart-trading-label="take_profit"]` and `[data-chart-trading-label="stop_loss"]` pills (matching screen Y against MFP's hidden `LineToolHorzLine` shapes within `18px`, with `yToPrice` tick-snapped fallback and off-screen line-presence caching in `mfpCachedChartTpSlBySymbol`).
+  - Split MFP native pill suppression into per-element fail-closed classes (`vest-hn-suppress-mfp-pos`, `vest-hn-suppress-mfp-tp`, `vest-hn-suppress-mfp-sl`) so MFP's native TP or SL pill is ONLY hidden once Cortex has resolved a valid TP/SL price and is rendering our own line + on-screen pill in its place.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Updated Section 15 VM tests to verify exact TP/SL price & dollar PnL extraction, hidden `LineToolHorzLine` matching (ignoring user drawings), native TP/SL cancel buttons, and fail-closed per-element suppression.
 
 ---
 

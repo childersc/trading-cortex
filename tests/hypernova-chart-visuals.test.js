@@ -1621,23 +1621,48 @@ function extractBlock(src, startMarker, endMarker) {
       const classSet = new Set();
       let reverseClicked = false;
       let closeClicked = false;
+      let tpCancelClicked = false;
+      let slCancelClicked = false;
+      const mockTpHorzSrc = { toolname: 'LineToolHorzLine', showInObjectTree: () => false, points: () => [{ price: 147.25 }] };
+      const mockSlHorzSrc = { toolname: 'LineToolHorzLine', showInObjectTree: () => false, points: () => [{ price: 152.80 }] };
+      const mockPosHorzSrc = { toolname: 'LineToolHorzLine', showInObjectTree: () => false, points: () => [{ price: 150.26 }] };
+      const mockUserHorzSrc = { toolname: 'LineToolHorzLine', showInObjectTree: () => true, points: () => [{ price: 147.25 }] };
+      const mockModel = { sources: () => [mockUserHorzSrc, mockPosHorzSrc, mockTpHorzSrc, mockSlHorzSrc] };
+      // Linear priceToY: 155 -> 0px, 145 -> 400px (40px per $1), paneTop = 40px
+      const priceToY = (p) => (155 - p) * 40;
+      const yToPrice = (y) => 155 - (y / 40);
+      const paneRect = { top: 40, height: 400 };
+      const makeLabelEl = (yCenterLocal, pnlText, extra = {}) => ({
+        getBoundingClientRect: () => ({ top: paneRect.top + yCenterLocal - 12, height: 24, width: 110 }),
+        querySelector: (sub) => {
+          if (sub === '[data-chart-trading-label-value="true"]') return { innerText: pnlText };
+          if (sub === '[data-chart-trading-label-reverse="true"]' && extra.onReverse) return { click: extra.onReverse };
+          if (sub === '[data-chart-trading-label-close="true"]' && extra.onClose) return { click: extra.onClose };
+          return null;
+        }
+      });
       const mockPortal = {
         querySelector: (sel) => {
           if (sel === '[data-chart-trading-label="position"]') {
-            return {
-              querySelector: (sub) => {
-                if (sub === '[data-chart-trading-label-value="true"]') return { innerText: '+$3.50' };
-                if (sub === '[data-chart-trading-label-reverse="true"]') return { click: () => { reverseClicked = true; } };
-                if (sub === '[data-chart-trading-label-close="true"]') return { click: () => { closeClicked = true; } };
-                return null;
-              }
-            };
+            return makeLabelEl(priceToY(150.26), '+$3.50', { onReverse: () => { reverseClicked = true; }, onClose: () => { closeClicked = true; } });
+          }
+          if (sel === '[data-chart-trading-label="take_profit"]') {
+            return makeLabelEl(priceToY(147.25), '+$42.74', { onClose: () => { tpCancelClicked = true; } });
+          }
+          if (sel === '[data-chart-trading-label="stop_loss"]') {
+            return makeLabelEl(priceToY(152.80), '-$36.07', { onClose: () => { slCancelClicked = true; } });
           }
           if (sel === '[data-chart-trading-label="position"] [data-chart-trading-label-reverse="true"]') {
             return { click: () => { reverseClicked = true; } };
           }
           if (sel === '[data-chart-trading-label="position"] [data-chart-trading-label-close="true"]') {
             return { click: () => { closeClicked = true; } };
+          }
+          if (sel === '[data-chart-trading-label="take_profit"] [data-chart-trading-label-close="true"]') {
+            return { click: () => { tpCancelClicked = true; } };
+          }
+          if (sel === '[data-chart-trading-label="stop_loss"] [data-chart-trading-label-close="true"]') {
+            return { click: () => { slCancelClicked = true; } };
           }
           return null;
         }
@@ -1650,7 +1675,13 @@ function extractBlock(src, startMarker, endMarker) {
         },
         querySelector: (sel) => (sel === '[data-funding-perps-chart-labels]' ? mockPortal : null)
       };
-      const mfpCtx = { firmId: 'myfundedperpetuals', document: mockDoc };
+      const mfpCtx = {
+        firmId: 'myfundedperpetuals',
+        document: mockDoc,
+        mfpCachedChartTpSlBySymbol: {},
+        latestHypernovaTickSize: 0.01,
+        collectModelChartSources: (m) => m.sources()
+      };
       vm.runInNewContext(
         `function getChartVisualsMainWorldFirmId() { return firmId; }
          ${mfpBlock}
@@ -1659,24 +1690,42 @@ function extractBlock(src, startMarker, endMarker) {
         mfpCtx
       );
 
-      // When enabled on MFP: both position & TP/SL native DOM labels are suppressed
-      mfpCtx.syncMfpNativeChartLabelSuppression(mockDoc, { enabled: true, positionOverlayEnabled: true, tpSlBoxesEnabled: true });
-      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-pos'), true, 'MFP native position pill must be suppressed when positionOverlayEnabled is ON');
-      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-tpsl'), true, 'MFP native TP/SL pills must be suppressed when tpSlBoxesEnabled is ON');
+      // Fail-closed suppression: MUST NOT hide MFP TP or SL pills unless Cortex actually resolved TP / SL prices!
+      mfpCtx.syncMfpNativeChartLabelSuppression(mockDoc, { enabled: true, positionOverlayEnabled: true, tpSlBoxesEnabled: true }, { hasPos: true, hasTp: false, hasSl: false });
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-pos'), true, 'MFP native position pill must be suppressed when position is resolved');
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-tp'), false, 'MFP native TP pill must stay visible if TP price was not resolved');
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-sl'), false, 'MFP native SL pill must stay visible if SL price was not resolved');
+
+      // When TP & SL prices ARE resolved: both native MFP pills are suppressed cleanly
+      mfpCtx.syncMfpNativeChartLabelSuppression(mockDoc, { enabled: true, positionOverlayEnabled: true, tpSlBoxesEnabled: true }, { hasPos: true, hasTp: true, hasSl: true });
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-tp'), true, 'MFP native TP pill must be suppressed once Cortex TP renders');
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-sl'), true, 'MFP native SL pill must be suppressed once Cortex SL renders');
 
       // When disabled: suppression classes are cleanly removed so original MFP pills return immediately
-      mfpCtx.syncMfpNativeChartLabelSuppression(mockDoc, { enabled: false, positionOverlayEnabled: true, tpSlBoxesEnabled: true });
+      mfpCtx.syncMfpNativeChartLabelSuppression(mockDoc, { enabled: false, positionOverlayEnabled: true, tpSlBoxesEnabled: true }, { hasPos: true, hasTp: true, hasSl: true });
       assert.strictEqual(classSet.has('vest-hn-suppress-mfp-pos'), false, 'Disabling Chart Visuals must restore MFP native position pill');
-      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-tpsl'), false, 'Disabling Chart Visuals must restore MFP native TP/SL pills');
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-tp'), false, 'Disabling Chart Visuals must restore MFP native TP pill');
+      assert.strictEqual(classSet.has('vest-hn-suppress-mfp-sl'), false, 'Disabling Chart Visuals must restore MFP native SL pill');
 
-      // Live PnL + native Reverse & Close bridge extracted from MFP DOM portal
-      const domInfo = mfpCtx.extractMfpDomChartPositionInfo(mockDoc);
+      // Live PnL + exact TP/SL prices & matching hidden LineToolHorzLine + native Reverse/Close/Cancel bridges
+      const domInfo = mfpCtx.extractMfpDomChartPositionInfo(mockDoc, mockModel, priceToY, yToPrice, paneRect, 'NVDA');
       assert.ok(domInfo, 'Must extract MFP DOM portal position info');
       assert.strictEqual(domInfo.livePnl, 3.5, 'Must parse live PnL from MFP data-chart-trading-label-value');
+      assert.strictEqual(domInfo.entryPrice, 150.26, 'Must match exact entry price from hidden LineToolHorzLine');
+      assert.strictEqual(domInfo.tpPrice, 147.25, 'Must extract exact full-precision TP price from MFP DOM label + hidden LineToolHorzLine');
+      assert.strictEqual(domInfo.slPrice, 152.80, 'Must extract exact full-precision SL price from MFP DOM label + hidden LineToolHorzLine');
+      assert.strictEqual(domInfo.tpPnlUsd, 42.74, 'Must parse TP dollar PnL');
+      assert.strictEqual(domInfo.slPnlUsd, -36.07, 'Must parse SL dollar PnL');
+      assert.strictEqual(domInfo.tpHorzLineSrc, mockTpHorzSrc, 'Must identify hidden MFP TP LineToolHorzLine (never user drawing)');
+      assert.strictEqual(domInfo.slHorzLineSrc, mockSlHorzSrc, 'Must identify hidden MFP SL LineToolHorzLine');
       assert.strictEqual(domInfo.nativeReverseFn(), true);
       assert.strictEqual(reverseClicked, true, 'nativeReverseFn must click MFP data-chart-trading-label-reverse');
       assert.strictEqual(domInfo.nativeCloseFn(), true);
       assert.strictEqual(closeClicked, true, 'nativeCloseFn must click MFP data-chart-trading-label-close');
+      assert.strictEqual(domInfo.tpNativeCancelFn(), true);
+      assert.strictEqual(tpCancelClicked, true, 'tpNativeCancelFn must click MFP TP close button');
+      assert.strictEqual(domInfo.slNativeCancelFn(), true);
+      assert.strictEqual(slCancelClicked, true, 'slNativeCancelFn must click MFP SL close button');
 
       // Structural checks for Reverse button config, UI toggle, Entry bar button & isolated-world handler
       assert.strictEqual(isolatedSrc.includes('reverseButtonEnabled: true'), true, 'reverseButtonEnabled must default to true');
