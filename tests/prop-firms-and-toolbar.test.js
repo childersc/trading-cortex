@@ -1,6 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 console.log('Running Prop Firms Management, Account Restoration & Toolbar Tests...');
 
@@ -213,6 +214,114 @@ assert.strictEqual(isolatedContent.includes('class="vest-pf-state-pill '), true,
 assert.strictEqual(isolatedContent.includes('class="vest-pf-expand-btn"'), true, 'Detailed line stylers must use collapsible Customize drawers');
 assert.strictEqual(cssContent.includes('.vest-pf-card.is-emerald'), true, 'Uniform accent-coded .vest-pf-card CSS must exist');
 assert.strictEqual(cssContent.includes('.vest-pf-row.is-on'), true, 'Active .vest-pf-row.is-on left accent highlight must exist in CSS');
-console.log('✓ Uniform tabbed Perp Firm Settings UI, ON/OFF pills & collapsible line stylers verified');
+assert.strictEqual(isolatedContent.includes("let selectedFirmSubTab = 'workspace';"), true, 'openStudioSettingsModal must declare selectedFirmSubTab');
+assert.strictEqual(isolatedContent.includes('const expandedFirmSubcards = new Set();'), true, 'openStudioSettingsModal must declare expandedFirmSubcards');
+
+// 9. Real VM execution test: execute renderPerpFirmsHtml() & renderFirmDetailCard() for every firm to prevent ReferenceErrors
+{
+  const startIdx = isolatedContent.indexOf('function renderPerpFirmsHtml() {');
+  const endIdx = isolatedContent.indexOf('function renderRightPaneContent() {', startIdx);
+  assert(startIdx > 0 && endIdx > startIdx, 'Must locate renderPerpFirmsHtml .. renderFirmDetailCard block');
+  const renderBlock = isolatedContent.slice(startIdx, endIdx);
+
+  const firmsFixture = [
+    { id: 'hypernova', name: 'Hypernova', url: 'https://app.hypernova.xyz/trade', matchPatterns: ['app.hypernova.xyz'], enabled: true, accountTier: 'Prop Perps', showOrderBookColumn: true, orderEntryPulloutTab: false, showBottomTickerBar: true, showTvBottomBar: true, showTopBarAccountPnl: true, showTopBarDailyFloor: true, showTopBarProfitTargetRemaining: true },
+    { id: 'myfundedperpetuals', name: 'My Funded Perpetuals', url: 'https://myfundedperpetuals.com/trade/', matchPatterns: ['myfundedperpetuals.com'], enabled: true, accountTier: 'Evaluation / Funded', showOrderBookColumn: true, orderEntryPulloutTab: true, showTvBottomBar: true },
+    { id: 'vestmarkets', name: 'Vest Markets', url: 'https://next.vestmarkets.com/trade', matchPatterns: ['next.vestmarkets.com'], enabled: true, accountTier: 'Live DEX', showOrderBookColumn: true, orderEntryPulloutTab: false, showBottomTickerBar: true, showTvBottomBar: true, showTopBarAccountPnl: true },
+    { id: 'kalshipro', name: 'Kalshi Pro', url: 'https://kalshi.com', matchPatterns: ['kalshi.com'], enabled: true, accountTier: 'Prediction Markets' }
+  ];
+
+  const renderSandbox = {
+    Set,
+    Array,
+    Number,
+    String,
+    Boolean,
+    CHART_VISUALS_SUPPORTED_FIRM_IDS: ['hypernova', 'myfundedperpetuals', 'kalshipro'],
+    WORKSPACE_PANELS_SUPPORTED_FIRM_IDS: ['hypernova', 'myfundedperpetuals', 'vestmarkets'],
+    draftSettings: { perpFirms: firmsFixture },
+    settings: { chartPriceAlerts: [] },
+    currentInstrument: 'NVDA',
+    selectedFirmId: 'hypernova',
+    selectedFirmSubTab: 'workspace',
+    expandedFirmSubcards: new Set(['hypernova:price']),
+    normalizePerpFirmsConfig: (list) => list || firmsFixture,
+    getActivePerpFirm: () => firmsFixture[0],
+    getPropFirmLogoSvg: (id) => `<svg data-logo="${id}"></svg>`,
+    normalizeHypernovaVisualsConfig: () => ({
+      enabled: true,
+      positionOverlayEnabled: true,
+      tpSlBoxesEnabled: true,
+      reverseButtonEnabled: true,
+      tradeBoxesFontSize: 12,
+      mobileTradeBoxesFontSize: 12,
+      tradeLineStyle: 'solid',
+      tradeLineWidth: 1.5,
+      currentPriceLineEnabled: true,
+      currentPriceColor: '#38bdf8',
+      currentPriceStyle: 'solid',
+      currentPriceWidth: 1.5,
+      currentPriceOpacity: 90,
+      currentPriceText: 'Current Price',
+      currentPriceFontSize: 11,
+      currentPriceLabelAlign: 'right',
+      currentPriceShowLabel: true,
+      currentPriceShowPrice: true,
+      breachPriceLineEnabled: true,
+      breachPriceColor: '#ef4444',
+      breachPriceStyle: 'solid',
+      breachPriceWidth: 1.5,
+      breachPriceOpacity: 90,
+      breachPriceText: 'Breach Price',
+      breachPriceFontSize: 11,
+      breachPriceLabelAlign: 'right',
+      breachPriceShowLabel: true,
+      breachPriceShowPrice: true,
+      breachTradeLineEnabled: true,
+      breachTradeColor: '#60a5fa',
+      breachTradeStyle: 'dashed',
+      breachTradeWidth: 1.5,
+      breachTradeOpacity: 90,
+      breachTradeText: 'Breach Trade',
+      breachTradeFontSize: 11,
+      breachTradeLabelAlign: 'right',
+      breachTradeShowLabel: true,
+      breachTradeShowPrice: true,
+      breachTradeBoxDashedOutline: true,
+      tradeAlertsEnabled: true,
+      stopOutAlertEnabled: true,
+      profitTargetAlertEnabled: true,
+      tradeAlertVoiceEnabled: true,
+      tradeAlertChimeEnabled: true,
+      stopOutAlertTemplate: '{platform} - {instrument} - Stop loss hit',
+      profitTargetAlertTemplate: '{platform} - {instrument} - Profit target hit',
+      priceAlertsEnabled: true,
+      priceAlertVoiceEnabled: true,
+      priceAlertChimeEnabled: true,
+      priceAlertTemplate: '{platform} - {instrument} - Price approached',
+      priceAlertApproachTicks: 0,
+      priceAlertRearmSeconds: 0,
+      priceAlertColor: '#f59e0b',
+      priceAlertLineStyle: 'dashed'
+    }),
+    normalizeChartPriceAlerts: (list) => Array.isArray(list) ? list : [],
+    normalizeHypernovaBaseSymbol: (s) => String(s || '').toUpperCase(),
+    getGlobalCortexAlertVoiceLabel: () => 'Default Browser Voice',
+    escapeHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  };
+  vm.createContext(renderSandbox);
+  vm.runInContext(renderBlock, renderSandbox);
+
+  for (const firm of firmsFixture) {
+    renderSandbox.selectedFirmId = firm.id;
+    for (const tab of ['workspace', 'chart', 'alerts', 'general', 'all']) {
+      renderSandbox.selectedFirmSubTab = tab;
+      const html = renderSandbox.renderPerpFirmsHtml();
+      assert(html.includes('id="vest-pf-detail-card"'), `renderPerpFirmsHtml must render detail card for ${firm.id} (${tab})`);
+      assert(html.includes('class="vest-pf-subtabs"'), `renderPerpFirmsHtml must render subtabs for ${firm.id} (${tab})`);
+    }
+  }
+}
+console.log('✓ Uniform tabbed Perp Firm Settings UI, ON/OFF pills, collapsible line stylers & VM runtime render verified');
 
 console.log('All Prop Firms Management, Account Restoration & Toolbar Tests Passed!');

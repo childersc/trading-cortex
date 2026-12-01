@@ -10633,7 +10633,7 @@
       initialTab = 'chartingindicators';
     }
 
-    let activeTab = ['about', 'chartingindicators', 'memory', 'alertsvoice', 'perpfirms', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
+    let activeTab = ['about', 'chartingindicators', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
     let voicesChangedHandler = null;
 
     // Working draft so "Cancel" discards or "Save Settings" commits
@@ -10660,6 +10660,8 @@
     draftSettings.perpFirms = normalizePerpFirmsConfig(draftSettings.perpFirms);
     const activeFirmInitial = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
     let selectedFirmId = activeFirmInitial ? activeFirmInitial.id : (draftSettings.perpFirms[0]?.id || 'myfundedperpetuals');
+    let selectedFirmSubTab = 'workspace';
+    const expandedFirmSubcards = new Set();
     if (!draftSettings.sidebarState) {
       draftSettings.sidebarState = {
         magnet: false,

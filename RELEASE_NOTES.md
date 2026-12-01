@@ -1,3 +1,7 @@
+Trading Cortex v1.1.180 — Fixed Perp Firm Settings Tab Not Opening in Settings Dialog
+
+- **Fixed Unclickable Perp Firm Settings Tab (`v1.1.180`)**: Fixed a `ReferenceError` (`selectedFirmSubTab` / `expandedFirmSubcards` undeclared) introduced in `v1.1.178` that prevented clicking **Perp Firm Settings** in the Settings dialog from switching to the Perp Firms pane. Added a full Node VM render test across all firms and category sub-tabs.
+
 Trading Cortex v1.1.179 — Fixed Duplicate Update Flash After Updating Once
 
 - **No More Double Update Flashes (`v1.1.179`)**: Fixed the bug where updating once on the `dev` channel reloaded cleanly to the new version, then flashed "Dev ready" a second time 5 seconds later requiring a second update with no version change:

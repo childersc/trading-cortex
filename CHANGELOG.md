@@ -1,6 +1,17 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.179`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.180`) are documented in this file.
+
+---
+
+## [v1.1.180] — 2026-12-01
+
+### 🛠️ Fixed Unclickable Perp Firm Settings Tab in Settings Dialog
+- **Declared Missing Sub-Tab & Collapsible Sub-Card State (`content/content-isolated.js`)**:
+  - Declared `let selectedFirmSubTab = 'workspace';` and `const expandedFirmSubcards = new Set();` inside `openStudioSettingsModal()` right alongside `selectedFirmId`. Previously, clicking **Perp Firm Settings** threw `ReferenceError: selectedFirmSubTab is not defined` inside `renderFirmDetailCard()`, aborting the tab switch before the right pane rendered.
+  - Added `'autotrail'` to `openStudioSettingsModal()`'s `initialTab` allowlist as well.
+- **Real VM Runtime Render Test (`tests/prop-firms-and-toolbar.test.js`)**:
+  - Added Section 9 executing `renderPerpFirmsHtml()` and `renderFirmDetailCard()` inside Node `vm` across all 4 built-in firms (`hypernova`, `myfundedperpetuals`, `vestmarkets`, `kalshipro`) and all 5 category sub-tabs (`workspace`, `chart`, `alerts`, `general`, `all`) to guarantee zero undeclared-variable regressions.
 
 ---
 
