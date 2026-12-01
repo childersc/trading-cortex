@@ -5844,7 +5844,6 @@ html.vest-hn-hide-orderbook .vest-cortex-ob-splitter {
 
 html.vest-hn-hide-orderbook [data-testid="chart"],
 html.vest-hn-hide-orderbook #chart {
-  flex: 1 1 100% !important;
   max-width: 100% !important;
 }
 
@@ -5874,7 +5873,6 @@ html.vest-hn-order-drawer-enabled .vest-cortex-oe-splitter {
 
 html.vest-hn-order-drawer-enabled [data-testid="market"],
 html.vest-hn-order-drawer-enabled #market {
-  flex: 1 1 100% !important;
   max-width: 100% !important;
 }
 

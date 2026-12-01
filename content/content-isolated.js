@@ -7521,6 +7521,14 @@
   let hypernovaWorkspaceLayoutHooksInstalled = false;
   let hypernovaWorkspaceSyncInterval = null;
   let hypernovaWorkspaceRafId = 0;
+  let isApplyingWorkspaceLayout = false;
+  let isDispatchingSyntheticResize = false;
+  let workspaceResizeRafId = 0;
+  let workspaceResizeTimer = null;
+  let tvBottomBarResizeRafId = 0;
+  let tvBottomBarResizeTimer = null;
+  let lastWorkspaceCssVars = { top: '', bottom: '', width: '', bg: '', tabTop: '' };
+  let lastTaggedWorkspaceEls = { ob: null, obSplit: null, oe: null, oeSplit: null, ticker: null };
   let lastHypernovaHideOrderBookState = null;
   let lastHypernovaDrawerEnabledState = null;
   let lastHideBottomTickerState = null;
@@ -7554,26 +7562,67 @@
     } catch (e) {}
   }
 
-  function triggerHypernovaChartLayoutResize() {
-    const fire = () => {
-      try {
-        window.dispatchEvent(new Event('resize'));
-      } catch (e) {}
+  function dispatchGuardedResize(targetWin) {
+    if (!targetWin || typeof targetWin.dispatchEvent !== 'function') return;
+    const prev = isDispatchingSyntheticResize;
+    isDispatchingSyntheticResize = true;
+    try {
+      targetWin.dispatchEvent(new Event('resize'));
+    } catch (e) {
+    } finally {
+      isDispatchingSyntheticResize = prev;
+    }
+  }
+
+  function triggerHypernovaChartLayoutResize(includeTopWindow = true) {
+    // Cancel any pending scheduled resizes so rapid toggles can NEVER cause a timer fork bomb
+    try {
+      if (workspaceResizeRafId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(workspaceResizeRafId);
+      }
+    } catch (e) {}
+    workspaceResizeRafId = 0;
+    try {
+      if (workspaceResizeTimer && typeof clearTimeout === 'function') {
+        clearTimeout(workspaceResizeTimer);
+      }
+    } catch (e) {}
+    workspaceResizeTimer = null;
+
+    const fireIframes = () => {
       try {
         const frames = document.querySelectorAll('iframe[title="Financial Chart"], iframe[id^="tradingview_"]');
         frames.forEach(fr => {
           try {
-            if (fr && fr.contentWindow) fr.contentWindow.dispatchEvent(new Event('resize'));
+            if (fr && fr.contentWindow) dispatchGuardedResize(fr.contentWindow);
           } catch (e) {}
         });
       } catch (e) {}
     };
-    fire();
-    setTimeout(fire, 70);
-    setTimeout(fire, 270);
+
+    const runFirstPass = () => {
+      workspaceResizeRafId = 0;
+      if (includeTopWindow) {
+        dispatchGuardedResize(window);
+      }
+      fireIframes();
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      workspaceResizeRafId = requestAnimationFrame(runFirstPass);
+    } else {
+      runFirstPass();
+    }
+    if (typeof setTimeout === 'function') {
+      workspaceResizeTimer = setTimeout(() => {
+        workspaceResizeTimer = null;
+        fireIframes();
+      }, 220);
+    }
   }
 
   function clearVenueWorkspaceDomTags() {
+    lastTaggedWorkspaceEls = { ob: null, obSplit: null, oe: null, oeSplit: null, ticker: null };
     if (typeof document === 'undefined' || !document.querySelectorAll) return;
     try {
       document.querySelectorAll('.vest-cortex-ob-panel').forEach(el => el.classList.remove('vest-cortex-ob-panel'));
@@ -7655,48 +7704,84 @@
 
   function applyVenueWorkspaceDomTags(domInfo) {
     if (!domInfo || typeof document === 'undefined') return;
-    const syncTag = (el, cls) => {
+    const syncTag = (key, el, cls) => {
       try {
+        const prevEl = lastTaggedWorkspaceEls[key];
+        if (prevEl === el && (!el || (el.classList && el.classList.contains(cls)))) {
+          return;
+        }
+        if (prevEl && prevEl !== el && prevEl.classList) {
+          prevEl.classList.remove(cls);
+        }
         if (typeof document.querySelectorAll === 'function') {
           document.querySelectorAll(`.${cls}`).forEach(prev => {
             if (prev !== el) prev.classList.remove(cls);
           });
         }
-        if (el && el.classList) el.classList.add(cls);
+        if (el && el.classList && !el.classList.contains(cls)) {
+          el.classList.add(cls);
+        }
+        lastTaggedWorkspaceEls[key] = el || null;
       } catch (e) {}
     };
-    syncTag(domInfo.orderBookEl, 'vest-cortex-ob-panel');
-    syncTag(domInfo.orderBookSplitterEl, 'vest-cortex-ob-splitter');
-    syncTag(domInfo.orderEntryEl, 'vest-cortex-oe-drawer');
-    syncTag(domInfo.orderEntrySplitterEl, 'vest-cortex-oe-splitter');
-    syncTag(domInfo.bottomTickerEl, 'vest-cortex-bottom-ticker');
+    syncTag('ob', domInfo.orderBookEl, 'vest-cortex-ob-panel');
+    syncTag('obSplit', domInfo.orderBookSplitterEl, 'vest-cortex-ob-splitter');
+    syncTag('oe', domInfo.orderEntryEl, 'vest-cortex-oe-drawer');
+    syncTag('oeSplit', domInfo.orderEntrySplitterEl, 'vest-cortex-oe-splitter');
+    syncTag('ticker', domInfo.bottomTickerEl, 'vest-cortex-bottom-ticker');
   }
 
   function syncHypernovaOrderDrawerBounds(firmId = null, domInfoOverride = null) {
     if (typeof document === 'undefined' || !document.documentElement) return false;
     const fId = firmId || activeWorkspaceFirmId || 'hypernova';
     const domInfo = domInfoOverride || resolveVenueWorkspaceDom(fId);
-    if (!domInfo || !domInfo.workspaceRectEl || !domInfo.orderEntryEl) return false;
-    const gridRect = typeof domInfo.workspaceRectEl.getBoundingClientRect === 'function'
+    if (!domInfo || !domInfo.orderEntryEl) return false;
+    const vw = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 900;
+    if (vw < 768) return false;
+
+    const rawRect = domInfo.workspaceRectEl && typeof domInfo.workspaceRectEl.getBoundingClientRect === 'function'
       ? domInfo.workspaceRectEl.getBoundingClientRect()
       : null;
-    if (!gridRect || gridRect.height < 120 || gridRect.width < 300) return false;
+    const hasValidGridRect = Boolean(rawRect && rawRect.height >= 120 && rawRect.width >= 300);
+    // If workspaceRectEl temporarily collapsed while drawer is position:fixed, fall back to viewport bounds
+    // instead of returning false (which previously oscillated drawerEnabled true <-> false infinitely!).
+    const gridRect = hasValidGridRect
+      ? rawRect
+      : { top: 48, bottom: Math.max(200, vh - 34), height: Math.max(160, vh - 82), width: vw };
 
-    const topPx = Math.max(0, Math.round(gridRect.top));
-    const bottomPx = Math.max(0, Math.round(Math.max(0, window.innerHeight - gridRect.bottom)));
-    const drawerW = domInfo.drawerWidth || 316;
+    const topStr = `${Math.max(0, Math.round(gridRect.top))}px`;
+    const bottomStr = `${Math.max(0, Math.round(Math.max(0, vh - gridRect.bottom)))}px`;
+    const widthStr = `${domInfo.drawerWidth || 316}px`;
+    const bgStr = domInfo.drawerBg || '#10131a';
     const root = document.documentElement;
-    root.style.setProperty('--vest-hn-drawer-top', `${topPx}px`);
-    root.style.setProperty('--vest-hn-drawer-bottom', `${bottomPx}px`);
-    root.style.setProperty('--vest-hn-drawer-width', `${drawerW}px`);
-    root.style.setProperty('--vest-hn-drawer-bg', domInfo.drawerBg || '#10131a');
+    if (lastWorkspaceCssVars.top !== topStr) {
+      root.style.setProperty('--vest-hn-drawer-top', topStr);
+      lastWorkspaceCssVars.top = topStr;
+    }
+    if (lastWorkspaceCssVars.bottom !== bottomStr) {
+      root.style.setProperty('--vest-hn-drawer-bottom', bottomStr);
+      lastWorkspaceCssVars.bottom = bottomStr;
+    }
+    if (lastWorkspaceCssVars.width !== widthStr) {
+      root.style.setProperty('--vest-hn-drawer-width', widthStr);
+      lastWorkspaceCssVars.width = widthStr;
+    }
+    if (lastWorkspaceCssVars.bg !== bgStr) {
+      root.style.setProperty('--vest-hn-drawer-bg', bgStr);
+      lastWorkspaceCssVars.bg = bgStr;
+    }
 
     const tabBtn = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
     if (tabBtn && !tabBtn.classList.contains('is-dragging')) {
+      const topPx = Math.max(0, Math.round(gridRect.top));
       const minTop = topPx + 66;
       const maxTop = Math.max(minTop, Math.round(gridRect.bottom - 66));
-      const targetTop = Math.round(Math.max(minTop, Math.min(maxTop, gridRect.top + gridRect.height * hypernovaOrderTabYRatio)));
-      tabBtn.style.top = `${targetTop}px`;
+      const targetTopStr = `${Math.round(Math.max(minTop, Math.min(maxTop, gridRect.top + gridRect.height * hypernovaOrderTabYRatio)))}px`;
+      if (lastWorkspaceCssVars.tabTop !== targetTopStr || tabBtn.style.top !== targetTopStr) {
+        tabBtn.style.top = targetTopStr;
+        lastWorkspaceCssVars.tabTop = targetTopStr;
+      }
     }
     return true;
   }
@@ -7826,21 +7911,34 @@
             border: none !important;
             pointer-events: none !important;
           }
-          html.vest-cortex-hide-tv-bottom-bar .layout__area--center > .chart-container {
-            height: 100% !important;
-          }
         `;
         targetDoc.head.appendChild(styleEl);
       }
+      const nextHide = Boolean(hideBottomBar);
       const hadClass = targetDoc.documentElement.classList.contains('vest-cortex-hide-tv-bottom-bar');
-      targetDoc.documentElement.classList.toggle('vest-cortex-hide-tv-bottom-bar', Boolean(hideBottomBar));
-      if (hadClass !== Boolean(hideBottomBar) && targetWin && typeof targetWin.dispatchEvent === 'function') {
-        const fire = () => {
-          try { targetWin.dispatchEvent(new Event('resize')); } catch (e) {}
-        };
-        fire();
-        setTimeout(fire, 60);
-        setTimeout(fire, 220);
+      if (hadClass !== nextHide) {
+        targetDoc.documentElement.classList.toggle('vest-cortex-hide-tv-bottom-bar', nextHide);
+        if (targetWin && typeof targetWin.dispatchEvent === 'function') {
+          try {
+            if (tvBottomBarResizeRafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(tvBottomBarResizeRafId);
+            if (tvBottomBarResizeTimer && typeof clearTimeout === 'function') clearTimeout(tvBottomBarResizeTimer);
+          } catch (e) {}
+          const fire = () => dispatchGuardedResize(targetWin);
+          if (typeof requestAnimationFrame === 'function') {
+            tvBottomBarResizeRafId = requestAnimationFrame(() => {
+              tvBottomBarResizeRafId = 0;
+              fire();
+            });
+          } else {
+            fire();
+          }
+          if (typeof setTimeout === 'function') {
+            tvBottomBarResizeTimer = setTimeout(() => {
+              tvBottomBarResizeTimer = null;
+              fire();
+            }, 180);
+          }
+        }
       }
       return true;
     } catch (e) {}
@@ -8155,15 +8253,17 @@
       for (const it of items) {
         const metric = metricsBar.querySelector(`[data-vest-hn-topbar-node="metric-${it.key}"]`);
         if (!metric) continue;
-        metric.title = it.title;
+        if (metric.title !== it.title) metric.title = it.title;
         const val = metric.querySelector('.symbol-toolbar-metric-value');
-        if (val) val.className = `symbol-toolbar-metric-value ${it.toneCls}`;
+        const nextValCls = `symbol-toolbar-metric-value ${it.toneCls}`;
+        if (val && val.className !== nextValCls) val.className = nextValCls;
         const mainSpan = metric.querySelector('.vest-hn-topbar-val-main');
         if (mainSpan && mainSpan.textContent !== it.main) mainSpan.textContent = it.main;
         const subSpan = metric.querySelector('.vest-hn-topbar-val-sub');
         if (subSpan) {
           if (subSpan.textContent !== it.sub) subSpan.textContent = it.sub;
-          subSpan.style.display = it.sub ? '' : 'none';
+          const nextDisp = it.sub ? '' : 'none';
+          if (subSpan.style.display !== nextDisp) subSpan.style.display = nextDisp;
         }
       }
     }
@@ -8177,15 +8277,16 @@
       return;
     }
     const volEl = document.querySelector('[data-testid="market-volume24h"]');
-    const statsStrip = volEl ? volEl.parentElement : null;
+    const volCol = volEl ? volEl.parentElement : null;
+    const statsStrip = (volCol && volCol.parentElement) || volCol;
     if (!statsStrip) return;
 
-    // Scrape Unrealized PnL & Account Value from Vest's #account-health card (or top header fallback)
+    // Scrape Unrealized PnL & Account Value from Vest's #account-health card (or compact header fallback — never document.body.innerText!)
     let unrPnl = null;
     let eqVal = null;
     const healthCard = document.getElementById('account-health');
     if (healthCard) {
-      const txt = String(healthCard.innerText || healthCard.textContent || '');
+      const txt = String(healthCard.textContent || '');
       const pnlM = txt.match(/Unrealized\s*PnL\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
       if (pnlM && pnlM[1]) {
         const p = parseHypernovaNumber(pnlM[1]);
@@ -8198,8 +8299,9 @@
       }
     }
     if (unrPnl === null) {
-      const bodyTxt = document.body ? String(document.body.innerText || '') : '';
-      const hdrM = bodyTxt.match(/Unr\.\s*PnL:\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
+      const hdrEl = document.querySelector('header, nav');
+      const hdrTxt = hdrEl ? String(hdrEl.textContent || '') : '';
+      const hdrM = hdrTxt.match(/Unr\.\s*PnL:\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
       if (hdrM && hdrM[1]) {
         const p = parseHypernovaNumber(hdrM[1]);
         if (Number.isFinite(p)) unrPnl = p;
@@ -8246,8 +8348,9 @@
       val.appendChild(subSpan);
       metric.appendChild(lbl);
       metric.appendChild(val);
-      // Insert cleanly right after 24h Volume (before right-aligned Pre-Market Hours pill!)
-      const insertAfter = volEl.nextSibling;
+      // Insert cleanly right after the 24h Volume column (before right-aligned Pre-Market Hours pill!)
+      const anchorNode = (volCol && volCol.parentElement === statsStrip) ? volCol : volEl;
+      const insertAfter = anchorNode ? anchorNode.nextSibling : null;
       statsStrip.insertBefore(div, insertAfter);
       statsStrip.insertBefore(metric, insertAfter);
     }
@@ -8267,6 +8370,7 @@
     if (hypernovaWorkspaceLayoutHooksInstalled || !isTopWindow) return;
     hypernovaWorkspaceLayoutHooksInstalled = true;
     window.addEventListener('resize', () => {
+      if (isDispatchingSyntheticResize || isApplyingWorkspaceLayout) return;
       if (hypernovaWorkspaceRafId) return;
       hypernovaWorkspaceRafId = requestAnimationFrame(() => {
         hypernovaWorkspaceRafId = 0;
@@ -8285,6 +8389,7 @@
     });
     if (!hypernovaWorkspaceSyncInterval) {
       hypernovaWorkspaceSyncInterval = setInterval(() => {
+        if (isApplyingWorkspaceLayout) return;
         try {
           applyHypernovaWorkspacePanelsLayout();
         } catch (e) {}
@@ -8294,84 +8399,91 @@
 
   function applyHypernovaWorkspacePanelsLayout() {
     if (!isTopWindow || typeof document === 'undefined' || !document.documentElement) return;
-    const hostFirmId = typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null;
-    const activeFirm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
-    const firmId = (activeFirm && activeFirm.id) || hostFirmId || '';
-    const isSupportedFirm = WORKSPACE_PANELS_SUPPORTED_FIRM_IDS.includes(firmId);
-    const root = document.documentElement;
+    if (isApplyingWorkspaceLayout) return;
+    isApplyingWorkspaceLayout = true;
+    try {
+      const hostFirmId = typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null;
+      const activeFirm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
+      const firmId = (activeFirm && activeFirm.id) || hostFirmId || '';
+      const isSupportedFirm = WORKSPACE_PANELS_SUPPORTED_FIRM_IDS.includes(firmId);
+      const root = document.documentElement;
 
-    if (!isSupportedFirm || !activeFirm || !activeFirm.enabled) {
-      const wasActive =
-        root.classList.contains('vest-hn-hide-orderbook') ||
-        root.classList.contains('vest-hn-order-drawer-enabled') ||
-        root.classList.contains('vest-hn-hide-bottom-ticker');
-      root.classList.remove('vest-hn-hide-orderbook', 'vest-hn-order-drawer-enabled', 'vest-hn-order-drawer-open', 'vest-hn-hide-bottom-ticker');
-      root.style.removeProperty('--vest-hn-drawer-top');
-      root.style.removeProperty('--vest-hn-drawer-bottom');
-      root.style.removeProperty('--vest-hn-drawer-width');
-      root.style.removeProperty('--vest-hn-drawer-bg');
-      clearVenueWorkspaceDomTags();
-      removeInjectedTopBarAccountMetrics();
-      syncTradingViewBottomBarFromTop(false);
-      const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
-      if (existingTab) existingTab.remove();
-      lastHypernovaHideOrderBookState = false;
-      lastHypernovaDrawerEnabledState = false;
-      lastHideBottomTickerState = false;
-      lastHideTvBottomBarState = false;
-      if (wasActive) triggerHypernovaChartLayoutResize();
-      return;
-    }
+      if (!isSupportedFirm || !activeFirm || !activeFirm.enabled) {
+        const wasActive =
+          root.classList.contains('vest-hn-hide-orderbook') ||
+          root.classList.contains('vest-hn-order-drawer-enabled') ||
+          root.classList.contains('vest-hn-hide-bottom-ticker');
+        root.classList.remove('vest-hn-hide-orderbook', 'vest-hn-order-drawer-enabled', 'vest-hn-order-drawer-open', 'vest-hn-hide-bottom-ticker');
+        root.style.removeProperty('--vest-hn-drawer-top');
+        root.style.removeProperty('--vest-hn-drawer-bottom');
+        root.style.removeProperty('--vest-hn-drawer-width');
+        root.style.removeProperty('--vest-hn-drawer-bg');
+        lastWorkspaceCssVars = { top: '', bottom: '', width: '', bg: '', tabTop: '' };
+        clearVenueWorkspaceDomTags();
+        removeInjectedTopBarAccountMetrics();
+        syncTradingViewBottomBarFromTop(false);
+        const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
+        if (existingTab) existingTab.remove();
+        lastHypernovaHideOrderBookState = false;
+        lastHypernovaDrawerEnabledState = false;
+        lastHideBottomTickerState = false;
+        lastHideTvBottomBarState = false;
+        if (wasActive) triggerHypernovaChartLayoutResize(true);
+        return;
+      }
 
-    activeWorkspaceFirmId = firmId;
-    loadHypernovaOrderDrawerState(firmId);
-    installHypernovaWorkspaceLayoutHooks();
+      activeWorkspaceFirmId = firmId;
+      loadHypernovaOrderDrawerState(firmId);
+      installHypernovaWorkspaceLayoutHooks();
 
-    const domInfo = resolveVenueWorkspaceDom(firmId);
-    applyVenueWorkspaceDomTags(domInfo);
+      const domInfo = resolveVenueWorkspaceDom(firmId);
+      applyVenueWorkspaceDomTags(domInfo);
 
-    const hideOrderBook = activeFirm.showOrderBookColumn === false;
-    const wantOrderDrawer = Boolean(activeFirm.orderEntryPulloutTab);
-    const hideBottomTicker = (firmId === 'hypernova' || firmId === 'vestmarkets') && activeFirm.showBottomTickerBar === false;
-    const hideTvBottomBar = activeFirm.showTvBottomBar === false;
+      const hideOrderBook = activeFirm.showOrderBookColumn === false;
+      const wantOrderDrawer = Boolean(activeFirm.orderEntryPulloutTab);
+      const hideBottomTicker = (firmId === 'hypernova' || firmId === 'vestmarkets') && activeFirm.showBottomTickerBar === false;
+      const hideTvBottomBar = activeFirm.showTvBottomBar === false;
 
-    root.classList.toggle('vest-hn-hide-orderbook', hideOrderBook);
-    root.classList.toggle('vest-hn-hide-bottom-ticker', hideBottomTicker);
+      root.classList.toggle('vest-hn-hide-orderbook', hideOrderBook);
+      root.classList.toggle('vest-hn-hide-bottom-ticker', hideBottomTicker);
 
-    const hasDesktopWorkspace = syncHypernovaOrderDrawerBounds(firmId, domInfo);
-    const drawerEnabled = Boolean(wantOrderDrawer && hasDesktopWorkspace);
-    root.classList.toggle('vest-hn-order-drawer-enabled', drawerEnabled);
+      const hasDesktopWorkspace = syncHypernovaOrderDrawerBounds(firmId, domInfo);
+      const drawerEnabled = Boolean(wantOrderDrawer && hasDesktopWorkspace);
+      root.classList.toggle('vest-hn-order-drawer-enabled', drawerEnabled);
 
-    if (drawerEnabled) {
-      ensureHypernovaOrderDrawerTab();
-      syncHypernovaOrderDrawerBounds(firmId, domInfo);
-      setHypernovaOrderDrawerOpen(hypernovaOrderDrawerOpen, false);
-    } else {
-      root.classList.remove('vest-hn-order-drawer-open');
-      const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
-      if (existingTab) existingTab.remove();
-    }
+      if (drawerEnabled) {
+        ensureHypernovaOrderDrawerTab();
+        syncHypernovaOrderDrawerBounds(firmId, domInfo);
+        setHypernovaOrderDrawerOpen(hypernovaOrderDrawerOpen, false);
+      } else {
+        root.classList.remove('vest-hn-order-drawer-open');
+        const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
+        if (existingTab) existingTab.remove();
+      }
 
-    syncTradingViewBottomBarFromTop(hideTvBottomBar);
+      syncTradingViewBottomBarFromTop(hideTvBottomBar);
 
-    if (firmId === 'hypernova') {
-      syncHypernovaTopBarAccountMetrics(activeFirm);
-    } else if (firmId === 'vestmarkets') {
-      syncVestTopBarAccountMetrics(activeFirm);
-    } else {
-      removeInjectedTopBarAccountMetrics();
-    }
+      if (firmId === 'hypernova') {
+        syncHypernovaTopBarAccountMetrics(activeFirm);
+      } else if (firmId === 'vestmarkets') {
+        syncVestTopBarAccountMetrics(activeFirm);
+      } else {
+        removeInjectedTopBarAccountMetrics();
+      }
 
-    const hideChanged = lastHypernovaHideOrderBookState !== null && lastHypernovaHideOrderBookState !== hideOrderBook;
-    const drawerChanged = lastHypernovaDrawerEnabledState !== null && lastHypernovaDrawerEnabledState !== drawerEnabled;
-    const tickerChanged = lastHideBottomTickerState !== null && lastHideBottomTickerState !== hideBottomTicker;
-    const tvBarChanged = lastHideTvBottomBarState !== null && lastHideTvBottomBarState !== hideTvBottomBar;
-    lastHypernovaHideOrderBookState = hideOrderBook;
-    lastHypernovaDrawerEnabledState = drawerEnabled;
-    lastHideBottomTickerState = hideBottomTicker;
-    lastHideTvBottomBarState = hideTvBottomBar;
-    if (hideChanged || drawerChanged || tickerChanged || tvBarChanged) {
-      triggerHypernovaChartLayoutResize();
+      const hideChanged = lastHypernovaHideOrderBookState !== null && lastHypernovaHideOrderBookState !== hideOrderBook;
+      const drawerChanged = lastHypernovaDrawerEnabledState !== null && lastHypernovaDrawerEnabledState !== drawerEnabled;
+      const tickerChanged = lastHideBottomTickerState !== null && lastHideBottomTickerState !== hideBottomTicker;
+      const tvBarChanged = lastHideTvBottomBarState !== null && lastHideTvBottomBarState !== hideTvBottomBar;
+      lastHypernovaHideOrderBookState = hideOrderBook;
+      lastHypernovaDrawerEnabledState = drawerEnabled;
+      lastHideBottomTickerState = hideBottomTicker;
+      lastHideTvBottomBarState = hideTvBottomBar;
+      if (hideChanged || drawerChanged || tickerChanged || tvBarChanged) {
+        triggerHypernovaChartLayoutResize(hideChanged || drawerChanged || tickerChanged);
+      }
+    } finally {
+      isApplyingWorkspaceLayout = false;
     }
   }
 
@@ -8658,52 +8770,47 @@
     }
 
     if (!panelObserver) {
+      let panelObserverDockTimer = null;
+      const isIgnoredCortexMutationNode = (node) => {
+        if (!node || node.nodeType !== 1) return false;
+        if (isCortexOwnedElement(node)) return true;
+        if (node.hasAttribute && node.hasAttribute('data-vest-hn-topbar-node')) return true;
+        return false;
+      };
       panelObserver = new MutationObserver((mutations) => {
         let isRelevant = false;
         for (let i = 0; i < mutations.length; i++) {
           const m = mutations[i];
           if (m.target && m.target.nodeType === 1) {
             const targetEl = m.target;
-            if (
-              targetEl.id === 'vest-minimized-dock' ||
-              targetEl.id === 'vest-cortex-mobile-dock' ||
-              targetEl.id === 'vest-studio-header-pill' ||
-              targetEl.id === 'vest-studio-pill-drag-shield' ||
-              targetEl.id === 'vest-panel-toggle-pill' ||
-              targetEl.id === 'vest-template-bar-root' ||
-              targetEl.id === 'vest-action-log-box' ||
-              targetEl.id === 'vest-chart-news-box' ||
-              targetEl.id === 'vest-chart-trades-box' ||
-              targetEl.id === 'vest-chart-diagnostics-box' ||
-              targetEl.classList.contains('vest-panel-header-bar') ||
-              targetEl.classList.contains('vest-minimized-chip') ||
-              targetEl.closest('#vest-minimized-dock') ||
-              targetEl.closest('#vest-cortex-mobile-dock') ||
-              targetEl.closest('#vest-studio-header-pill') ||
-              targetEl.closest('#vest-panel-toggle-pill') ||
-              targetEl.closest('#vest-template-bar-root') ||
-              targetEl.closest('#vest-action-log-box') ||
-              targetEl.closest('#vest-chart-news-box') ||
-              targetEl.closest('#vest-chart-trades-box') ||
-              targetEl.closest('#vest-chart-diagnostics-box') ||
-              targetEl.closest('.vest-panel-header-bar')
-            ) {
+            if (isIgnoredCortexMutationNode(targetEl)) {
               continue;
             }
           }
           if (m.addedNodes && m.addedNodes.length > 0) {
-            isRelevant = true;
-            break;
+            for (let j = 0; j < m.addedNodes.length; j++) {
+              const added = m.addedNodes[j];
+              if (added && added.nodeType === 1 && !isIgnoredCortexMutationNode(added)) {
+                isRelevant = true;
+                break;
+              }
+            }
+            if (isRelevant) break;
           }
         }
 
         if (isRelevant) {
-          dockStudioPillNextToMarketSelector(studioPillEl);
+          if (!panelObserverDockTimer) {
+            panelObserverDockTimer = setTimeout(() => {
+              panelObserverDockTimer = null;
+              dockStudioPillNextToMarketSelector(studioPillEl);
+            }, 120);
+          }
           if (settings.enablePanelManagement !== false) {
             scheduleScanPanels();
           }
+          scheduleSiteModalStackingSync();
         }
-        scheduleSiteModalStackingSync();
       });
 
       try {
@@ -9608,6 +9715,7 @@
     if (!studioPillResizeHooked) {
       studioPillResizeHooked = true;
       const handleViewportChange = () => {
+        if (typeof isDispatchingSyntheticResize !== 'undefined' && isDispatchingSyntheticResize) return;
         const currentPill = studioPillEl || document.getElementById('vest-studio-header-pill');
         if (!currentPill) return;
         const wantsMobileDock = isMobileCortexLayout() && isActiveFirmEnabledForTopDock();
@@ -17020,20 +17128,66 @@
             refreshPerpFirmsDetailCard();
           });
 
+          const WORKSPACE_TOGGLE_IDS = new Set([
+            'vest-pf-hn-show-orderbook',
+            'vest-pf-hn-order-entry-pullout',
+            'vest-pf-hn-show-bottom-ticker',
+            'vest-pf-hn-show-tv-bottom-bar',
+            'vest-pf-hn-topbar-account-pnl',
+            'vest-pf-hn-topbar-daily-floor',
+            'vest-pf-hn-topbar-target-left'
+          ]);
+          const applyPerpFirmWorkspaceLive = (needsMainWorldSync) => {
+            if (draftSettings.perpFirms) {
+              settings.perpFirms = normalizePerpFirmsConfig(draftSettings.perpFirms);
+            }
+            queueSettingsSave({ perpFirms: settings.perpFirms });
+            if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
+              applyHypernovaWorkspacePanelsLayout();
+            }
+            if (needsMainWorldSync) {
+              postToMainWorlds({
+                type: 'VEST_TV_CONFIG_UPDATE',
+                payload: {
+                  templates,
+                  settings: { ...settings, ...draftSettings }
+                }
+              });
+            }
+          };
+
+          let pfInputDebounceTimer = null;
           detailCard.querySelectorAll('input, select, textarea').forEach(el => {
             if (el.id && el.id.startsWith('vest-pf-hn-add-alert-')) return;
+            const isDiscreteControl =
+              el.tagName === 'SELECT' ||
+              (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio'));
+
             el.addEventListener('change', () => {
+              if (pfInputDebounceTimer) {
+                clearTimeout(pfInputDebounceTimer);
+                pfInputDebounceTimer = null;
+              }
               syncCurrentFirmToDraft();
-              if (el.id && el.id.startsWith('vest-pf-hn-')) {
+              if (el.id && WORKSPACE_TOGGLE_IDS.has(el.id)) {
+                applyPerpFirmWorkspaceLive(el.id === 'vest-pf-hn-show-tv-bottom-bar');
+              } else if (el.id && el.id.startsWith('vest-pf-hn-')) {
                 broadcastLiveSessionDraft();
               }
             });
-            el.addEventListener('input', () => {
-              syncCurrentFirmToDraft();
-              if (el.id && el.id.startsWith('vest-pf-hn-')) {
-                broadcastLiveSessionDraft();
-              }
-            });
+
+            if (!isDiscreteControl) {
+              el.addEventListener('input', () => {
+                syncCurrentFirmToDraft();
+                if (el.id && el.id.startsWith('vest-pf-hn-')) {
+                  if (pfInputDebounceTimer) clearTimeout(pfInputDebounceTimer);
+                  pfInputDebounceTimer = setTimeout(() => {
+                    pfInputDebounceTimer = null;
+                    broadcastLiveSessionDraft();
+                  }, 120);
+                }
+              });
+            }
           });
         }
       }
@@ -18055,6 +18209,7 @@ if (activeTab === 'diagnostics') {
 
   if (isTopWindow) {
     window.addEventListener('resize', () => { // tv-chart-resize
+      if (typeof isDispatchingSyntheticResize !== 'undefined' && isDispatchingSyntheticResize) return;
       ensureCortexTopBar();
       if (settings.newsBox && settings.newsBox.enabled && !settings.newsBox.collapsed) {
         clampAndPositionChartNewsBox();

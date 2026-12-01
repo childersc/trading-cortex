@@ -2169,8 +2169,38 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(tvIframeClasses.has('vest-cortex-hide-tv-bottom-bar'), false);
       assert.strictEqual(mountedTab, null);
 
+      // 17e. Anti-lockup re-entrancy & collapsed-wrapper oscillation regression test (v1.1.181)
+      let reentrantResizeCalls = 0;
+      const origDispatch = wsCtx.window.dispatchEvent;
+      wsCtx.window.dispatchEvent = (ev) => {
+        origDispatch(ev);
+        if (ev && ev.type === 'resize') {
+          reentrantResizeCalls++;
+          assert.ok(reentrantResizeCalls <= 4, 'Synthetic resize must NEVER cause recursive/infinite layout loop');
+          // Simulate window.addEventListener("resize", () => ensureCortexTopBar() -> applyHypernovaWorkspacePanelsLayout())
+          wsCtx.applyHypernovaWorkspacePanelsLayout();
+        }
+      };
+      // Simulate a wrapper whose rect collapses to 0x0 as soon as order drawer turns position:fixed
+      const origQuerySel = wsCtx.document.querySelector;
+      wsCtx.document.querySelector = (sel) => {
+        if (sel === '.trade-page .trade-grid' && wsClasses.has('vest-hn-order-drawer-enabled')) {
+          return { getBoundingClientRect: () => ({ top: 0, bottom: 0, width: 0, height: 0 }) };
+        }
+        return origQuerySel(sel);
+      };
+      currentFirmIdMock = 'hypernova';
+      activeFirmMock = { id: 'hypernova', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true, showBottomTickerBar: false, showTvBottomBar: false };
+      wsCtx.applyHypernovaWorkspacePanelsLayout();
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), true, 'Collapsed wrapper rect must fall back to viewport bounds without oscillating drawerEnabled off');
+      assert.ok(reentrantResizeCalls <= 2, `Expected bounded resize dispatches (<= 2), got ${reentrantResizeCalls}`);
+      wsCtx.window.dispatchEvent = origDispatch;
+      wsCtx.document.querySelector = origQuerySel;
+
       // Structural UI, main-world & CSS checks
       assert.strictEqual(isolatedSrc.includes("const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets']"), true);
+      assert.strictEqual(isolatedSrc.includes('let isApplyingWorkspaceLayout = false;'), true, 'Workspace layout must have re-entrancy guard');
+      assert.strictEqual(isolatedSrc.includes('let isDispatchingSyntheticResize = false;'), true, 'Synthetic resize dispatch must be guarded against feedback loops');
       assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-orderbook"'), true);
       assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-order-entry-pullout"'), true);
       assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-bottom-ticker"'), true);
@@ -2182,7 +2212,7 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(cssSrc.includes('html.vest-hn-hide-bottom-ticker .trade-page .bottom-bar'), true);
       assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled [data-testid="rail-right"]'), true);
       assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled .vest-cortex-oe-drawer'), true);
-      console.log('✓ Multi-Venue Workspace Panels (Hypernova, MFP, Vest: Order Book, Order Drawer, Ticker, TV Bottom Bar & Top-Bar Account Stats) verified');
+      console.log('✓ Multi-Venue Workspace Panels (Hypernova, MFP, Vest: Order Book, Order Drawer, Ticker, TV Bottom Bar, Top-Bar Account Stats & Anti-Lockup Guards) verified');
       console.log('All Hypernova Chart Visuals tests passed!');
     });
   }).catch(err => {

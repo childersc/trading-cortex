@@ -9859,23 +9859,42 @@
     return null;
   }
 
+  let tvBottomBarMainResizeRaf = 0;
+  let tvBottomBarMainResizeTimer = null;
+
   function syncTradingViewBottomBarMainWorld() {
     if (typeof document === 'undefined' || !document.documentElement) return;
     const firmId = getWorkspacePanelsMainWorldFirmId();
     const firms = Array.isArray(currentSettings && currentSettings.perpFirms) ? currentSettings.perpFirms : [];
-    const firm = firmId ? firms.find(f => f && f.id === firmId) : null;
-    const hideBottomBar = Boolean(firm && firm.enabled !== false && firm.showTvBottomBar === false);
-    const docs = [document];
+    if (!firmId || firms.length === 0) return;
+    const firm = firms.find(f => f && f.id === firmId);
+    if (!firm) return;
+    const hideBottomBar = Boolean(firm.enabled !== false && firm.showTvBottomBar === false);
+
+    // Only apply to actual TradingView chart documents (NEVER the outer exchange top document!)
+    const isTvChartDoc = (d) => {
+      try {
+        return Boolean(d && d.querySelector && d.querySelector('.chart-toolbar.chart-controls-bar, .layout__area--bottom, .layout__area--center'));
+      } catch (e) {
+        return false;
+      }
+    };
+
+    const docs = [];
+    if (isTvChartDoc(document)) {
+      docs.push(document);
+    }
     try {
       const frames = document.querySelectorAll('iframe[title="Financial Chart"], iframe[id^="tradingview_"]');
       frames.forEach(fr => {
         try {
-          if (fr && fr.contentDocument && !docs.includes(fr.contentDocument)) {
+          if (fr && fr.contentDocument && !docs.includes(fr.contentDocument) && isTvChartDoc(fr.contentDocument)) {
             docs.push(fr.contentDocument);
           }
         } catch (e) {}
       });
     } catch (e) {}
+
     for (const d of docs) {
       try {
         if (!d || !d.documentElement) continue;
@@ -9892,22 +9911,36 @@
               border: none !important;
               pointer-events: none !important;
             }
-            html.vest-cortex-hide-tv-bottom-bar .layout__area--center > .chart-container {
-              height: 100% !important;
-            }
           `;
           d.head.appendChild(styleEl);
         }
         const hadClass = d.documentElement.classList.contains('vest-cortex-hide-tv-bottom-bar');
-        d.documentElement.classList.toggle('vest-cortex-hide-tv-bottom-bar', hideBottomBar);
         if (hadClass !== hideBottomBar) {
+          d.documentElement.classList.toggle('vest-cortex-hide-tv-bottom-bar', hideBottomBar);
           const w = d.defaultView || window;
-          const fire = () => {
-            try { if (w && typeof w.dispatchEvent === 'function') w.dispatchEvent(new Event('resize')); } catch (e) {}
-          };
-          fire();
-          setTimeout(fire, 60);
-          setTimeout(fire, 220);
+          if (w && w !== window.top && typeof w.dispatchEvent === 'function') {
+            try {
+              if (tvBottomBarMainResizeRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(tvBottomBarMainResizeRaf);
+              if (tvBottomBarMainResizeTimer && typeof clearTimeout === 'function') clearTimeout(tvBottomBarMainResizeTimer);
+            } catch (e) {}
+            const fire = () => {
+              try { w.dispatchEvent(new Event('resize')); } catch (e) {}
+            };
+            if (typeof requestAnimationFrame === 'function') {
+              tvBottomBarMainResizeRaf = requestAnimationFrame(() => {
+                tvBottomBarMainResizeRaf = 0;
+                fire();
+              });
+            } else {
+              fire();
+            }
+            if (typeof setTimeout === 'function') {
+              tvBottomBarMainResizeTimer = setTimeout(() => {
+                tvBottomBarMainResizeTimer = null;
+                fire();
+              }, 180);
+            }
+          }
         }
       } catch (e) {}
     }

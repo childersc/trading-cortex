@@ -1,3 +1,10 @@
+Trading Cortex v1.1.181 — Fixed Browser Lockup When Toggling New Workspace Settings
+
+- **Fixed Browser Freeze on New Workspace Toggles (`v1.1.181`)**: Eliminated the resize re-entrancy / `MutationObserver` / `ResizeObserver` feedback loops that could lock up the tab when enabling or disabling the new Order Book, Order Entry Pull-Out Tab, Bottom Ticker, TradingView Bottom Bar, and Top-Bar Account Stats switches across Hypernova, My Funded Perps, and Vest Markets:
+  - Guarded all synthetic chart-reflow `resize` dispatches with re-entrancy locks and timer cancellation (scheduled asynchronously on `requestAnimationFrame` instead of synchronously during toggle clicks).
+  - Switched workspace toggles to a fast live-apply path (firing once on `change`, without rebuilding the header pill or unrelated chart boxes), filtered all Cortex-owned nodes out of `panelObserver`, and memoized CSS variable / DOM tag updates.
+  - Removed CSS `!important` overrides that fought TradingView's `.chart-container` height observer and My Funded Perps' `react-resizable-panels` flex observer, and replaced `document.body.innerText` on Vest Markets (also fixing Vest's top-bar Account PnL alignment beside `24h Volume`).
+
 Trading Cortex v1.1.180 — Fixed Perp Firm Settings Tab Not Opening in Settings Dialog
 
 - **Fixed Unclickable Perp Firm Settings Tab (`v1.1.180`)**: Fixed a `ReferenceError` (`selectedFirmSubTab` / `expandedFirmSubcards` undeclared) introduced in `v1.1.178` that prevented clicking **Perp Firm Settings** in the Settings dialog from switching to the Perp Firms pane. Added a full Node VM render test across all firms and category sub-tabs.

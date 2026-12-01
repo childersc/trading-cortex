@@ -1,6 +1,24 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.180`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.181`) are documented in this file.
+
+---
+
+## [v1.1.181] — 2026-12-01
+
+### 🛠️ Fixed Browser Lockup / Freeze When Toggling New Workspace Settings
+- **Eliminated Synchronous `resize` Re-Entrancy & Timer Fork-Bomb (`content/content-isolated.js`)**:
+  - Added re-entrancy (`isApplyingWorkspaceLayout`) and synthetic-resize (`isDispatchingSyntheticResize`) guards across `applyHypernovaWorkspacePanelsLayout()`, `triggerHypernovaChartLayoutResize()`, `syncTradingViewBottomBarOnDocument()`, and all top-window `resize` listeners so our own chart-reflow resize event never recursively re-enters `ensureCortexTopBar()` → `applyHypernovaWorkspacePanelsLayout()`.
+  - Cancelled prior pending resize `rAF`/timers before scheduling new ones (never firing `window.dispatchEvent(new Event('resize'))` synchronously inside a toggle click), and stabilized `syncHypernovaOrderDrawerBounds()` with viewport fallback bounds so a temporarily collapsed wrapper can never oscillate `drawerEnabled` on/off.
+- **Eliminated Double Broadcast & Heavy Full-DOM Thrash on Toggle Clicks (`content/content-isolated.js`)**:
+  - Removed duplicate `input` + `change` firing on checkboxes/selects inside `bindPerpFirmsListeners()` (and debounced range/text/color `input` by `120ms`).
+  - Added a dedicated lightweight `applyPerpFirmWorkspaceLive()` fast path for the 7 workspace/top-bar toggles so clicking a switch updates immediately without tearing down/rebuilding the CORTEX pill, dropdown menu, or unrelated chart widgets.
+  - Memoized `--vest-hn-drawer-*` CSS custom property writes and DOM tag classes (`lastWorkspaceCssVars`, `lastTaggedWorkspaceEls`), skipped Cortex-owned nodes (`#vest-studio-settings-dialog`, `#vest-hn-order-drawer-tab`, `[data-vest-hn-topbar-node]`, etc.) in `panelObserver` with debounced pill docking, and removed full-page `document.body.innerText` scraping in `syncVestTopBarAccountMetrics()` (also anchoring Vest's Account PnL cleanly beside `24h Volume` in the horizontal metrics strip).
+- **Eliminated TradingView & `react-resizable-panels` ResizeObserver Fights (`content/content-main.js`, `content/content-isolated.js`, `content/template-bar.css`)**:
+  - Scoped `syncTradingViewBottomBarMainWorld()` strictly to TradingView chart documents (never dispatching top-window `resize` or fighting unhydrated frames) and removed the `.layout__area--center > .chart-container { height: 100% !important }` override that fought TradingView's pixel-height layout observer.
+  - Removed `flex: 1 1 100% !important` on My Funded Perps' `#chart` and `#market` panels so `react-resizable-panels` expands them smoothly via their native `flex-grow` without a React `ResizeObserver` update loop.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added Section 17e anti-lockup VM regression test simulating synchronous re-entrant `resize` callbacks and collapsed wrapper rects during workspace toggle changes.
 
 ---
 
