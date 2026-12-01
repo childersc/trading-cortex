@@ -40,11 +40,12 @@
   const manifest = chrome.runtime.getManifest();
   let installedVersion = manifest.version || '1.1.0';
 
-    let savedDirHandle = null;
+  let savedDirHandle = null;
   let latestRelease = null;
   let latestDevCommit = null;
   let devCommitsList = [];
   let installedDevSha = null;
+  let installedDevSyncedVersion = null;
   let currentChannel = 'stable'; // 'stable' | 'dev'
   let isUpdating = false;
 
@@ -241,6 +242,26 @@
     return 0;
   }
   const compareVersions = compareSemver;
+
+  function isRealGitSha(sha) {
+    return /^[0-9a-f]{7,40}$/i.test(String(sha || '').trim());
+  }
+
+  function isPlaceholderDevSha(sha) {
+    const s = String(sha || '').trim().toLowerCase();
+    return s === 'dev-lat' || s === 'dev-latest' || s === 'latest';
+  }
+
+  function resolveEffectiveInstalledVersion(manifestVer, overrideVer) {
+    const cleanManifest = cleanVersion(manifestVer || '1.1.0');
+    const cleanOverride = cleanVersion(overrideVer || '');
+    if (!cleanOverride) return formatV(cleanManifest);
+    const cmp = compareSemver(cleanOverride, cleanManifest);
+    if (cmp > 0 || (cmp === 0 && /-dev\.[0-9a-f]{7,40}$/i.test(cleanOverride))) {
+      return formatV(cleanOverride);
+    }
+    return formatV(cleanManifest);
+  }
 
   // -------------------------------------------------------------
   // UI State Helpers
@@ -463,7 +484,7 @@
 
       if (usingRawFallback || commits.length === 0) {
         usingRawFallback = true;
-        const rawManifestResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/dev/manifest.json`, { cache: 'no-store' });
+        const rawManifestResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/dev/manifest.json?t=${Date.now()}`, { cache: 'no-store' });
         if (!rawManifestResp.ok) {
           throw new Error(`GitHub API rate-limited and Raw CDN unreachable (HTTP ${rawManifestResp.status})`);
         }
@@ -473,7 +494,7 @@
         commitMsg = `Dev build v${rawVer} (unmetered Raw CDN)`;
 
         try {
-          const notesResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/dev/RELEASE_NOTES.md`, { cache: 'no-store' });
+          const notesResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/dev/RELEASE_NOTES.md?t=${Date.now()}`, { cache: 'no-store' });
           if (notesResp.ok) rawNotes = await notesResp.text();
         } catch (e) {}
 
@@ -497,7 +518,19 @@
       commitDate = topCommit.commit?.committer?.date || topCommit.commit?.author?.date;
 
       if (!usingRawFallback) {
-        upcomingDevVer = getUpcomingDevVersion(latestRelease ? latestRelease.tag_name : installedVersion);
+        let pinnedManifestVer = null;
+        try {
+          const pinnedResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/${topCommit.sha}/manifest.json`, { cache: 'no-store' });
+          if (pinnedResp.ok) {
+            const pinnedManifest = await pinnedResp.json();
+            if (pinnedManifest && pinnedManifest.version) {
+              pinnedManifestVer = cleanVersion(pinnedManifest.version);
+            }
+          }
+        } catch (e) {}
+        upcomingDevVer = pinnedManifestVer
+          ? formatV(pinnedManifestVer)
+          : getUpcomingDevVersion(latestRelease ? latestRelease.tag_name : installedVersion);
       }
 
       vboxLatest.textContent = upcomingDevVer;
@@ -557,25 +590,47 @@
       // Check if current installed build is already this dev commit or version
       const cleanInstalled = cleanVersion(installedVersion);
       const cleanDev = cleanVersion(upcomingDevVer);
-      const isUpToDate = usingRawFallback
-        ? (compareSemver(cleanInstalled, cleanDev) >= 0)
-        : Boolean(
-            (installedDevSha && (installedDevSha === shortSha || installedDevSha === topCommit.sha)) ||
-            (installedVersion && installedVersion.includes(shortSha))
-          );
+      let isUpToDate = false;
+      let selfHealedSha = null;
+      if (usingRawFallback) {
+        isUpToDate = (compareSemver(cleanInstalled, cleanDev) >= 0);
+      } else if (isRealGitSha(installedDevSha)) {
+        const localShaLower = String(installedDevSha).toLowerCase();
+        const shaMatched =
+          localShaLower === shortSha.toLowerCase() ||
+          localShaLower === topCommit.sha.toLowerCase() ||
+          Boolean(installedVersion && installedVersion.toLowerCase().includes(shortSha.toLowerCase()));
+        isUpToDate = Boolean(shaMatched && compareSemver(cleanInstalled, cleanDev) >= 0);
+      } else {
+        const syncedMatch = Boolean(
+          compareSemver(cleanInstalled, cleanDev) >= 0 &&
+          (isPlaceholderDevSha(installedDevSha) || (installedDevSyncedVersion && compareSemver(installedDevSyncedVersion, cleanDev) >= 0))
+        );
+        if (syncedMatch) {
+          isUpToDate = true;
+          installedDevSha = shortSha;
+          selfHealedSha = shortSha;
+        } else {
+          isUpToDate = Boolean(installedVersion && installedVersion.toLowerCase().includes(shortSha.toLowerCase()) && compareSemver(cleanInstalled, cleanDev) >= 0);
+        }
+      }
 
       const upcomingDevVerState = upcomingDevVer;
-      await chrome.storage.local.set({
+      const devStoragePatch = {
         updaterState: {
           channel: 'dev',
           lastCheckedAt: checkedAt,
           latestVersion: upcomingDevVerState,
-          latestSha: shortSha,
+          latestSha: isRealGitSha(shortSha) ? shortSha : 'latest',
           commitMessage: commitMsg,
           updateAvailable: !isUpToDate,
           htmlUrl: `https://github.com/${DEFAULT_REPO}/commits/dev`
         }
-      });
+      };
+      if (selfHealedSha) {
+        devStoragePatch.installedDevSha = selfHealedSha;
+      }
+      await chrome.storage.local.set(devStoragePatch);
 
       if (!isUpToDate) {
         statusEyebrow.textContent = 'DEV BUILD READY';
@@ -651,13 +706,13 @@
         logTerm(`GitHub API returned HTTP ${resp.status}. Falling back to unthrottled Raw CDN...`, 'warn');
         // Fallback 1: check raw CDN manifest.json
         try {
-          const rawResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/main/manifest.json`, { cache: 'no-store' });
+          const rawResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/main/manifest.json?t=${Date.now()}`, { cache: 'no-store' });
           if (rawResp.ok) {
             const rawData = await rawResp.json();
             const topVer = rawData.version || '1.1.62';
             let rawNotesText = '';
             try {
-              const notesResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/main/RELEASE_NOTES.md`, { cache: 'no-store' });
+              const notesResp = await fetch(`https://raw.githubusercontent.com/${DEFAULT_REPO}/main/RELEASE_NOTES.md?t=${Date.now()}`, { cache: 'no-store' });
               if (notesResp.ok) rawNotesText = await notesResp.text();
             } catch (e) {}
 
@@ -1100,11 +1155,14 @@
 
       if (isDevDeploy) {
         // Dev Branch Deployment:
-        // Try direct zipball fetch first; if browser blocks redirect to codeload.github.com due to CORS,
-        // seamlessly stream the dev file tree directly via GitHub Git Trees & raw.githubusercontent.com!
+        // Pin all downloads to the exact commit SHA when available so GitHub's Raw CDN
+        // never serves stale 5-minute-cached files from the previous commit!
+        const hasRealDevSha = Boolean(latestDevCommit && isRealGitSha(latestDevCommit.sha));
+        const devGitRef = hasRealDevSha ? latestDevCommit.sha : 'dev';
+        const cacheBustTs = Date.now();
         let zipBuffer = null;
         try {
-          const zipballUrl = `https://api.github.com/repos/${DEFAULT_REPO}/zipball/dev`;
+          const zipballUrl = `https://api.github.com/repos/${DEFAULT_REPO}/zipball/${devGitRef}`;
           logTerm(`Fetching dev branch archive from ${zipballUrl} ...`, 'info');
           const zipResp = await fetch(zipballUrl, { cache: 'no-store' });
           if (zipResp.ok) {
@@ -1121,7 +1179,7 @@
           progressLabelLeft.textContent = 'Fetching dev branch files...';
           let blobs = [];
           try {
-            const treeResp = await fetch(`https://api.github.com/repos/${DEFAULT_REPO}/git/trees/dev?recursive=1`, {
+            const treeResp = await fetch(`https://api.github.com/repos/${DEFAULT_REPO}/git/trees/${devGitRef}?recursive=1`, {
               headers: { 'Accept': 'application/vnd.github+json' },
               cache: 'no-store'
             });
@@ -1139,7 +1197,7 @@
             blobs = CORE_DIST_FILES.map(p => ({ path: p }));
           }
 
-          logTerm(`Streaming ${blobs.length} dev files directly from unmetered Raw CDN...`, 'info');
+          logTerm(`Streaming ${blobs.length} dev files directly from unmetered Raw CDN (${hasRealDevSha ? devGitRef.slice(0, 7) : 'dev'})...`, 'info');
           extractedFiles = [];
           for (let b = 0; b < blobs.length; b++) {
             const blobItem = blobs[b];
@@ -1147,7 +1205,9 @@
             const pct = Math.round(((b + 1) / blobs.length) * 35);
             progressFill.style.width = `${pct}%`;
 
-            const rawUrl = `https://raw.githubusercontent.com/${DEFAULT_REPO}/dev/${blobItem.path}`;
+            const rawUrl = hasRealDevSha
+              ? `https://raw.githubusercontent.com/${DEFAULT_REPO}/${devGitRef}/${blobItem.path}`
+              : `https://raw.githubusercontent.com/${DEFAULT_REPO}/dev/${blobItem.path}?t=${cacheBustTs}`;
             const fileResp = await fetch(rawUrl, { cache: 'no-store' });
             if (!fileResp.ok) {
               throw new Error(`Failed to download ${blobItem.path} (HTTP ${fileResp.status})`);
@@ -1194,6 +1254,7 @@
 
         if (!downloadedZip || !extractedFiles || extractedFiles.length === 0) {
           logTerm(`Streaming release files directly from unmetered Raw CDN (main branch)...`, 'info');
+          const stableCacheBustTs = Date.now();
           extractedFiles = [];
           for (let b = 0; b < CORE_DIST_FILES.length; b++) {
             const fPath = CORE_DIST_FILES[b];
@@ -1201,7 +1262,7 @@
             const pct = Math.round(((b + 1) / CORE_DIST_FILES.length) * 35);
             progressFill.style.width = `${pct}%`;
 
-            const rawUrl = `https://raw.githubusercontent.com/${DEFAULT_REPO}/main/${fPath}`;
+            const rawUrl = `https://raw.githubusercontent.com/${DEFAULT_REPO}/main/${fPath}?t=${stableCacheBustTs}`;
             const fileResp = await fetch(rawUrl, { cache: 'no-store' });
             if (!fileResp.ok) {
               throw new Error(`Failed to download ${fPath} (HTTP ${fileResp.status})`);
@@ -1223,9 +1284,17 @@
       // STAGE 03: In-Place Sync
       updateStepState(step3Row, step3Badge, 'active', 3);
       progressLabelLeft.textContent = 'Streaming updated files to disk...';
-      if (!extractedFiles.some(f => f.path === 'manifest.json')) {
+      const downloadedManifestFile = extractedFiles.find(f => f.path === 'manifest.json');
+      if (!downloadedManifestFile) {
         throw new Error('Archive does not contain a valid manifest.json at its root.');
       }
+      let downloadedManifestVersion = null;
+      try {
+        const parsedDownloadedManifest = JSON.parse(new TextDecoder('utf-8').decode(downloadedManifestFile.data));
+        if (parsedDownloadedManifest && parsedDownloadedManifest.version) {
+          downloadedManifestVersion = cleanVersion(parsedDownloadedManifest.version);
+        }
+      } catch (e) {}
 
       const total = extractedFiles.length;
       for (let i = 0; i < total; i++) {
@@ -1250,13 +1319,21 @@
 
       await chrome.action.setBadgeText({ text: '' });
 
-      // Update installedVersion in memory and storage so UI immediately reflects the deployed release
+      // Use the ACTUAL version from the newly downloaded manifest.json (never the stale pre-update manifest.version!)
+      const effectiveDeployedVer = cleanVersion(
+        downloadedManifestVersion || (isDevDeploy ? manifest.version : targetVer) || manifest.version || '1.1.44'
+      );
+      const persistedDevSha = (isDevDeploy && isRealGitSha(devSha)) ? devSha : null;
       if (isDevDeploy) {
-        installedDevSha = devSha;
-        installedVersion = `v${manifest.version || '1.1.44'}-dev.${devSha}`;
+        installedDevSha = persistedDevSha;
+        installedDevSyncedVersion = effectiveDeployedVer;
+        installedVersion = persistedDevSha
+          ? `v${effectiveDeployedVer}-dev.${persistedDevSha}`
+          : `v${effectiveDeployedVer}`;
       } else {
         installedDevSha = null;
-        installedVersion = `v${targetVer}`;
+        installedDevSyncedVersion = null;
+        installedVersion = `v${effectiveDeployedVer}`;
       }
       vboxInstalled.textContent = installedVersion.startsWith('v') ? installedVersion : `v${installedVersion}`;
 
@@ -1282,15 +1359,16 @@
 
       await chrome.storage.local.set({
         installedVersionOverride: installedVersion,
-        installedDevSha: isDevDeploy ? devSha : null,
+        installedDevSha: persistedDevSha,
+        installedDevSyncedVersion: isDevDeploy ? effectiveDeployedVer : null,
         updateChannel: currentChannel,
         reloadRuntimeOnUpdaterClose: true,
         pendingPostUpdateTabReload: { requestedAt: Date.now() },
         updaterState: {
           channel: currentChannel,
           lastCheckedAt: Date.now(),
-          latestVersion: targetVer,
-          latestSha: devSha,
+          latestVersion: isDevDeploy ? `v${effectiveDeployedVer}` : effectiveDeployedVer,
+          latestSha: persistedDevSha,
           updateAvailable: false,
           htmlUrl: isDevDeploy ? `https://github.com/${DEFAULT_REPO}/commits/dev` : latestRelease.html_url
         }
@@ -1300,22 +1378,25 @@
       // newly booted service worker automatically refreshes all open trading browser windows/tabs.
       await new Promise(r => setTimeout(r, 450));
 
+      const deployedHeadingVer = `v${effectiveDeployedVer}`;
       updateStepState(step4Row, step4Badge, 'done', 4);
       statusEyebrow.textContent = 'UPDATED';
       statusHeading.textContent = isDevDeploy
-        ? `Trading Cortex successfully updated to ${upcomingDevDeployVer} (${devSha})!`
-        : `Trading Cortex successfully updated to v${targetVer}!`;
+        ? `Trading Cortex successfully updated to ${deployedHeadingVer}${persistedDevSha ? ` (${persistedDevSha})` : ''}!`
+        : `Trading Cortex successfully updated to ${deployedHeadingVer}!`;
       progressLabelLeft.textContent = `Update complete · Reloading extension & ${tradingTabsCount} trading tab(s)...`;
-      if (btnRunUpdateLabel) btnRunUpdateLabel.textContent = isDevDeploy ? `Re-Sync ${upcomingDevDeployVer} (${devSha})` : `Re-Sync v${targetVer}`;
+      if (btnRunUpdateLabel) btnRunUpdateLabel.textContent = isDevDeploy
+        ? `Re-Sync ${deployedHeadingVer}${persistedDevSha ? ` (${persistedDevSha})` : ''}`
+        : `Re-Sync ${deployedHeadingVer}`;
       btnRunUpdate.disabled = false;
 
       showSuccess(
         isDevDeploy
-          ? `✓ Trading Cortex updated to dev (${devSha})! Reloading extension & refreshing ${tradingTabsCount} open trading tab(s)...`
-          : `✓ Trading Cortex updated to v${targetVer}! Reloading extension & refreshing ${tradingTabsCount} open trading tab(s)...`
+          ? `✓ Trading Cortex updated to ${deployedHeadingVer}${persistedDevSha ? ` (${persistedDevSha})` : ''}! Reloading extension & refreshing ${tradingTabsCount} open trading tab(s)...`
+          : `✓ Trading Cortex updated to ${deployedHeadingVer}! Reloading extension & refreshing ${tradingTabsCount} open trading tab(s)...`
       );
       logTerm(
-        `Update to ${targetVer} complete (${total} files synced). Reloading extension & refreshing ${tradingTabsCount} trading tab(s)...`,
+        `Update to ${deployedHeadingVer}${persistedDevSha ? ` (${persistedDevSha})` : ''} complete (${total} files synced). Reloading extension & refreshing ${tradingTabsCount} trading tab(s)...`,
         'ok'
       );
 
@@ -1413,6 +1494,7 @@
       'settings',
       'installedVersionOverride',
       'installedDevSha',
+      'installedDevSyncedVersion',
       'updateChannel',
       'updaterState'
     ]).catch(() => ({}));
@@ -1420,15 +1502,20 @@
     if (data.installedDevSha) {
       installedDevSha = data.installedDevSha;
     }
-    if (data.updateChannel === 'dev' || (!data.updateChannel && (/alpha/i.test(installedVersion) || data.installedDevSha))) {
+    if (data.installedDevSyncedVersion) {
+      installedDevSyncedVersion = cleanVersion(data.installedDevSyncedVersion);
+    }
+    if (data.updateChannel === 'dev' || (!data.updateChannel && (/alpha/i.test(installedVersion) || data.installedDevSha || data.installedDevSyncedVersion))) {
       currentChannel = 'dev';
     } else {
       currentChannel = 'stable';
     }
     updateChannelUI(currentChannel);
 
-    if (data.installedVersionOverride) {
-      installedVersion = formatV(cleanVersion(data.installedVersionOverride));
+    const manifestVerClean = cleanVersion(manifest.version || '1.1.0');
+    installedVersion = resolveEffectiveInstalledVersion(manifestVerClean, data.installedVersionOverride);
+    if (data.installedVersionOverride && compareSemver(cleanVersion(data.installedVersionOverride), manifestVerClean) < 0) {
+      chrome.storage.local.remove('installedVersionOverride').catch(() => {});
     }
     if (data.updaterState && data.updaterState.lastCheckedAt) {
       updateLastCheckedUI(data.updaterState.lastCheckedAt);

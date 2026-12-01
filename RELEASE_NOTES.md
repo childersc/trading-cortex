@@ -1,3 +1,10 @@
+Trading Cortex v1.1.179 — Fixed Duplicate Update Flash After Updating Once
+
+- **No More Double Update Flashes (`v1.1.179`)**: Fixed the bug where updating once on the `dev` channel reloaded cleanly to the new version, then flashed "Dev ready" a second time 5 seconds later requiring a second update with no version change:
+  - **Actual Deployed Version Saved**: The updater now reads the new version directly from the downloaded `manifest.json` instead of saving the pre-update `manifest.version` into `installedVersionOverride`.
+  - **Never Downgrade Reloaded Version**: The 5-second update checker, Update Center, and popup now ignore and auto-clean any stale `installedVersionOverride` older than the currently loaded `manifest.version` (so even this upgrade from `v1.1.178` → `v1.1.179` won't flash twice).
+  - **Zero-Cache Commit-Pinned Downloads & SHA Self-Healing**: Dev file syncs now pin directly to the exact Git commit SHA (preventing stale Raw CDN files) and no longer save placeholder `'dev-lat'` SHAs during GitHub API rate limits.
+
 Trading Cortex v1.1.178 — Clean, Uniform Perp Firm Settings Redesign
 
 - **Scannable, Uniform Perp Firm Settings (`v1.1.178`)**: Rebuilt the Perp Firms detail settings panel so every option stands out clearly at a glance:

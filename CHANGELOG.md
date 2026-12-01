@@ -1,6 +1,23 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.178`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.179`) are documented in this file.
+
+---
+
+## [v1.1.179] — 2026-12-01
+
+### 🛠️ Fixed Duplicate Post-Update Flash Requiring a Second Same-Version Update
+- **Root Cause #1 — Pre-Update `manifest.version` Saved into `installedVersionOverride` (`update/update.js`)**:
+  - During Stage 04 of a `dev` channel deploy, `update.js` previously built `installedVersionOverride` from the **pre-update** `chrome.runtime.getManifest().version` in memory (e.g., `v1.1.177-dev.<sha>`) instead of parsing the **newly downloaded** `manifest.json` (`1.1.178`).
+  - Now Stage 03 parses the actual version straight out of the extracted `manifest.json` buffer and Stage 04 writes that exact deployed version (`v1.1.178-dev.<sha>`).
+- **Root Cause #2 — Fast 5-Second Poller & Update Center Blindly Downgrading Newer `manifest.version` (`background/service-worker.js`, `update/update.js`, `popup/popup.js`)**:
+  - `checkForUpdatesFastRaw()` previously preferred `stored.installedVersionOverride` unconditionally even when the reloaded `manifest.json` on disk was already newer (`1.1.178 > 1.1.177-dev.<sha>`), causing the 5-second background poll after `chrome.runtime.reload()` to immediately flag `1.1.178 > 1.1.177` and flash the CORTEX pill a second time (until a second update overwrote `installedVersionOverride` with the same version).
+  - Added `resolveEffectiveInstalledVersion()` across `service-worker.js`, `update.js`, and `popup.js` so an older `installedVersionOverride` can **never** downgrade a newer loaded `manifest.version` and is automatically pruned from `chrome.storage.local` (preventing the second flash even on the immediate upgrade from `v1.1.178` → `v1.1.179`).
+- **Root Cause #3 — Raw CDN Fallback Placeholder SHA (`dev-lat`) & Edge Cache Pinning (`update/update.js`, `background/service-worker.js`, `content/content-isolated.js`)**:
+  - Stopped persisting the synthetic `'dev-lat'` placeholder into `installedDevSha` when GitHub API returns HTTP 403; instead tracks `installedDevSyncedVersion` and self-heals `installedDevSha` once GitHub API recovers (and auto-heals legacy `'dev-lat'` values).
+  - Pinned dev `zipball`, `git/trees`, and `raw.githubusercontent.com` file downloads directly to the exact 40-char commit SHA (with `?t=` cache-busting on fallback) so Fastly's 5-minute CDN cache can never serve stale files during an update.
+- **Tests (`tests/updater-semver.test.js`)**:
+  - Added VM and source-contract regression tests verifying stale-override rejection, real vs. placeholder SHA handling, downloaded-manifest version extraction, and commit-pinned raw downloads.
 
 ---
 

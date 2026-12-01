@@ -14,6 +14,38 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
   let updateChannelPref = 'stable';
 
+  function cleanPopupSemver(v) {
+    return String(v || '').trim().replace(/^v+/i, '');
+  }
+
+  function comparePopupSemver(a, b) {
+    const pa = cleanPopupSemver(a).split('.').map(n => parseInt(n, 10) || 0);
+    const pb = cleanPopupSemver(b).split('.').map(n => parseInt(n, 10) || 0);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const na = pa[i] || 0;
+      const nb = pb[i] || 0;
+      if (na > nb) return 1;
+      if (na < nb) return -1;
+    }
+    return 0;
+  }
+
+  function getPopupInstalledDisplayVer(overrideVer) {
+    const m = chrome.runtime.getManifest();
+    const manifestVer = cleanPopupSemver(m.version_name || m.version || '1.1.0');
+    const cleanOverride = cleanPopupSemver(overrideVer || '');
+    if (cleanOverride) {
+      const cmp = comparePopupSemver(cleanOverride, manifestVer);
+      if (cmp > 0 || (cmp === 0 && /-dev\.[0-9a-f]{7,40}$/i.test(cleanOverride))) {
+        return `v${cleanOverride}`;
+      }
+    }
+    return `v${manifestVer}`;
+  }
+
+  let currentInstalledDisplayVer = getPopupInstalledDisplayVer(null);
+
   function applyUpdaterBadge(updaterState) {
     if (!updaterState || !popupVersionLabel || !btnOpenUpdater) return;
     if (updaterState.updateAvailable) {
@@ -27,6 +59,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       btnOpenUpdater.title = isDev
         ? `Dev build ready (${updaterState.latestVersion || ''}) — Click to open Update Center`
         : `Update ready (v${updaterState.latestVersion}) — Click to open Update Center`;
+    } else {
+      popupVersionLabel.textContent = currentInstalledDisplayVer;
+      btnOpenUpdater.style.background = '';
+      btnOpenUpdater.style.borderColor = '';
+      btnOpenUpdater.style.color = '';
+      btnOpenUpdater.title = `Trading Cortex ${currentInstalledDisplayVer} — Click to open Update Center`;
     }
   }
 
@@ -127,10 +165,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (data.settings) {
         settings = { ...settings, ...data.settings };
       }
-      if (data.installedVersionOverride && popupVersionLabel) {
-        popupVersionLabel.textContent = data.installedVersionOverride.startsWith('v')
-          ? data.installedVersionOverride
-          : `v${data.installedVersionOverride}`;
+      currentInstalledDisplayVer = getPopupInstalledDisplayVer(data.installedVersionOverride);
+      if (popupVersionLabel) {
+        popupVersionLabel.textContent = currentInstalledDisplayVer;
       }
       if (data.updaterState) {
         applyUpdaterBadge(data.updaterState);

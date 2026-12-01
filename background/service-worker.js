@@ -537,12 +537,31 @@ function compareSemver(a, b) {
   return 0;
 }
 
+function isRealGitSha(sha) {
+  return /^[0-9a-f]{7,40}$/i.test(String(sha || "").trim());
+}
+
+function isPlaceholderDevSha(sha) {
+  const s = String(sha || "").trim().toLowerCase();
+  return s === "dev-lat" || s === "dev-latest" || s === "latest";
+}
+
+function resolveEffectiveInstalledVersion(manifestVer, overrideVer) {
+  const cleanManifest = cleanSemver(manifestVer || "1.1.0");
+  const cleanOverride = cleanSemver(overrideVer || "");
+  if (cleanOverride && compareSemver(cleanOverride, cleanManifest) > 0) {
+    return cleanOverride;
+  }
+  return cleanManifest;
+}
+
 async function checkGitHubForUpdatesInBackground() {
   try {
-    const stored = await chrome.storage.local.get(["installedVersionOverride", "updateChannel", "installedDevSha", "settings"]).catch(() => ({}));
+    const stored = await chrome.storage.local.get(["installedVersionOverride", "updateChannel", "installedDevSha", "installedDevSyncedVersion", "settings"]).catch(() => ({}));
     const m = chrome.runtime.getManifest();
     const manifestVer = m.version_name || m.version || "1.1.44";
-    const isDevBuild = Boolean(/alpha/i.test(manifestVer) || /alpha/i.test(m.version_name || "") || stored.installedDevSha);
+    const cleanManifestVer = cleanSemver(m.version || "1.1.0");
+    const isDevBuild = Boolean(/alpha/i.test(manifestVer) || /alpha/i.test(m.version_name || "") || stored.installedDevSha || stored.installedDevSyncedVersion);
     
     // Channel preference resolution: explicit storage -> settings -> build type
     let updateChannel = stored.updateChannel || (stored.settings && stored.settings.updateChannel);
@@ -550,14 +569,10 @@ async function checkGitHubForUpdatesInBackground() {
       updateChannel = isDevBuild ? "dev" : "stable";
     }
 
-    let installedVer = m.version || "1.1.0";
-    if (
-      stored &&
-      stored.installedVersionOverride &&
-      compareSemver(stored.installedVersionOverride, installedVer) > 0
-    ) {
-      installedVer = stored.installedVersionOverride;
+    if (stored && stored.installedVersionOverride && compareSemver(stored.installedVersionOverride, cleanManifestVer) < 0) {
+      chrome.storage.local.remove("installedVersionOverride").catch(() => {});
     }
+    const installedVer = resolveEffectiveInstalledVersion(cleanManifestVer, stored && stored.installedVersionOverride);
 
     if (updateChannel === "dev") {
       let commits = null;
@@ -576,32 +591,69 @@ async function checkGitHubForUpdatesInBackground() {
         const shortSha = topCommit.sha.slice(0, 7);
         const topSha = topCommit.sha.toLowerCase();
         const localSha = String(stored.installedDevSha || "").toLowerCase().trim();
-        const hasUpdate = Boolean(!localSha || (localSha !== shortSha.toLowerCase() && localSha !== topSha));
-        const upcomingDevVer = getUpcomingDevVersion(installedVer || manifestVer);
+
+        // Fetch commit-pinned manifest.json (0ms CDN cache, unthrottled) for exact remote semver
+        let remoteManifestVer = null;
+        try {
+          const pinnedManifestResp = await fetch(`https://raw.githubusercontent.com/${GITHUB_REPO}/${topCommit.sha}/manifest.json`, { cache: "no-store" });
+          if (pinnedManifestResp.ok) {
+            const pinnedData = await pinnedManifestResp.json();
+            if (pinnedData && pinnedData.version) {
+              remoteManifestVer = cleanSemver(pinnedData.version);
+            }
+          }
+        } catch (e) {}
+
+        let hasUpdate = false;
+        let selfHealedSha = null;
+        if (isRealGitSha(localSha)) {
+          const shaMatches = localSha === shortSha.toLowerCase() || localSha === topSha;
+          const verAhead = Boolean(remoteManifestVer && compareSemver(remoteManifestVer, installedVer) > 0);
+          hasUpdate = Boolean(!shaMatches || verAhead);
+        } else {
+          const syncedVer = cleanSemver(stored.installedDevSyncedVersion || "");
+          const alreadySyncedSameVer = Boolean(
+            remoteManifestVer &&
+            compareSemver(remoteManifestVer, installedVer) <= 0 &&
+            (isPlaceholderDevSha(localSha) || (syncedVer && compareSemver(syncedVer, remoteManifestVer) >= 0))
+          );
+          if (alreadySyncedSameVer) {
+            hasUpdate = false;
+            selfHealedSha = shortSha;
+          } else {
+            hasUpdate = true;
+          }
+        }
+
+        const devVerDisplay = remoteManifestVer ? `v${remoteManifestVer}` : getUpcomingDevVersion(installedVer || manifestVer);
         const updaterState = {
           channel: "dev",
           lastCheckedAt: Date.now(),
-          latestVersion: upcomingDevVer,
+          latestVersion: devVerDisplay,
           latestSha: shortSha,
           commitMessage: (topCommit.commit?.message || "").split("\n")[0],
           updateAvailable: hasUpdate,
           htmlUrl: `https://github.com/${GITHUB_REPO}/commits/dev`
         };
-        await chrome.storage.local.set({ updaterState, updateChannel: "dev" }).catch(() => {});
+        const storagePatch = { updaterState, updateChannel: "dev" };
+        if (selfHealedSha) {
+          storagePatch.installedDevSha = selfHealedSha;
+        }
+        await chrome.storage.local.set(storagePatch).catch(() => {});
         if (hasUpdate) {
           await chrome.action.setBadgeText({ text: "DEV" }).catch(() => {});
           await chrome.action.setBadgeBackgroundColor({ color: "#f59e0b" }).catch(() => {});
-          await chrome.action.setTitle({ title: `Trading Cortex · Dev Build Ready (${upcomingDevVer} - ${shortSha})` }).catch(() => {});
+          await chrome.action.setTitle({ title: `Trading Cortex · Dev Build Ready (${devVerDisplay} - ${shortSha})` }).catch(() => {});
         } else {
           await chrome.action.setBadgeText({ text: "" }).catch(() => {});
-          await chrome.action.setTitle({ title: `Trading Cortex ${upcomingDevVer} (dev channel · synchronized)` }).catch(() => {});
+          await chrome.action.setTitle({ title: `Trading Cortex ${devVerDisplay} (dev channel · synchronized)` }).catch(() => {});
         }
         return updaterState;
       }
 
       // Raw CDN fallback (unthrottled, bypasses GitHub API 403 rate limits)
       try {
-        const rawResp = await fetch(`https://raw.githubusercontent.com/${GITHUB_REPO}/dev/manifest.json`, { cache: "no-store" });
+        const rawResp = await fetch(`https://raw.githubusercontent.com/${GITHUB_REPO}/dev/manifest.json?t=${Math.floor(Date.now() / 5000)}`, { cache: "no-store" });
         if (rawResp.ok) {
           const rawData = await rawResp.json();
           const devVer = cleanSemver(rawData.version || "1.1.62");
@@ -659,7 +711,7 @@ async function checkGitHubForUpdatesInBackground() {
 
     if (!release) {
       try {
-        const rawResp = await fetch(`https://raw.githubusercontent.com/${GITHUB_REPO}/main/manifest.json`, { cache: "no-store" });
+        const rawResp = await fetch(`https://raw.githubusercontent.com/${GITHUB_REPO}/main/manifest.json?t=${Math.floor(Date.now() / 5000)}`, { cache: "no-store" });
         if (rawResp.ok) {
           const rawData = await rawResp.json();
           const topVer = cleanSemver(rawData.version || "1.1.62");
@@ -977,11 +1029,14 @@ async function checkForUpdatesFastRaw() {
   try {
     const manifest = chrome.runtime.getManifest();
     const manifestVer = cleanSemver(manifest.version || "1.1.0");
-    const stored = await chrome.storage.local.get(["settings", "updateChannel", "installedVersionOverride", "updaterState"]).catch(() => ({}));
+    const stored = await chrome.storage.local.get(["settings", "updateChannel", "installedVersionOverride", "installedDevSha", "updaterState"]).catch(() => ({}));
     if (stored.settings && stored.settings.autoCheckUpdates === false) {
       return stored.updaterState || null;
     }
-    const installedVer = stored.installedVersionOverride ? cleanSemver(stored.installedVersionOverride) : manifestVer;
+    if (stored.installedVersionOverride && compareSemver(stored.installedVersionOverride, manifestVer) < 0) {
+      chrome.storage.local.remove("installedVersionOverride").catch(() => {});
+    }
+    const installedVer = resolveEffectiveInstalledVersion(manifestVer, stored.installedVersionOverride);
     const channel = stored.updateChannel || (stored.settings && stored.settings.updateChannel) || (/alpha/i.test(manifest.version || "") ? "dev" : "stable");
     const branch = channel === "dev" ? "dev" : "main";
 
@@ -989,10 +1044,21 @@ async function checkForUpdatesFastRaw() {
     if (!rawResp.ok) return stored.updaterState || null;
     const rawData = await rawResp.json();
     const remoteVer = cleanSemver(rawData && rawData.version ? rawData.version : installedVer);
-    const hasUpdate = compareSemver(remoteVer, installedVer) > 0;
+    const versionHasUpdate = compareSemver(remoteVer, installedVer) > 0;
+    const prevState = (stored.updaterState && typeof stored.updaterState === "object") ? stored.updaterState : null;
+    const prevDevShaUpdate = Boolean(
+      channel === "dev" &&
+      prevState &&
+      prevState.channel === "dev" &&
+      prevState.updateAvailable &&
+      isRealGitSha(prevState.latestSha) &&
+      isRealGitSha(stored.installedDevSha) &&
+      String(prevState.latestSha).toLowerCase() !== String(stored.installedDevSha).toLowerCase()
+    );
+    const hasUpdate = versionHasUpdate || prevDevShaUpdate;
 
     const updaterState = {
-      ...(stored.updaterState && typeof stored.updaterState === "object" ? stored.updaterState : {}),
+      ...(prevState || {}),
       channel,
       lastCheckedAt: now,
       latestVersion: channel === "dev" ? `v${remoteVer}` : remoteVer,
@@ -1001,8 +1067,8 @@ async function checkForUpdatesFastRaw() {
     };
     lastFastUpdateState = updaterState;
 
-    const prevAvail = Boolean(stored.updaterState && stored.updaterState.updateAvailable);
-    const prevVer = stored.updaterState && stored.updaterState.latestVersion;
+    const prevAvail = Boolean(prevState && prevState.updateAvailable);
+    const prevVer = prevState && prevState.latestVersion;
     if (prevAvail !== hasUpdate || prevVer !== updaterState.latestVersion) {
       await chrome.storage.local.set({ updaterState, updateChannel: channel }).catch(() => {});
     }

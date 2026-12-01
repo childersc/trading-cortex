@@ -3110,8 +3110,8 @@
         if (changes.cortexAccountSnapshots && changes.cortexAccountSnapshots.newValue && typeof handleIncomingAccountSnapshots === 'function') {
           handleIncomingAccountSnapshots(changes.cortexAccountSnapshots.newValue);
         }
-        if (changes.installedVersionOverride && changes.installedVersionOverride.newValue) {
-          installedVersionOverride = changes.installedVersionOverride.newValue;
+        if (changes.installedVersionOverride) {
+          installedVersionOverride = changes.installedVersionOverride.newValue || null;
           if (isTopWindow) {
             ensureCortexTopBar();
             renderStudioHeaderPill();
@@ -9714,11 +9714,13 @@
       if (!state) {
         let channelPref = 'stable';
         let installedDevSha = null;
+        let installedDevSyncedVersion = null;
         if (isExtensionValid() && chrome.storage && chrome.storage.local) {
           try {
-            const stored = await chrome.storage.local.get(['updateChannel', 'installedDevSha', 'settings']);
+            const stored = await chrome.storage.local.get(['updateChannel', 'installedDevSha', 'installedDevSyncedVersion', 'settings']);
             channelPref = stored.updateChannel || (stored.settings && stored.settings.updateChannel) || (/alpha/i.test(installedVer) ? 'dev' : 'stable');
             if (stored.installedDevSha) installedDevSha = stored.installedDevSha;
+            if (stored.installedDevSyncedVersion) installedDevSyncedVersion = stored.installedDevSyncedVersion;
           } catch (e) {}
         }
 
@@ -9733,17 +9735,43 @@
             if (latestCommit && latestCommit.sha) {
               const latestSha = latestCommit.sha;
               const shortSha = latestSha.slice(0, 7);
-              const isDifferent = installedDevSha ? (latestSha.toLowerCase() !== installedDevSha.toLowerCase() && shortSha.toLowerCase() !== installedDevSha.toLowerCase()) : true;
-              const upcomingDevVer = getUpcomingDevVersion(installedVer);
+              let remoteManifestVer = null;
+              try {
+                const pinnedResp = await fetch(`https://raw.githubusercontent.com/childersc/trading-cortex/${latestSha}/manifest.json`, { cache: 'no-store' });
+                if (pinnedResp.ok) {
+                  const pinnedData = await pinnedResp.json();
+                  if (pinnedData && pinnedData.version) remoteManifestVer = cleanSemver(pinnedData.version);
+                }
+              } catch (e) {}
+              const localShaClean = String(installedDevSha || '').trim().toLowerCase();
+              const isRealLocalSha = /^[0-9a-f]{7,40}$/i.test(localShaClean);
+              const isPlaceholderSha = localShaClean === 'dev-lat' || localShaClean === 'dev-latest' || localShaClean === 'latest';
+              let isDifferent = true;
+              let healedSha = null;
+              if (isRealLocalSha) {
+                const shaMatches = localShaClean === latestSha.toLowerCase() || localShaClean === shortSha.toLowerCase();
+                const verAhead = Boolean(remoteManifestVer && compareSemver(remoteManifestVer, installedVer) > 0);
+                isDifferent = !shaMatches || verAhead;
+              } else if (
+                remoteManifestVer &&
+                compareSemver(remoteManifestVer, installedVer) <= 0 &&
+                (isPlaceholderSha || (installedDevSyncedVersion && compareSemver(installedDevSyncedVersion, remoteManifestVer) >= 0))
+              ) {
+                isDifferent = false;
+                healedSha = shortSha;
+              }
+              const devVerDisplay = remoteManifestVer ? `v${remoteManifestVer}` : getUpcomingDevVersion(installedVer);
               state = {
                 channel: 'dev',
-                latestVersion: upcomingDevVer,
+                latestVersion: devVerDisplay,
                 latestSha: shortSha,
                 latestCommitSha: latestSha,
                 updateAvailable: isDifferent
               };
               if (isExtensionValid() && chrome.storage && chrome.storage.local) {
-                chrome.storage.local.set({ updaterState: state, updateChannel: 'dev' }).catch(() => {});
+                const patch = { updaterState: state, updateChannel: 'dev' };
+                if (healedSha) patch.installedDevSha = healedSha;
+                chrome.storage.local.set(patch).catch(() => {});
               }
             }
           }
@@ -9772,7 +9800,10 @@
         const prevVer = latestAvailableVersion;
         const prevChan = latestUpdateChannel;
         const isDev = state.channel === 'dev';
-        isUpdateAvailable = Boolean(state.updateAvailable);
+        isUpdateAvailable = Boolean(
+          state.updateAvailable &&
+          (isDev || !state.latestVersion || compareSemver(state.latestVersion, installedVer) > 0)
+        );
         latestAvailableVersion = state.latestVersion || null;
         latestUpdateChannel = state.channel || 'stable';
         if (wasAvailable !== isUpdateAvailable || prevVer !== latestAvailableVersion || prevChan !== latestUpdateChannel) {
