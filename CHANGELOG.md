@@ -1,6 +1,20 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.177`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.178`) are documented in this file.
+
+---
+
+## [v1.1.178] — 2026-12-01
+
+### 🎨 Uniform, Scannable Perp Firm Settings Redesign
+- **Segmented Category Sub-Tabs (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Replaced the single long wall of mixed inline-styled boxes inside each Perp Firm's settings detail card with crisp category sub-tabs (**Workspace** | **Chart & Lines** | **Alerts** *(with live alert count badge)* | **General & Layout** | **All**), keeping every input mounted in DOM so switching tabs is instantaneous (`0ms`) and never loses unsaved edits.
+- **Uniform Accent-Coded Section Cards & Setting Rows**:
+  - Standardized every section onto `.vest-pf-card` (crisp dark card surface, color-coded `3px` left accent bar, `28×28` icon badge, bold `13px` title & clean subtitle).
+  - Standardized every toggle onto `.vest-pf-row` (elevated row card with hover highlight, active left accent indicator when ON, and a live emerald **`ON`** / muted **`OFF`** pill badge that updates immediately as you click).
+  - Wrapped detailed line customization blocks (**Current Price Line**, **Pre-Trade Breach Price**, **In-Trade Breach Trade**) into uniform collapsible `.vest-pf-subcard` cards with a 1-click **`Customize ▾`** toggle so each setting stands out cleanly without visual clutter.
+- **Tests (`tests/prop-firms-and-toolbar.test.js`)**:
+  - Added Section 8 assertions covering the segmented category sub-tabs, uniform `.vest-pf-card` / `.vest-pf-row` / `.vest-pf-state-pill` system, and collapsible line stylers.
 
 ---
 

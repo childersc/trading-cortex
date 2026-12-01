@@ -202,4 +202,17 @@ assert.strictEqual(mainContent.includes('function cleanupTimeframeFavorites()'),
 assert.strictEqual(mainContent.includes('myfundedperpetuals') && mainContent.includes('kalshi'), true, 'content-main.js must detect MFP and Kalshi');
 console.log('✓ Per-firm timeframe favoriting and native platform detection verified');
 
+// 8. Verify uniform tabbed Perp Firm Settings cards, ON/OFF status pills & collapsible line stylers
+assert.strictEqual(isolatedContent.includes('class="vest-pf-subtabs"'), true, 'Perp firm detail card must render segmented category sub-tabs');
+assert.strictEqual(isolatedContent.includes('data-pf-panel="workspace"'), true, 'Workspace tab panel must exist');
+assert.strictEqual(isolatedContent.includes('data-pf-panel="chart"'), true, 'Chart & Lines tab panel must exist');
+assert.strictEqual(isolatedContent.includes('data-pf-panel="alerts"'), true, 'Alerts tab panel must exist');
+assert.strictEqual(isolatedContent.includes('data-pf-panel="general"'), true, 'General & Layout tab panel must exist');
+assert.strictEqual(isolatedContent.includes('class="vest-pf-row '), true, 'Uniform .vest-pf-row setting cards must be used');
+assert.strictEqual(isolatedContent.includes('class="vest-pf-state-pill '), true, 'Live ON/OFF status pills must be rendered on toggle rows');
+assert.strictEqual(isolatedContent.includes('class="vest-pf-expand-btn"'), true, 'Detailed line stylers must use collapsible Customize drawers');
+assert.strictEqual(cssContent.includes('.vest-pf-card.is-emerald'), true, 'Uniform accent-coded .vest-pf-card CSS must exist');
+assert.strictEqual(cssContent.includes('.vest-pf-row.is-on'), true, 'Active .vest-pf-row.is-on left accent highlight must exist in CSS');
+console.log('✓ Uniform tabbed Perp Firm Settings UI, ON/OFF pills & collapsible line stylers verified');
+
 console.log('All Prop Firms Management, Account Restoration & Toolbar Tests Passed!');

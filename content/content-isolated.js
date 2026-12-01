@@ -10923,164 +10923,216 @@
         const showTickerOpt = firm.id === 'hypernova' || firm.id === 'vestmarkets';
         const showTopBarPnlOpt = firm.id === 'hypernova' || firm.id === 'vestmarkets';
         const showTopBarAssessmentOpt = firm.id === 'hypernova';
-        const hypernovaWorkspacePanelsHtml = supportsWorkspacePanels ? `
-            <!-- Workspace Panels & Bars (${escapeHtml(venueVisualsName)}) -->
-            <div class="vest-ed-section" style="padding:14px 16px; background:linear-gradient(145deg, rgba(16,185,129,0.08), rgba(15,23,42,0.58)); border:1px solid rgba(52,211,153,0.3); border-radius:10px; margin-bottom:12px;">
-              <div style="margin-bottom:10px;">
-                <div style="font-size:11.5px; font-weight:800; color:#34d399; text-transform:uppercase; letter-spacing:0.65px;">
-                  ${escapeHtml(venueVisualsName)} Workspace Panels &amp; Bars
+        const firmPriceAlerts = supportsChartVisuals
+          ? normalizeChartPriceAlerts(settings.chartPriceAlerts).filter(a => a.firmId === firm.id)
+          : [];
+
+        // Uniform toggle row renderer so every setting across every tab stands out clearly with live ON/OFF status pill
+        const pfToggleRow = (inputHtml, title, desc, checked, tooltip = '') => `
+          <div class="vest-pf-row ${checked ? 'is-on' : ''}">
+            <div class="vest-pf-row-text">
+              <div class="vest-pf-row-title">${title}</div>
+              ${desc ? `<div class="vest-pf-row-desc">${desc}</div>` : ''}
+            </div>
+            <div class="vest-pf-row-ctrl">
+              <span class="vest-pf-state-pill ${checked ? 'is-on' : 'is-off'}">${checked ? 'ON' : 'OFF'}</span>
+              <label class="vest-tvs-switch"${tooltip ? ` title="${escapeHtml(tooltip)}"` : ''}>
+                ${inputHtml}
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+          </div>
+        `;
+
+        // Determine available sub-tabs for this firm and resolve active tab cleanly
+        const subTabs = [
+          { id: 'workspace', icon: '🧩', label: 'Workspace' }
+        ];
+        if (supportsChartVisuals) {
+          subTabs.push({ id: 'chart', icon: '📈', label: 'Chart & Lines' });
+          subTabs.push({ id: 'alerts', icon: '🔔', label: 'Alerts', count: firmPriceAlerts.length || null });
+        }
+        subTabs.push({ id: 'general', icon: '⚙️', label: 'General & Layout' });
+        subTabs.push({ id: 'all', icon: '📋', label: 'All' });
+
+        const validTabIds = subTabs.map(t => t.id);
+        if (!validTabIds.includes(selectedFirmSubTab)) {
+          selectedFirmSubTab = 'workspace';
+        }
+        const isShowAll = selectedFirmSubTab === 'all';
+        const isTabActive = (id) => selectedFirmSubTab === id;
+
+        // -----------------------------------------------------------
+        // TAB 1: WORKSPACE (Panels, Bars, Top-Bar Stats, Positions, TFs)
+        // -----------------------------------------------------------
+        const workspacePanelHtml = `
+          <div class="vest-pf-tab-panel ${isTabActive('workspace') ? 'is-active' : ''}" data-pf-panel="workspace">
+            ${supportsWorkspacePanels ? `
+              <div class="vest-pf-card is-emerald">
+                <div class="vest-pf-card-head">
+                  <div class="vest-pf-card-head-left">
+                    <span class="vest-pf-card-icon">🧩</span>
+                    <div>
+                      <div class="vest-pf-card-title">Panels &amp; Bars</div>
+                      <div class="vest-pf-card-desc">Reclaim chart space on ${escapeHtml(venueVisualsName)} by hiding columns or converting Order Entry into a pull-out tab.</div>
+                    </div>
+                  </div>
                 </div>
-                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">
-                  Reclaim chart space on ${escapeHtml(venueVisualsName)} by toggling the Order Book column, turning Order Entry into a right-edge pull-out tab, or hiding bottom bars.
+                <div class="vest-pf-card-body">
+                  ${pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-show-orderbook" ${firm.showOrderBookColumn !== false ? 'checked' : ''} />`,
+                    'Show Order Book &amp; Trades Column',
+                    'Shows or hides the Order Book / Trades column to the left of Order Entry. Turn OFF to expand the chart cleanly.',
+                    firm.showOrderBookColumn !== false,
+                    'Enable or disable the Order Book & Trades column'
+                  )}
+                  ${pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-order-entry-pullout" ${firm.orderEntryPulloutTab ? 'checked' : ''} />`,
+                    'Order Entry Right-Edge Pull-Out Tab',
+                    'Turns the right Order Entry window into a slide-out drawer with a protruding <strong>ORDER</strong> tab on the right edge (click to open/close, drag vertically to move).',
+                    Boolean(firm.orderEntryPulloutTab),
+                    'Turn the right Order Entry column into a right-edge pull-out tab'
+                  )}
+                  ${showTickerOpt ? pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-show-bottom-ticker" ${firm.showBottomTickerBar !== false ? 'checked' : ''} />`,
+                    'Show Bottom Market Ticker Bar',
+                    'Shows or hides the scrolling market ticker strip along the very bottom of the screen for extra chart height.',
+                    firm.showBottomTickerBar !== false,
+                    'Show or hide the bottom market ticker strip'
+                  ) : ''}
+                  ${pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-show-tv-bottom-bar" ${firm.showTvBottomBar !== false ? 'checked' : ''} />`,
+                    'Show TradingView Bottom Bar (5y / 1d / UTC / Auto)',
+                    'Shows or hides TradingView\'s bottom date-range &amp; scale toolbar inside the chart so candles expand into the freed height.',
+                    firm.showTvBottomBar !== false,
+                    'Show or hide TradingView\'s bottom date-range and scale bar'
+                  )}
                 </div>
               </div>
-              <div style="display:flex; flex-direction:column; gap:8px;">
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
-                  <div style="max-width:80%;">
-                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Show Order Book &amp; Trades Column</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows or hides the Order Book / Trades column to the left of Order Entry. Turn OFF to expand the chart cleanly.</div>
+            ` : ''}
+
+            ${showTopBarPnlOpt ? `
+              <div class="vest-pf-card is-sky">
+                <div class="vest-pf-card-head">
+                  <div class="vest-pf-card-head-left">
+                    <span class="vest-pf-card-icon">📊</span>
+                    <div>
+                      <div class="vest-pf-card-title">Top Symbol Bar Account Stats</div>
+                      <div class="vest-pf-card-desc">${showTopBarAssessmentOpt ? 'Injects live account stats right after <strong>Funding / Countdown</strong> with matching vertical dividers—stays live even while Order Entry is collapsed.' : 'Injects live Account PnL right after <strong>24h Volume</strong> in the top symbol bar.'}</div>
+                    </div>
                   </div>
-                  <label class="vest-tvs-switch" title="Enable or disable the Order Book & Trades column">
-                    <input type="checkbox" id="vest-pf-hn-show-orderbook" ${firm.showOrderBookColumn !== false ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
                 </div>
-
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
-                  <div style="max-width:80%;">
-                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Order Entry Right-Edge Pull-Out Tab</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Turns the right Order Entry window into a slide-out drawer with a protruding <strong>ORDER</strong> tab on the right edge—click anytime to open or close (drag vertically to move the tab).</div>
-                  </div>
-                  <label class="vest-tvs-switch" title="Turn the right Order Entry column into a right-edge pull-out tab">
-                    <input type="checkbox" id="vest-pf-hn-order-entry-pullout" ${firm.orderEntryPulloutTab ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
+                <div class="vest-pf-card-body">
+                  ${pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-topbar-account-pnl" ${firm.showTopBarAccountPnl !== false ? 'checked' : ''} />`,
+                    'Active Account PnL',
+                    'Displays your overall live account PnL right in the top symbol bar.',
+                    firm.showTopBarAccountPnl !== false,
+                    'Show Active Account PnL in the top symbol bar'
+                  )}
+                  ${showTopBarAssessmentOpt ? pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-topbar-daily-floor" ${firm.showTopBarDailyFloor !== false ? 'checked' : ''} />`,
+                    'Daily Loss Floor (Do Not Hit)',
+                    'Shows the exact daily equity floor and remaining dollar cushion for the day.',
+                    firm.showTopBarDailyFloor !== false,
+                    'Show Daily Loss Floor in the top symbol bar'
+                  ) : ''}
+                  ${showTopBarAssessmentOpt ? pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-topbar-target-left" ${firm.showTopBarProfitTargetRemaining !== false ? 'checked' : ''} />`,
+                    'Profit Target Remaining (Assessment)',
+                    'Shows how much profit is remaining until your assessment profit target is hit.',
+                    firm.showTopBarProfitTargetRemaining !== false,
+                    'Show remaining amount to hit the assessment profit target'
+                  ) : ''}
                 </div>
+              </div>
+            ` : ''}
 
-                ${showTickerOpt ? `
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
-                  <div style="max-width:80%;">
-                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Show Bottom Market Ticker Bar</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows or hides the scrolling market ticker strip along the very bottom of the screen to give your chart extra height.</div>
-                  </div>
-                  <label class="vest-tvs-switch" title="Show or hide the bottom market ticker strip">
-                    <input type="checkbox" id="vest-pf-hn-show-bottom-ticker" ${firm.showBottomTickerBar !== false ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
-                </div>` : ''}
-
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
-                  <div style="max-width:80%;">
-                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Show TradingView Bottom Bar (5y / 1d / UTC / Auto)</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows or hides TradingView's bottom date-range &amp; scale toolbar inside the chart so candles expand into the freed space.</div>
-                  </div>
-                  <label class="vest-tvs-switch" title="Show or hide TradingView's bottom date-range and scale bar">
-                    <input type="checkbox" id="vest-pf-hn-show-tv-bottom-bar" ${firm.showTvBottomBar !== false ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
-                </div>
-
-                ${showTopBarPnlOpt ? `
-                <div style="margin-top:2px; padding:10px 12px; border-radius:8px; background:rgba(11,17,32,0.72); border:1px solid rgba(56,189,248,0.26); display:flex; flex-direction:column; gap:8px;">
+            <div class="vest-pf-card is-indigo">
+              <div class="vest-pf-card-head">
+                <div class="vest-pf-card-head-left">
+                  <span class="vest-pf-card-icon">🗂️</span>
                   <div>
-                    <div style="font-size:11px; font-weight:700; color:#38bdf8; text-transform:uppercase; letter-spacing:0.55px;">Top Symbol Bar Account Stats</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">${showTopBarAssessmentOpt ? 'Injects live account stats directly after <strong>Funding / Countdown</strong> with matching vertical dividers—stays live even while Order Entry is collapsed.' : 'Injects live Account PnL directly after <strong>24h Volume</strong> in the top symbol bar.'}</div>
+                    <div class="vest-pf-card-title">Positions Panel &amp; Toolbar Controls</div>
+                    <div class="vest-pf-card-desc">Control bottom Positions docking/detaching and custom timeframe shortcut buttons on ${escapeHtml(venueVisualsName)}.</div>
                   </div>
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <div>
-                      <div style="font-size:12px; font-weight:600; color:#f8fafc;">Active Account PnL</div>
-                      <div style="font-size:10.5px; color:#94a3b8;">Displays your overall live account PnL right in the top bar.</div>
-                    </div>
-                    <label class="vest-tvs-switch" title="Show Active Account PnL in the top symbol bar">
-                      <input type="checkbox" id="vest-pf-hn-topbar-account-pnl" ${firm.showTopBarAccountPnl !== false ? 'checked' : ''} />
-                      <span class="vest-tvs-switch-slider"></span>
-                    </label>
-                  </div>
-                  ${showTopBarAssessmentOpt ? `
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <div>
-                      <div style="font-size:12px; font-weight:600; color:#f8fafc;">Daily Loss Floor (Do Not Hit)</div>
-                      <div style="font-size:10.5px; color:#94a3b8;">Shows the exact daily equity floor and dollar buffer remaining for the day.</div>
-                    </div>
-                    <label class="vest-tvs-switch" title="Show Daily Loss Floor in the top symbol bar">
-                      <input type="checkbox" id="vest-pf-hn-topbar-daily-floor" ${firm.showTopBarDailyFloor !== false ? 'checked' : ''} />
-                      <span class="vest-tvs-switch-slider"></span>
-                    </label>
-                  </div>
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <div>
-                      <div style="font-size:12px; font-weight:600; color:#f8fafc;">Profit Target Remaining (Assessment)</div>
-                      <div style="font-size:10.5px; color:#94a3b8;">Shows how much profit is remaining until your assessment profit target is hit.</div>
-                    </div>
-                    <label class="vest-tvs-switch" title="Show remaining amount to hit the assessment profit target">
-                      <input type="checkbox" id="vest-pf-hn-topbar-target-left" ${firm.showTopBarProfitTargetRemaining !== false ? 'checked' : ''} />
-                      <span class="vest-tvs-switch-slider"></span>
-                    </label>
-                  </div>` : ''}
-                </div>` : ''}
+                </div>
+              </div>
+              <div class="vest-pf-card-body">
+                ${pfToggleRow(
+                  `<input type="checkbox" id="vest-pf-input-manage-positions" ${firm.managePositionsPanel !== false ? 'checked' : ''} />`,
+                  'Manage Positions &amp; Orders Panel (Dock / Minimize / Detach)',
+                  'Allows detaching or minimizing the Positions &amp; Orders bottom panel into full screen chart mode with a taskbar pill.',
+                  firm.managePositionsPanel !== false,
+                  'Toggle Positions & Orders Panel Management'
+                )}
+                ${pfToggleRow(
+                  `<input type="checkbox" id="vest-pf-input-enable-timeframes" ${firm.enableTimeframeFavorites !== false ? 'checked' : ''} />`,
+                  'Custom Timeframe Favorites Bar',
+                  'Injects Cortex timeframe quick-action chips into the chart toolbar. Keep OFF on platforms with native timeframe stars.',
+                  firm.enableTimeframeFavorites !== false,
+                  'Toggle custom timeframe favorites bar for this firm'
+                )}
               </div>
             </div>
-        ` : '';
-        const hypernovaVisualsHtml = hnVis ? `
-            <!-- Chart Visuals & Trade Controls (${escapeHtml(venueVisualsName)}) -->
-            <div class="vest-ed-section" style="padding:14px 16px; background:linear-gradient(145deg, rgba(14,165,233,0.08), rgba(15,23,42,0.55)); border:1px solid rgba(56,189,248,0.28); border-radius:10px; margin-bottom:12px;">
-              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:12px;">
-                <div>
-                  <div style="font-size:11.5px; font-weight:800; color:#38bdf8; text-transform:uppercase; letter-spacing:0.65px;">
-                    ${escapeHtml(venueVisualsName)} Chart Visuals &amp; Trade Controls
-                  </div>
-                  <div style="font-size:11px; color:#94a3b8; margin-top:2px;">
-                    Upgrades ${escapeHtml(venueVisualsName)}'s chart with a Long/Short position pill (BE / draggable TP / draggable SL / Close), green TP &amp; red SL dollar/price boxes, and a styled Current Price line.
+          </div>
+        `;
+
+        // -----------------------------------------------------------
+        // TAB 2: CHART & LINES (Position Overlays, Sizing & Line Stylers)
+        // -----------------------------------------------------------
+        const priceExpanded = expandedFirmSubcards.has(`${firm.id}:price`);
+        const breachExpanded = expandedFirmSubcards.has(`${firm.id}:breach`);
+        const breachTradeExpanded = expandedFirmSubcards.has(`${firm.id}:breach-trade`);
+
+        const chartLinesPanelHtml = hnVis ? `
+          <div class="vest-pf-tab-panel ${isTabActive('chart') ? 'is-active' : ''}" data-pf-panel="chart">
+            <div class="vest-pf-card is-sky">
+              <div class="vest-pf-card-head">
+                <div class="vest-pf-card-head-left">
+                  <span class="vest-pf-card-icon">📈</span>
+                  <div>
+                    <div class="vest-pf-card-title">${escapeHtml(venueVisualsName)} Chart Visuals &amp; Trade Controls</div>
+                    <div class="vest-pf-card-desc">Master toggle for on-chart Entry box (BE / TP / SL / AT / Reverse / Close), TP &amp; SL dollar badges, and styled chart lines.</div>
                   </div>
                 </div>
-                <label class="vest-tvs-switch" title="Master toggle for all ${escapeHtml(venueVisualsName)} chart visuals">
-                  <input type="checkbox" id="vest-pf-hn-enabled" ${hnVis.enabled ? 'checked' : ''} />
-                  <span class="vest-tvs-switch-slider"></span>
-                </label>
+                <div class="vest-pf-card-actions">
+                  <span class="vest-pf-state-pill ${hnVis.enabled ? 'is-on' : 'is-off'}">${hnVis.enabled ? 'ON' : 'OFF'}</span>
+                  <label class="vest-tvs-switch" title="Master toggle for all ${escapeHtml(venueVisualsName)} chart visuals">
+                    <input type="checkbox" id="vest-pf-hn-enabled" ${hnVis.enabled ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
               </div>
 
-              <div id="vest-pf-hn-visuals-body" style="display:flex; flex-direction:column; gap:10px; ${hnVis.enabled ? '' : 'opacity:0.45; pointer-events:none;'}">
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.6); border:1px solid rgba(255,255,255,0.06);">
-                  <div style="max-width:80%;">
-                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Position Entry Box (Long/Short + BE, TP, SL, Close)</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows a crisp Long/Short control box on your entry line with 1-click Breakeven (BE), draggable TP &amp; SL handles, live PnL, and close (×).</div>
-                  </div>
-                  <label class="vest-tvs-switch">
-                    <input type="checkbox" id="vest-pf-hn-pos-overlay" ${hnVis.positionOverlayEnabled ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
-                </div>
+              <div id="vest-pf-hn-visuals-body" class="vest-pf-card-body" style="gap:10px; ${hnVis.enabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                ${pfToggleRow(
+                  `<input type="checkbox" id="vest-pf-hn-pos-overlay" ${hnVis.positionOverlayEnabled ? 'checked' : ''} />`,
+                  'Position Entry Box (Long/Short + BE, TP, SL, Close)',
+                  'Shows a crisp Long/Short control box on your entry line with 1-click Breakeven (BE), draggable TP &amp; SL handles, live PnL, and close (×).',
+                  hnVis.positionOverlayEnabled
+                )}
+                ${pfToggleRow(
+                  `<input type="checkbox" id="vest-pf-hn-tpsl-boxes" ${hnVis.tpSlBoxesEnabled ? 'checked' : ''} />`,
+                  'Green TP &amp; Red SL Visual Boxes ($ Amount + Price)',
+                  'Renders draggable emerald Take Profit and crimson Stop Loss lines with dollar PnL &amp; exact line price badges.',
+                  hnVis.tpSlBoxesEnabled
+                )}
+                ${pfToggleRow(
+                  `<input type="checkbox" id="vest-pf-hn-reverse-btn" ${hnVis.reverseButtonEnabled ? 'checked' : ''} />`,
+                  'Reverse Position Button (⇄) on Entry Bar',
+                  'Adds a 1-click Reverse (⇄) button right on the Position Entry bar to flip Long ↔ Short directly from the chart.',
+                  hnVis.reverseButtonEnabled
+                )}
 
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.6); border:1px solid rgba(255,255,255,0.06);">
-                  <div style="max-width:80%;">
-                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Green TP &amp; Red SL Visual Boxes ($ Amount + Price)</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Renders draggable emerald Take Profit and crimson Stop Loss lines with dollar PnL &amp; exact line price badges.</div>
-                  </div>
-                  <label class="vest-tvs-switch">
-                    <input type="checkbox" id="vest-pf-hn-tpsl-boxes" ${hnVis.tpSlBoxesEnabled ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
-                </div>
-
-                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.6); border:1px solid rgba(255,255,255,0.06);">
-                  <div style="max-width:80%;">
-                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Reverse Position Button (⇄) on Entry Bar</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Adds a 1-click Reverse (⇄) button right on the Position Entry bar to flip Long ↔ Short directly from the chart.</div>
-                  </div>
-                  <label class="vest-tvs-switch">
-                    <input type="checkbox" id="vest-pf-hn-reverse-btn" ${hnVis.reverseButtonEnabled ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
-                </div>
-
-                <div style="padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.6); border:1px solid rgba(255,255,255,0.06); display:flex; flex-direction:column; gap:8px;">
+                <div class="vest-pf-fields-box">
                   <div class="vest-ed-grid-2">
                     <div class="vest-ed-field" style="margin:0;">
-                      <label class="vest-ed-label">Trade &amp; TP/SL Box Size (Desktop): <span id="vest-pf-hn-boxes-font-size-val" style="color:#38bdf8; font-weight:700;">${hnVis.tradeBoxesFontSize}px</span></label>
+                      <label class="vest-ed-label">Trade &amp; TP/SL Box Size (Desktop) <span id="vest-pf-hn-boxes-font-size-val" class="vest-pf-val-pill">${hnVis.tradeBoxesFontSize}px</span></label>
                       <input type="range" class="vest-ed-range" id="vest-pf-hn-boxes-font-size" min="8" max="24" step="1" value="${hnVis.tradeBoxesFontSize}" />
                     </div>
                     <div class="vest-ed-field" style="margin:0;">
-                      <label class="vest-ed-label">Mobile Boxes &amp; Pull-Out Pills Size: <span id="vest-pf-hn-mobile-boxes-font-size-val" style="color:#38bdf8; font-weight:700;">${hnVis.mobileTradeBoxesFontSize}px</span></label>
+                      <label class="vest-ed-label">Mobile Boxes &amp; Pull-Out Pills Size <span id="vest-pf-hn-mobile-boxes-font-size-val" class="vest-pf-val-pill">${hnVis.mobileTradeBoxesFontSize}px</span></label>
                       <input type="range" class="vest-ed-range" id="vest-pf-hn-mobile-boxes-font-size" min="8" max="24" step="1" value="${hnVis.mobileTradeBoxesFontSize}" />
                     </div>
                   </div>
@@ -11094,635 +11146,640 @@
                       </select>
                     </div>
                     <div class="vest-ed-field" style="margin:0;">
-                      <label class="vest-ed-label">Line Thickness: <span id="vest-pf-hn-trade-line-width-val" style="color:#38bdf8; font-weight:700;">${hnVis.tradeLineWidth || 1.5}px</span></label>
+                      <label class="vest-ed-label">Line Thickness <span id="vest-pf-hn-trade-line-width-val" class="vest-pf-val-pill">${hnVis.tradeLineWidth || 1.5}px</span></label>
                       <input type="range" class="vest-ed-range" id="vest-pf-hn-trade-line-width" min="1" max="4" step="0.5" value="${hnVis.tradeLineWidth || 1.5}" />
                     </div>
                   </div>
                 </div>
 
-                <div style="padding:10px 12px; border-radius:8px; background:rgba(15,23,42,0.6); border:1px solid rgba(255,255,255,0.06);">
-                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                    <div style="max-width:80%;">
-                      <div style="font-size:12px; font-weight:600; color:#f8fafc;">Style Existing "Current Price" Line &amp; Label</div>
-                      <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Styles ${escapeHtml(venueVisualsName)}'s existing native current price line directly (color, style, thickness, opacity) and adds a customizable label.</div>
+                <!-- Collapsible Sub-Card: Current Price Line -->
+                <div class="vest-pf-subcard ${priceExpanded ? 'is-expanded' : ''}" data-pf-subcard-box="${firm.id}:price">
+                  <div class="vest-pf-subcard-head">
+                    <div class="vest-pf-row-text">
+                      <div class="vest-pf-row-title">Current Price Line &amp; Label</div>
+                      <div class="vest-pf-row-desc">Styles ${escapeHtml(venueVisualsName)}'s native live price line (color, thickness, opacity) and customizable badge.</div>
                     </div>
-                    <label class="vest-tvs-switch">
-                      <input type="checkbox" id="vest-pf-hn-price-line" ${hnVis.currentPriceLineEnabled ? 'checked' : ''} />
-                      <span class="vest-tvs-switch-slider"></span>
-                    </label>
-                  </div>
-
-                  <div id="vest-pf-hn-price-style-grid" style="${hnVis.currentPriceLineEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Color</label>
-                        <div style="display:flex; align-items:center; gap:8px;">
-                          <input type="color" id="vest-pf-hn-price-color" value="${escapeHtml(hnVis.currentPriceColor)}" style="width:36px; height:28px; border:1px solid #334155; border-radius:6px; background:#0b0e14; cursor:pointer; padding:2px;" />
-                          <span id="vest-pf-hn-price-color-val" style="font-size:11px; color:#cbd5e1; font-family:monospace;">${escapeHtml(hnVis.currentPriceColor)}</span>
-                        </div>
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Style</label>
-                        <select class="vest-ed-select" id="vest-pf-hn-price-style">
-                          <option value="solid" ${hnVis.currentPriceStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
-                          <option value="dashed" ${hnVis.currentPriceStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
-                          <option value="dotted" ${hnVis.currentPriceStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Thickness: <span id="vest-pf-hn-price-width-val" style="color:#38bdf8; font-weight:700;">${hnVis.currentPriceWidth}px</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-price-width" min="1" max="4" step="0.5" value="${hnVis.currentPriceWidth}" />
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Opacity: <span id="vest-pf-hn-price-opacity-val" style="color:#38bdf8; font-weight:700;">${hnVis.currentPriceOpacity}%</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-price-opacity" min="15" max="100" step="5" value="${hnVis.currentPriceOpacity}" />
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Label Text</label>
-                        <input type="text" class="vest-ed-input" id="vest-pf-hn-price-text" value="${escapeHtml(hnVis.currentPriceText)}" placeholder="Current Price" maxlength="48" />
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Label Font Size: <span id="vest-pf-hn-price-font-size-val" style="color:#38bdf8; font-weight:700;">${hnVis.currentPriceFontSize}px</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-price-font-size" min="8" max="22" step="1" value="${hnVis.currentPriceFontSize}" />
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-field" style="margin-bottom:8px;">
-                      <label class="vest-ed-label">Label Position</label>
-                      <select class="vest-ed-select" id="vest-pf-hn-price-align">
-                        <option value="left" ${hnVis.currentPriceLabelAlign === 'left' ? 'selected' : ''}>Left</option>
-                        <option value="center" ${hnVis.currentPriceLabelAlign === 'center' ? 'selected' : ''}>Center</option>
-                        <option value="right" ${hnVis.currentPriceLabelAlign === 'right' ? 'selected' : ''}>Right (Near Price Axis)</option>
-                      </select>
-                    </div>
-
-                    <div class="vest-ed-grid-2">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Show Label Text</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-price-show-label" ${hnVis.currentPriceShowLabel ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Include Price in Label</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-price-show-price" ${hnVis.currentPriceShowPrice ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                ${firm.id === 'hypernova' ? `
-                <div style="padding:10px 12px; border-radius:8px; background:rgba(30,10,16,0.52); border:1px solid rgba(239,68,68,0.28);">
-                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                    <div style="max-width:80%;">
-                      <div style="font-size:12px; font-weight:600; color:#fca5a5;">Live "Breach Price" Red Line &amp; Box</div>
-                      <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Draws a live red line &amp; badge on the chart tracking Hypernova's Order Ticket Breach Price before entering a trade (automatically hidden once a position is open).</div>
-                    </div>
-                    <label class="vest-tvs-switch">
-                      <input type="checkbox" id="vest-pf-hn-breach-line" ${hnVis.breachPriceLineEnabled ? 'checked' : ''} />
-                      <span class="vest-tvs-switch-slider"></span>
-                    </label>
-                  </div>
-
-                  <div id="vest-pf-hn-breach-style-grid" style="${hnVis.breachPriceLineEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Color</label>
-                        <div style="display:flex; align-items:center; gap:8px;">
-                          <input type="color" id="vest-pf-hn-breach-color" value="${escapeHtml(hnVis.breachPriceColor)}" style="width:36px; height:28px; border:1px solid #4c1d24; border-radius:6px; background:#0b0e14; cursor:pointer; padding:2px;" />
-                          <span id="vest-pf-hn-breach-color-val" style="font-size:11px; color:#fca5a5; font-family:monospace;">${escapeHtml(hnVis.breachPriceColor)}</span>
-                        </div>
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Style</label>
-                        <select class="vest-ed-select" id="vest-pf-hn-breach-style">
-                          <option value="solid" ${hnVis.breachPriceStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
-                          <option value="dashed" ${hnVis.breachPriceStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
-                          <option value="dotted" ${hnVis.breachPriceStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Thickness: <span id="vest-pf-hn-breach-width-val" style="color:#f87171; font-weight:700;">${hnVis.breachPriceWidth}px</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-width" min="1" max="4" step="0.5" value="${hnVis.breachPriceWidth}" />
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Opacity: <span id="vest-pf-hn-breach-opacity-val" style="color:#f87171; font-weight:700;">${hnVis.breachPriceOpacity}%</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-opacity" min="15" max="100" step="5" value="${hnVis.breachPriceOpacity}" />
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Label Text</label>
-                        <input type="text" class="vest-ed-input" id="vest-pf-hn-breach-text" value="${escapeHtml(hnVis.breachPriceText)}" placeholder="Breach Price" maxlength="48" />
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Label &amp; Box Font Size: <span id="vest-pf-hn-breach-font-size-val" style="color:#f87171; font-weight:700;">${hnVis.breachPriceFontSize}px</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-font-size" min="8" max="22" step="1" value="${hnVis.breachPriceFontSize}" />
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-field" style="margin-bottom:8px;">
-                      <label class="vest-ed-label">Label Position</label>
-                      <select class="vest-ed-select" id="vest-pf-hn-breach-align">
-                        <option value="left" ${hnVis.breachPriceLabelAlign === 'left' ? 'selected' : ''}>Left</option>
-                        <option value="center" ${hnVis.breachPriceLabelAlign === 'center' ? 'selected' : ''}>Center</option>
-                        <option value="right" ${hnVis.breachPriceLabelAlign === 'right' ? 'selected' : ''}>Right (Near Price Axis)</option>
-                      </select>
-                    </div>
-
-                    <div class="vest-ed-grid-2">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Show Label Box</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-breach-show-label" ${hnVis.breachPriceShowLabel ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Include Price in Box</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-breach-show-price" ${hnVis.breachPriceShowPrice ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-                <div style="margin-top:10px; padding:10px 12px; border-radius:8px; background:rgba(10,22,48,0.56); border:1px dashed rgba(59,130,246,0.48);">
-                  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-                    <div style="max-width:80%;">
-                      <div style="font-size:12px; font-weight:600; color:#93c5fd;">Live In-Trade "Breach Trade" Blue Dashed Line &amp; Box</div>
-                      <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Draws a live blue dashed line &amp; dashed-outline badge while in an open trade whenever you size an add-on order in the Order Ticket, showing where your Breach Price would move to.</div>
-                    </div>
-                    <label class="vest-tvs-switch">
-                      <input type="checkbox" id="vest-pf-hn-breach-trade-line" ${hnVis.breachTradeLineEnabled ? 'checked' : ''} />
-                      <span class="vest-tvs-switch-slider"></span>
-                    </label>
-                  </div>
-
-                  <div id="vest-pf-hn-breach-trade-style-grid" style="${hnVis.breachTradeLineEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Color</label>
-                        <div style="display:flex; align-items:center; gap:8px;">
-                          <input type="color" id="vest-pf-hn-breach-trade-color" value="${escapeHtml(hnVis.breachTradeColor)}" style="width:36px; height:28px; border:1px dashed #3b82f6; border-radius:6px; background:#0b0e14; cursor:pointer; padding:2px;" />
-                          <span id="vest-pf-hn-breach-trade-color-val" style="font-size:11px; color:#93c5fd; font-family:monospace;">${escapeHtml(hnVis.breachTradeColor)}</span>
-                        </div>
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Style</label>
-                        <select class="vest-ed-select" id="vest-pf-hn-breach-trade-style">
-                          <option value="solid" ${hnVis.breachTradeStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
-                          <option value="dashed" ${hnVis.breachTradeStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
-                          <option value="dotted" ${hnVis.breachTradeStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Thickness: <span id="vest-pf-hn-breach-trade-width-val" style="color:#60a5fa; font-weight:700;">${hnVis.breachTradeWidth}px</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-trade-width" min="1" max="4" step="0.5" value="${hnVis.breachTradeWidth}" />
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Opacity: <span id="vest-pf-hn-breach-trade-opacity-val" style="color:#60a5fa; font-weight:700;">${hnVis.breachTradeOpacity}%</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-trade-opacity" min="15" max="100" step="5" value="${hnVis.breachTradeOpacity}" />
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Line Label Text</label>
-                        <input type="text" class="vest-ed-input" id="vest-pf-hn-breach-trade-text" value="${escapeHtml(hnVis.breachTradeText)}" placeholder="Breach Trade" maxlength="48" />
-                      </div>
-                      <div class="vest-ed-field">
-                        <label class="vest-ed-label">Label &amp; Box Font Size: <span id="vest-pf-hn-breach-trade-font-size-val" style="color:#60a5fa; font-weight:700;">${hnVis.breachTradeFontSize}px</span></label>
-                        <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-trade-font-size" min="8" max="22" step="1" value="${hnVis.breachTradeFontSize}" />
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-field" style="margin-bottom:8px;">
-                      <label class="vest-ed-label">Label Position</label>
-                      <select class="vest-ed-select" id="vest-pf-hn-breach-trade-align">
-                        <option value="left" ${hnVis.breachTradeLabelAlign === 'left' ? 'selected' : ''}>Left</option>
-                        <option value="center" ${hnVis.breachTradeLabelAlign === 'center' ? 'selected' : ''}>Center</option>
-                        <option value="right" ${hnVis.breachTradeLabelAlign === 'right' ? 'selected' : ''}>Right (Near Price Axis)</option>
-                      </select>
-                    </div>
-
-                    <div class="vest-ed-grid-2" style="margin-bottom:8px;">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Show Label Box</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-breach-trade-show-label" ${hnVis.breachTradeShowLabel ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Include Price in Box</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-breach-trade-show-price" ${hnVis.breachTradeShowPrice ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                    </div>
-
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                      <span style="font-size:11.5px; color:#cbd5e1;">Dashed Outline Around Box</span>
+                    <div class="vest-pf-row-ctrl">
+                      <button type="button" class="vest-pf-expand-btn" data-pf-subcard="${firm.id}:price">${priceExpanded ? 'Hide Style ▴' : 'Customize ▾'}</button>
                       <label class="vest-tvs-switch">
-                        <input type="checkbox" id="vest-pf-hn-breach-trade-box-dashed" ${hnVis.breachTradeBoxDashedOutline ? 'checked' : ''} />
+                        <input type="checkbox" id="vest-pf-hn-price-line" ${hnVis.currentPriceLineEnabled ? 'checked' : ''} />
                         <span class="vest-tvs-switch-slider"></span>
                       </label>
                     </div>
                   </div>
-                </div>` : ''}
-
-                <!-- Audible Trade Outcome & On-Chart Price Alerts -->
-                ${(() => {
-                  const activeVoiceLabel = getGlobalCortexAlertVoiceLabel(draftSettings);
-                  const firmPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts).filter(a => a.firmId === firm.id);
-                  const defaultAddSym = normalizeHypernovaBaseSymbol(currentInstrument || '') || 'BTC';
-                  const triggeredCount = firmPriceAlerts.filter(a => a.triggered).length;
-                  const alertsListHtml = firmPriceAlerts.length
-                    ? firmPriceAlerts.map(a => {
-                        const statusColor = !a.enabled ? '#64748b' : (a.triggered ? '#10b981' : (a.color || hnVis.priceAlertColor || '#f59e0b'));
-                        const statusText = !a.enabled ? 'Muted' : (a.triggered ? 'Triggered' : 'Armed');
-                        const safePrice = Number.isFinite(Number(a.price)) ? String(a.price) : '';
-                        return `
-                          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; background:rgba(11,14,20,0.72); border:1px solid rgba(255,255,255,0.07);">
-                            <div style="display:flex; align-items:center; gap:7px; min-width:0; flex:1;">
-                              <span style="width:7px; height:7px; border-radius:50%; background:${escapeHtml(statusColor)}; flex-shrink:0;" title="${statusText}"></span>
-                              <div style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; color:#f1f5f9;">
-                                <strong style="color:#fbbf24;">${escapeHtml(a.displaySymbol || a.symbol)}</strong>
-                                <span style="color:#94a3b8;"> @ </span>
-                                <span style="font-family:monospace; color:#e2e8f0;">$${escapeHtml(safePrice)}</span>
-                                ${a.label ? `<span style="color:#94a3b8; font-size:10.5px;"> · ${escapeHtml(a.label)}</span>` : ''}
-                                <span style="font-size:10px; color:${statusColor}; margin-left:4px;">(${statusText})</span>
-                              </div>
-                            </div>
-                            <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
-                              ${a.triggered ? `<button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="rearm" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px;" title="Re-arm alert">↻</button>` : ''}
-                              <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="toggle" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px;" title="${a.enabled ? 'Mute alert' : 'Unmute alert'}">${a.enabled ? '🔊' : '🔇'}</button>
-                              <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="delete" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px; color:#fca5a5;" title="Delete alert">×</button>
-                            </div>
+                  <div class="vest-pf-subcard-body">
+                    <div id="vest-pf-hn-price-style-grid" class="vest-pf-fields-box" style="${hnVis.currentPriceLineEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Color</label>
+                          <div class="vest-pf-color-row">
+                            <input type="color" id="vest-pf-hn-price-color" class="vest-pf-color-input" value="${escapeHtml(hnVis.currentPriceColor)}" />
+                            <span id="vest-pf-hn-price-color-val" class="vest-pf-color-hex">${escapeHtml(hnVis.currentPriceColor)}</span>
                           </div>
-                        `;
-                      }).join('')
-                    : `<div style="font-size:11px; color:#64748b; padding:6px 4px;">No active chart alerts for ${escapeHtml(venueVisualsName)}. Right-click any price on the chart → <em>Add Cortex Alert</em>, press <strong>Alt+A</strong>, or add one above.</div>`;
-                  return `
-                <div style="margin-top:4px; padding:12px 13px; border-radius:8px; background:rgba(24,18,10,0.58); border:1px solid rgba(245,158,11,0.34); display:flex; flex-direction:column; gap:10px;">
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <div style="max-width:82%;">
-                      <div style="font-size:12px; font-weight:700; color:#fbbf24;">🔊 Audible Trade Outcome Alerts (Stop Out &amp; Profit Target)</div>
-                      <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Speaks &amp; chimes automatically when a live ${escapeHtml(venueVisualsName)} trade hits your Stop Loss or Profit Target (manual closes are suppressed).</div>
-                    </div>
-                    <label class="vest-tvs-switch">
-                      <input type="checkbox" id="vest-pf-hn-trade-alerts-enabled" ${hnVis.tradeAlertsEnabled ? 'checked' : ''} />
-                      <span class="vest-tvs-switch-slider"></span>
-                    </label>
-                  </div>
-
-                  <div id="vest-pf-hn-trade-alerts-grid" style="display:flex; flex-direction:column; gap:8px; ${hnVis.tradeAlertsEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
-                    <div class="vest-ed-grid-2">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; background:rgba(15,23,42,0.55); border:1px solid rgba(255,255,255,0.06);">
-                        <span style="font-size:11.5px; color:#fca5a5; font-weight:600;">🛑 Stop Loss Hit</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-stopout-alert" ${hnVis.stopOutAlertEnabled ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Style</label>
+                          <select class="vest-ed-select" id="vest-pf-hn-price-style">
+                            <option value="solid" ${hnVis.currentPriceStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
+                            <option value="dashed" ${hnVis.currentPriceStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
+                            <option value="dotted" ${hnVis.currentPriceStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
+                          </select>
+                        </div>
                       </div>
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; border-radius:6px; background:rgba(15,23,42,0.55); border:1px solid rgba(255,255,255,0.06);">
-                        <span style="font-size:11.5px; color:#6ee7b7; font-weight:600;">🎯 Profit Target Hit</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-tp-alert" ${hnVis.profitTargetAlertEnabled ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Thickness <span id="vest-pf-hn-price-width-val" class="vest-pf-val-pill">${hnVis.currentPriceWidth}px</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-price-width" min="1" max="4" step="0.5" value="${hnVis.currentPriceWidth}" />
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Opacity <span id="vest-pf-hn-price-opacity-val" class="vest-pf-val-pill">${hnVis.currentPriceOpacity}%</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-price-opacity" min="15" max="100" step="5" value="${hnVis.currentPriceOpacity}" />
+                        </div>
                       </div>
-                    </div>
-
-                    <div class="vest-ed-grid-2">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Spoken Voice (SL / TP)</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-trade-alert-voice" ${hnVis.tradeAlertVoiceEnabled ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Chime Tone (SL / TP)</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-trade-alert-chime" ${hnVis.tradeAlertChimeEnabled ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-field" style="margin:0;">
-                      <label class="vest-ed-label">Stop Loss Spoken Phrase</label>
-                      <div style="display:flex; gap:6px; align-items:center;">
-                        <input type="text" class="vest-ed-input" id="vest-pf-hn-stopout-template" value="${escapeHtml(hnVis.stopOutAlertTemplate)}" placeholder="{platform} - {instrument} - Stop loss hit" maxlength="160" style="flex:1;" />
-                        <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-stopout-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test SL</button>
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-field" style="margin:0;">
-                      <label class="vest-ed-label">Profit Target Spoken Phrase</label>
-                      <div style="display:flex; gap:6px; align-items:center;">
-                        <input type="text" class="vest-ed-input" id="vest-pf-hn-tp-template" value="${escapeHtml(hnVis.profitTargetAlertTemplate)}" placeholder="{platform} - {instrument} - Profit target hit" maxlength="160" style="flex:1;" />
-                        <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-tp-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test TP</button>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style="height:1px; background:rgba(245,158,11,0.2); margin:2px 0;"></div>
-
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <div style="max-width:82%;">
-                      <div style="font-size:12px; font-weight:700; color:#fcd34d;">🔔 On-Chart Price Alerts</div>
-                      <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Right-click any price level on the chart → <strong>Add Cortex Alert</strong> (or press <strong>Alt+A</strong>). Drag alert pills vertically to adjust levels.</div>
-                    </div>
-                    <label class="vest-tvs-switch">
-                      <input type="checkbox" id="vest-pf-hn-price-alerts-enabled" ${hnVis.priceAlertsEnabled ? 'checked' : ''} />
-                      <span class="vest-tvs-switch-slider"></span>
-                    </label>
-                  </div>
-
-                  <div id="vest-pf-hn-price-alerts-grid" style="display:flex; flex-direction:column; gap:8px; ${hnVis.priceAlertsEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
-                    <div class="vest-ed-grid-2">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Spoken Voice (Price Alert)</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-price-alert-voice" ${hnVis.priceAlertVoiceEnabled ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11.5px; color:#cbd5e1;">Chime Tone (Price Alert)</span>
-                        <label class="vest-tvs-switch">
-                          <input type="checkbox" id="vest-pf-hn-price-alert-chime" ${hnVis.priceAlertChimeEnabled ? 'checked' : ''} />
-                          <span class="vest-tvs-switch-slider"></span>
-                        </label>
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-field" style="margin:0;">
-                      <label class="vest-ed-label">Price Alert Spoken Phrase</label>
-                      <div style="display:flex; gap:6px; align-items:center;">
-                        <input type="text" class="vest-ed-input" id="vest-pf-hn-price-alert-template" value="${escapeHtml(hnVis.priceAlertTemplate)}" placeholder="{platform} - {instrument} - Price approached" maxlength="160" style="flex:1;" />
-                        <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-price-alert-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test Alert</button>
-                      </div>
-                      <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Tokens: <code>{platform}</code>, <code>{instrument}</code>, <code>{price}</code>, <code>{label}</code>, <code>{pnl}</code>, <code>{side}</code></div>
-                    </div>
-
-                    <div class="vest-ed-grid-2">
-                      <div class="vest-ed-field" style="margin:0;">
-                        <label class="vest-ed-label">Approach Distance (ticks, 0 = exact touch)</label>
-                        <input type="number" class="vest-ed-input" id="vest-pf-hn-price-alert-ticks" min="0" max="100" step="1" value="${hnVis.priceAlertApproachTicks}" />
-                      </div>
-                      <div class="vest-ed-field" style="margin:0;">
-                        <label class="vest-ed-label">Re-arm Mode</label>
-                        <select class="vest-ed-select" id="vest-pf-hn-price-alert-rearm">
-                          <option value="0" ${hnVis.priceAlertRearmSeconds === 0 ? 'selected' : ''}>One-shot (manual re-arm)</option>
-                          <option value="30" ${hnVis.priceAlertRearmSeconds === 30 ? 'selected' : ''}>Auto re-arm after 30s</option>
-                          <option value="60" ${hnVis.priceAlertRearmSeconds === 60 ? 'selected' : ''}>Auto re-arm after 60s</option>
-                          <option value="300" ${hnVis.priceAlertRearmSeconds === 300 ? 'selected' : ''}>Auto re-arm after 5m</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div class="vest-ed-grid-2">
-                      <div class="vest-ed-field" style="margin:0;">
-                        <label class="vest-ed-label">Alert Line Color</label>
-                        <div style="display:flex; align-items:center; gap:8px;">
-                          <input type="color" id="vest-pf-hn-price-alert-color" value="${escapeHtml(hnVis.priceAlertColor)}" style="width:36px; height:28px; border:1px solid #f59e0b; border-radius:6px; background:#0b0e14; cursor:pointer; padding:2px;" />
-                          <span id="vest-pf-hn-price-alert-color-val" style="font-size:11px; color:#fcd34d; font-family:monospace;">${escapeHtml(hnVis.priceAlertColor)}</span>
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Label Text</label>
+                          <input type="text" class="vest-ed-input" id="vest-pf-hn-price-text" value="${escapeHtml(hnVis.currentPriceText)}" placeholder="Current Price" maxlength="48" />
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Label Font Size <span id="vest-pf-hn-price-font-size-val" class="vest-pf-val-pill">${hnVis.currentPriceFontSize}px</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-price-font-size" min="8" max="22" step="1" value="${hnVis.currentPriceFontSize}" />
                         </div>
                       </div>
                       <div class="vest-ed-field" style="margin:0;">
-                        <label class="vest-ed-label">Alert Line Style</label>
-                        <select class="vest-ed-select" id="vest-pf-hn-price-alert-style">
-                          <option value="solid" ${hnVis.priceAlertLineStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
-                          <option value="dashed" ${hnVis.priceAlertLineStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
-                          <option value="dotted" ${hnVis.priceAlertLineStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
+                        <label class="vest-ed-label">Label Position</label>
+                        <select class="vest-ed-select" id="vest-pf-hn-price-align">
+                          <option value="left" ${hnVis.currentPriceLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${hnVis.currentPriceLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${hnVis.currentPriceLabelAlign === 'right' ? 'selected' : ''}>Right (Near Price Axis)</option>
                         </select>
                       </div>
-                    </div>
-
-                    <!-- Quick Add & Manage Active Chart Alerts -->
-                    <div style="padding:8px 10px; border-radius:7px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.07); display:flex; flex-direction:column; gap:7px;">
-                      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                        <span style="font-size:11px; font-weight:700; color:#e2e8f0;">Active ${escapeHtml(venueVisualsName)} Price Alerts (${firmPriceAlerts.length})</span>
-                        ${firmPriceAlerts.length ? `
-                          <div style="display:flex; gap:5px;">
-                            ${triggeredCount ? `<button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-clear-triggered-alerts-btn" style="padding:2px 7px; font-size:10px;">Clear Triggered (${triggeredCount})</button>` : ''}
-                            <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-clear-all-alerts-btn" style="padding:2px 7px; font-size:10px; color:#fca5a5;">Clear All</button>
-                          </div>
-                        ` : ''}
-                      </div>
-                      <div style="display:grid; grid-template-columns:82px 105px 1fr auto; gap:6px; align-items:center;">
-                        <input type="text" class="vest-ed-input" id="vest-pf-hn-add-alert-symbol" value="${escapeHtml(defaultAddSym)}" placeholder="Symbol" maxlength="20" style="padding:5px 7px; font-size:11.5px;" />
-                        <input type="number" class="vest-ed-input" id="vest-pf-hn-add-alert-price" step="any" placeholder="Price" style="padding:5px 7px; font-size:11.5px;" />
-                        <input type="text" class="vest-ed-input" id="vest-pf-hn-add-alert-label" placeholder="Optional label" maxlength="48" style="padding:5px 7px; font-size:11.5px;" />
-                        <button type="button" class="vest-tvs-btn vest-tvs-btn-primary" id="vest-pf-hn-add-alert-btn" style="padding:5px 10px; font-size:11px; white-space:nowrap;">+ Add</button>
-                      </div>
-                      <div style="display:flex; flex-direction:column; gap:5px; max-height:150px; overflow-y:auto;">
-                        ${alertsListHtml}
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-pf-compact-toggle">
+                          <span>Show Label Text</span>
+                          <label class="vest-tvs-switch">
+                            <input type="checkbox" id="vest-pf-hn-price-show-label" ${hnVis.currentPriceShowLabel ? 'checked' : ''} />
+                            <span class="vest-tvs-switch-slider"></span>
+                          </label>
+                        </div>
+                        <div class="vest-pf-compact-toggle">
+                          <span>Include Price in Label</span>
+                          <label class="vest-tvs-switch">
+                            <input type="checkbox" id="vest-pf-hn-price-show-price" ${hnVis.currentPriceShowPrice ? 'checked' : ''} />
+                            <span class="vest-tvs-switch-slider"></span>
+                          </label>
+                        </div>
                       </div>
                     </div>
-                  </div>
-
-                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 10px; border-radius:7px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.07);">
-                    <div style="font-size:11px; color:#cbd5e1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                      🔊 Uses global Cortex Voice: <strong style="color:#fcd34d;">${escapeHtml(activeVoiceLabel)}</strong>
-                    </div>
-                    <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-open-voice-settings-btn" style="padding:4px 9px; font-size:10.5px; white-space:nowrap;">Alerts &amp; Voice Settings →</button>
                   </div>
                 </div>
-                  `;
-                })()}
+
+                ${firm.id === 'hypernova' ? `
+                <!-- Collapsible Sub-Card: Pre-Trade Breach Price Line -->
+                <div class="vest-pf-subcard is-red ${breachExpanded ? 'is-expanded' : ''}" data-pf-subcard-box="${firm.id}:breach">
+                  <div class="vest-pf-subcard-head">
+                    <div class="vest-pf-row-text">
+                      <div class="vest-pf-row-title" style="color:#fca5a5;">Pre-Trade "Breach Price" Red Line &amp; Box</div>
+                      <div class="vest-pf-row-desc">Tracks Hypernova's Order Ticket Breach Price before entering a trade (auto-hides once in a trade).</div>
+                    </div>
+                    <div class="vest-pf-row-ctrl">
+                      <button type="button" class="vest-pf-expand-btn" data-pf-subcard="${firm.id}:breach">${breachExpanded ? 'Hide Style ▴' : 'Customize ▾'}</button>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-hn-breach-line" ${hnVis.breachPriceLineEnabled ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="vest-pf-subcard-body">
+                    <div id="vest-pf-hn-breach-style-grid" class="vest-pf-fields-box" style="${hnVis.breachPriceLineEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Color</label>
+                          <div class="vest-pf-color-row">
+                            <input type="color" id="vest-pf-hn-breach-color" class="vest-pf-color-input" value="${escapeHtml(hnVis.breachPriceColor)}" />
+                            <span id="vest-pf-hn-breach-color-val" class="vest-pf-color-hex">${escapeHtml(hnVis.breachPriceColor)}</span>
+                          </div>
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Style</label>
+                          <select class="vest-ed-select" id="vest-pf-hn-breach-style">
+                            <option value="solid" ${hnVis.breachPriceStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
+                            <option value="dashed" ${hnVis.breachPriceStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
+                            <option value="dotted" ${hnVis.breachPriceStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Thickness <span id="vest-pf-hn-breach-width-val" class="vest-pf-val-pill">${hnVis.breachPriceWidth}px</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-width" min="1" max="4" step="0.5" value="${hnVis.breachPriceWidth}" />
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Opacity <span id="vest-pf-hn-breach-opacity-val" class="vest-pf-val-pill">${hnVis.breachPriceOpacity}%</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-opacity" min="15" max="100" step="5" value="${hnVis.breachPriceOpacity}" />
+                        </div>
+                      </div>
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Label Text</label>
+                          <input type="text" class="vest-ed-input" id="vest-pf-hn-breach-text" value="${escapeHtml(hnVis.breachPriceText)}" placeholder="Breach Price" maxlength="48" />
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Label Font Size <span id="vest-pf-hn-breach-font-size-val" class="vest-pf-val-pill">${hnVis.breachPriceFontSize}px</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-font-size" min="8" max="22" step="1" value="${hnVis.breachPriceFontSize}" />
+                        </div>
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Label Position</label>
+                        <select class="vest-ed-select" id="vest-pf-hn-breach-align">
+                          <option value="left" ${hnVis.breachPriceLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${hnVis.breachPriceLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${hnVis.breachPriceLabelAlign === 'right' ? 'selected' : ''}>Right (Near Price Axis)</option>
+                        </select>
+                      </div>
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-pf-compact-toggle">
+                          <span>Show Label Box</span>
+                          <label class="vest-tvs-switch">
+                            <input type="checkbox" id="vest-pf-hn-breach-show-label" ${hnVis.breachPriceShowLabel ? 'checked' : ''} />
+                            <span class="vest-tvs-switch-slider"></span>
+                          </label>
+                        </div>
+                        <div class="vest-pf-compact-toggle">
+                          <span>Include Price in Box</span>
+                          <label class="vest-tvs-switch">
+                            <input type="checkbox" id="vest-pf-hn-breach-show-price" ${hnVis.breachPriceShowPrice ? 'checked' : ''} />
+                            <span class="vest-tvs-switch-slider"></span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Collapsible Sub-Card: In-Trade Breach Trade Line -->
+                <div class="vest-pf-subcard is-blue ${breachTradeExpanded ? 'is-expanded' : ''}" data-pf-subcard-box="${firm.id}:breach-trade">
+                  <div class="vest-pf-subcard-head">
+                    <div class="vest-pf-row-text">
+                      <div class="vest-pf-row-title" style="color:#93c5fd;">In-Trade "Breach Trade" Blue Dashed Line</div>
+                      <div class="vest-pf-row-desc">Shows projected Breach Price while sizing an add-on order during an open trade.</div>
+                    </div>
+                    <div class="vest-pf-row-ctrl">
+                      <button type="button" class="vest-pf-expand-btn" data-pf-subcard="${firm.id}:breach-trade">${breachTradeExpanded ? 'Hide Style ▴' : 'Customize ▾'}</button>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-hn-breach-trade-line" ${hnVis.breachTradeLineEnabled ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="vest-pf-subcard-body">
+                    <div id="vest-pf-hn-breach-trade-style-grid" class="vest-pf-fields-box" style="${hnVis.breachTradeLineEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Color</label>
+                          <div class="vest-pf-color-row">
+                            <input type="color" id="vest-pf-hn-breach-trade-color" class="vest-pf-color-input" value="${escapeHtml(hnVis.breachTradeColor)}" />
+                            <span id="vest-pf-hn-breach-trade-color-val" class="vest-pf-color-hex">${escapeHtml(hnVis.breachTradeColor)}</span>
+                          </div>
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Style</label>
+                          <select class="vest-ed-select" id="vest-pf-hn-breach-trade-style">
+                            <option value="solid" ${hnVis.breachTradeStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
+                            <option value="dashed" ${hnVis.breachTradeStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
+                            <option value="dotted" ${hnVis.breachTradeStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Thickness <span id="vest-pf-hn-breach-trade-width-val" class="vest-pf-val-pill">${hnVis.breachTradeWidth}px</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-trade-width" min="1" max="4" step="0.5" value="${hnVis.breachTradeWidth}" />
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Opacity <span id="vest-pf-hn-breach-trade-opacity-val" class="vest-pf-val-pill">${hnVis.breachTradeOpacity}%</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-trade-opacity" min="15" max="100" step="5" value="${hnVis.breachTradeOpacity}" />
+                        </div>
+                      </div>
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Line Label Text</label>
+                          <input type="text" class="vest-ed-input" id="vest-pf-hn-breach-trade-text" value="${escapeHtml(hnVis.breachTradeText)}" placeholder="Breach Trade" maxlength="48" />
+                        </div>
+                        <div class="vest-ed-field" style="margin:0;">
+                          <label class="vest-ed-label">Label Font Size <span id="vest-pf-hn-breach-trade-font-size-val" class="vest-pf-val-pill">${hnVis.breachTradeFontSize}px</span></label>
+                          <input type="range" class="vest-ed-range" id="vest-pf-hn-breach-trade-font-size" min="8" max="22" step="1" value="${hnVis.breachTradeFontSize}" />
+                        </div>
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Label Position</label>
+                        <select class="vest-ed-select" id="vest-pf-hn-breach-trade-align">
+                          <option value="left" ${hnVis.breachTradeLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${hnVis.breachTradeLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${hnVis.breachTradeLabelAlign === 'right' ? 'selected' : ''}>Right (Near Price Axis)</option>
+                        </select>
+                      </div>
+                      <div class="vest-ed-grid-2">
+                        <div class="vest-pf-compact-toggle">
+                          <span>Show Label Box</span>
+                          <label class="vest-tvs-switch">
+                            <input type="checkbox" id="vest-pf-hn-breach-trade-show-label" ${hnVis.breachTradeShowLabel ? 'checked' : ''} />
+                            <span class="vest-tvs-switch-slider"></span>
+                          </label>
+                        </div>
+                        <div class="vest-pf-compact-toggle">
+                          <span>Include Price in Box</span>
+                          <label class="vest-tvs-switch">
+                            <input type="checkbox" id="vest-pf-hn-breach-trade-show-price" ${hnVis.breachTradeShowPrice ? 'checked' : ''} />
+                            <span class="vest-tvs-switch-slider"></span>
+                          </label>
+                        </div>
+                      </div>
+                      <div class="vest-pf-compact-toggle">
+                        <span>Dashed Outline Around Box</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-hn-breach-trade-box-dashed" ${hnVis.breachTradeBoxDashedOutline ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                </div>` : ''}
               </div>
             </div>
+          </div>
         ` : '';
 
+        // -----------------------------------------------------------
+        // TAB 3: ALERTS (Global Voice, Trade Outcome SL/TP & Price Alerts)
+        // -----------------------------------------------------------
+        const alertsPanelHtml = hnVis ? (() => {
+          const activeVoiceLabel = getGlobalCortexAlertVoiceLabel(draftSettings);
+          const defaultAddSym = normalizeHypernovaBaseSymbol(currentInstrument || '') || 'BTC';
+          const triggeredCount = firmPriceAlerts.filter(a => a.triggered).length;
+          const alertsListHtml = firmPriceAlerts.length
+            ? firmPriceAlerts.map(a => {
+                const statusColor = !a.enabled ? '#64748b' : (a.triggered ? '#10b981' : (a.color || hnVis.priceAlertColor || '#f59e0b'));
+                const statusText = !a.enabled ? 'Muted' : (a.triggered ? 'Triggered' : 'Armed');
+                const safePrice = Number.isFinite(Number(a.price)) ? String(a.price) : '';
+                return `
+                  <div class="vest-pf-alert-item">
+                    <div style="display:flex; align-items:center; gap:7px; min-width:0; flex:1;">
+                      <span style="width:7px; height:7px; border-radius:50%; background:${escapeHtml(statusColor)}; flex-shrink:0;" title="${statusText}"></span>
+                      <div style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11.5px; color:#f1f5f9;">
+                        <strong style="color:#fbbf24;">${escapeHtml(a.displaySymbol || a.symbol)}</strong>
+                        <span style="color:#94a3b8;"> @ </span>
+                        <span style="font-family:monospace; color:#e2e8f0;">$${escapeHtml(safePrice)}</span>
+                        ${a.label ? `<span style="color:#94a3b8; font-size:10.5px;"> · ${escapeHtml(a.label)}</span>` : ''}
+                        <span style="font-size:10px; color:${statusColor}; margin-left:4px;">(${statusText})</span>
+                      </div>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                      ${a.triggered ? `<button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="rearm" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px;" title="Re-arm alert">↻</button>` : ''}
+                      <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="toggle" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px;" title="${a.enabled ? 'Mute alert' : 'Unmute alert'}">${a.enabled ? '🔊' : '🔇'}</button>
+                      <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" data-pa-action="delete" data-pa-id="${escapeHtml(a.id)}" style="padding:2px 6px; font-size:10.5px; color:#fca5a5;" title="Delete alert">×</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')
+            : `<div style="font-size:11px; color:#64748b; padding:6px 4px;">No active chart alerts for ${escapeHtml(venueVisualsName)}. Right-click any price on the chart → <em>Add Cortex Alert</em>, press <strong>Alt+A</strong>, or add one above.</div>`;
+
+          return `
+          <div class="vest-pf-tab-panel ${isTabActive('alerts') ? 'is-active' : ''}" data-pf-panel="alerts">
+            <div class="vest-pf-voice-banner">
+              <div style="font-size:11.5px; color:#e2e8f0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                🔊 Spoken Voice: <strong style="color:#fcd34d;">${escapeHtml(activeVoiceLabel)}</strong>
+              </div>
+              <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-open-voice-settings-btn" style="padding:5px 10px; font-size:11px; white-space:nowrap;">Alerts &amp; Voice Settings →</button>
+            </div>
+
+            <div class="vest-pf-card is-amber">
+              <div class="vest-pf-card-head">
+                <div class="vest-pf-card-head-left">
+                  <span class="vest-pf-card-icon">🔊</span>
+                  <div>
+                    <div class="vest-pf-card-title">Audible Trade Outcome Alerts (Stop Out &amp; Profit Target)</div>
+                    <div class="vest-pf-card-desc">Speaks &amp; chimes automatically when a live ${escapeHtml(venueVisualsName)} trade hits your Stop Loss or Profit Target (manual closes suppressed).</div>
+                  </div>
+                </div>
+                <div class="vest-pf-card-actions">
+                  <span class="vest-pf-state-pill ${hnVis.tradeAlertsEnabled ? 'is-on' : 'is-off'}">${hnVis.tradeAlertsEnabled ? 'ON' : 'OFF'}</span>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-pf-hn-trade-alerts-enabled" ${hnVis.tradeAlertsEnabled ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+              </div>
+              <div id="vest-pf-hn-trade-alerts-grid" class="vest-pf-fields-box" style="${hnVis.tradeAlertsEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                <div class="vest-ed-grid-2">
+                  <div class="vest-pf-compact-toggle">
+                    <span style="color:#fca5a5;">🛑 Stop Loss Hit</span>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-hn-stopout-alert" ${hnVis.stopOutAlertEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                  <div class="vest-pf-compact-toggle">
+                    <span style="color:#6ee7b7;">🎯 Profit Target Hit</span>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-hn-tp-alert" ${hnVis.profitTargetAlertEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                </div>
+                <div class="vest-ed-grid-2">
+                  <div class="vest-pf-compact-toggle">
+                    <span>Spoken Voice (SL / TP)</span>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-hn-trade-alert-voice" ${hnVis.tradeAlertVoiceEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                  <div class="vest-pf-compact-toggle">
+                    <span>Chime Tone (SL / TP)</span>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-hn-trade-alert-chime" ${hnVis.tradeAlertChimeEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                </div>
+                <div class="vest-ed-field" style="margin:0;">
+                  <label class="vest-ed-label">Stop Loss Spoken Phrase</label>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input type="text" class="vest-ed-input" id="vest-pf-hn-stopout-template" value="${escapeHtml(hnVis.stopOutAlertTemplate)}" placeholder="{platform} - {instrument} - Stop loss hit" maxlength="160" style="flex:1;" />
+                    <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-stopout-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test SL</button>
+                  </div>
+                </div>
+                <div class="vest-ed-field" style="margin:0;">
+                  <label class="vest-ed-label">Profit Target Spoken Phrase</label>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input type="text" class="vest-ed-input" id="vest-pf-hn-tp-template" value="${escapeHtml(hnVis.profitTargetAlertTemplate)}" placeholder="{platform} - {instrument} - Profit target hit" maxlength="160" style="flex:1;" />
+                    <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-tp-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test TP</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="vest-pf-card is-amber">
+              <div class="vest-pf-card-head">
+                <div class="vest-pf-card-head-left">
+                  <span class="vest-pf-card-icon">🔔</span>
+                  <div>
+                    <div class="vest-pf-card-title">On-Chart Price Alerts</div>
+                    <div class="vest-pf-card-desc">Right-click any price level → <strong>Add Cortex Alert</strong> (or press <strong>Alt+A</strong>). Drag alert pills vertically on the chart.</div>
+                  </div>
+                </div>
+                <div class="vest-pf-card-actions">
+                  <span class="vest-pf-state-pill ${hnVis.priceAlertsEnabled ? 'is-on' : 'is-off'}">${hnVis.priceAlertsEnabled ? 'ON' : 'OFF'}</span>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-pf-hn-price-alerts-enabled" ${hnVis.priceAlertsEnabled ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+              </div>
+              <div id="vest-pf-hn-price-alerts-grid" class="vest-pf-fields-box" style="${hnVis.priceAlertsEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                <div class="vest-ed-grid-2">
+                  <div class="vest-pf-compact-toggle">
+                    <span>Spoken Voice (Price Alert)</span>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-hn-price-alert-voice" ${hnVis.priceAlertVoiceEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                  <div class="vest-pf-compact-toggle">
+                    <span>Chime Tone (Price Alert)</span>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-hn-price-alert-chime" ${hnVis.priceAlertChimeEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                </div>
+                <div class="vest-ed-field" style="margin:0;">
+                  <label class="vest-ed-label">Price Alert Spoken Phrase</label>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input type="text" class="vest-ed-input" id="vest-pf-hn-price-alert-template" value="${escapeHtml(hnVis.priceAlertTemplate)}" placeholder="{platform} - {instrument} - Price approached" maxlength="160" style="flex:1;" />
+                    <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-test-price-alert-btn" style="padding:6px 10px; font-size:11px; white-space:nowrap;">Test Alert</button>
+                  </div>
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Tokens: <code>{platform}</code>, <code>{instrument}</code>, <code>{price}</code>, <code>{label}</code>, <code>{pnl}</code>, <code>{side}</code></div>
+                </div>
+                <div class="vest-ed-grid-2">
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Approach Distance (ticks, 0 = exact touch)</label>
+                    <input type="number" class="vest-ed-input" id="vest-pf-hn-price-alert-ticks" min="0" max="100" step="1" value="${hnVis.priceAlertApproachTicks}" />
+                  </div>
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Re-arm Mode</label>
+                    <select class="vest-ed-select" id="vest-pf-hn-price-alert-rearm">
+                      <option value="0" ${hnVis.priceAlertRearmSeconds === 0 ? 'selected' : ''}>One-shot (manual re-arm)</option>
+                      <option value="30" ${hnVis.priceAlertRearmSeconds === 30 ? 'selected' : ''}>Auto re-arm after 30s</option>
+                      <option value="60" ${hnVis.priceAlertRearmSeconds === 60 ? 'selected' : ''}>Auto re-arm after 60s</option>
+                      <option value="300" ${hnVis.priceAlertRearmSeconds === 300 ? 'selected' : ''}>Auto re-arm after 5m</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="vest-ed-grid-2">
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Alert Line Color</label>
+                    <div class="vest-pf-color-row">
+                      <input type="color" id="vest-pf-hn-price-alert-color" class="vest-pf-color-input" value="${escapeHtml(hnVis.priceAlertColor)}" />
+                      <span id="vest-pf-hn-price-alert-color-val" class="vest-pf-color-hex">${escapeHtml(hnVis.priceAlertColor)}</span>
+                    </div>
+                  </div>
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Alert Line Style</label>
+                    <select class="vest-ed-select" id="vest-pf-hn-price-alert-style">
+                      <option value="solid" ${hnVis.priceAlertLineStyle === 'solid' ? 'selected' : ''}>Solid Line</option>
+                      <option value="dashed" ${hnVis.priceAlertLineStyle === 'dashed' ? 'selected' : ''}>Dashed Line</option>
+                      <option value="dotted" ${hnVis.priceAlertLineStyle === 'dotted' ? 'selected' : ''}>Dotted Line</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:7px; padding-top:4px; border-top:1px solid rgba(148,163,184,0.12);">
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <span style="font-size:11.5px; font-weight:700; color:#e2e8f0;">Active ${escapeHtml(venueVisualsName)} Price Alerts (${firmPriceAlerts.length})</span>
+                    ${firmPriceAlerts.length ? `
+                      <div style="display:flex; gap:5px;">
+                        ${triggeredCount ? `<button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-clear-triggered-alerts-btn" style="padding:2px 7px; font-size:10px;">Clear Triggered (${triggeredCount})</button>` : ''}
+                        <button type="button" class="vest-tvs-btn vest-tvs-btn-secondary" id="vest-pf-hn-clear-all-alerts-btn" style="padding:2px 7px; font-size:10px; color:#fca5a5;">Clear All</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                  <div style="display:grid; grid-template-columns:82px 105px 1fr auto; gap:6px; align-items:center;">
+                    <input type="text" class="vest-ed-input" id="vest-pf-hn-add-alert-symbol" value="${escapeHtml(defaultAddSym)}" placeholder="Symbol" maxlength="20" style="padding:5px 7px; font-size:11.5px;" />
+                    <input type="number" class="vest-ed-input" id="vest-pf-hn-add-alert-price" step="any" placeholder="Price" style="padding:5px 7px; font-size:11.5px;" />
+                    <input type="text" class="vest-ed-input" id="vest-pf-hn-add-alert-label" placeholder="Optional label" maxlength="48" style="padding:5px 7px; font-size:11.5px;" />
+                    <button type="button" class="vest-tvs-btn vest-tvs-btn-primary" id="vest-pf-hn-add-alert-btn" style="padding:5px 10px; font-size:11px; white-space:nowrap;">+ Add</button>
+                  </div>
+                  <div style="display:flex; flex-direction:column; gap:5px; max-height:160px; overflow-y:auto;">
+                    ${alertsListHtml}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          `;
+        })() : '';
+
+        // -----------------------------------------------------------
+        // TAB 4: GENERAL & LAYOUT (Trading Defaults, Spacing & Routing)
+        // -----------------------------------------------------------
+        const generalPanelHtml = `
+          <div class="vest-pf-tab-panel ${isTabActive('general') ? 'is-active' : ''}" data-pf-panel="general">
+            <div class="vest-pf-card is-indigo">
+              <div class="vest-pf-card-head">
+                <div class="vest-pf-card-head-left">
+                  <span class="vest-pf-card-icon">⚡</span>
+                  <div>
+                    <div class="vest-pf-card-title">Trading Defaults &amp; Account Persistence</div>
+                    <div class="vest-pf-card-desc">Default leverage, order size memory, subaccount auto-restore, and your firm rules.</div>
+                  </div>
+                </div>
+              </div>
+              <div class="vest-pf-card-body">
+                ${pfToggleRow(
+                  `<input type="checkbox" id="vest-pf-input-remember-size" ${firm.rememberOrderAmount !== false ? 'checked' : ''} />`,
+                  'Remember Order Amount / Size',
+                  'Automatically restores your last entered order amount across sessions on this firm.',
+                  firm.rememberOrderAmount !== false
+                )}
+                ${pfToggleRow(
+                  `<input type="checkbox" id="vest-pf-input-restore-account" ${firm.restoreSelectedAccount !== false ? 'checked' : ''} />`,
+                  'Restore Selected Account on Refresh',
+                  'Tracks which subaccount or evaluation account is selected and restores it automatically on reload.',
+                  firm.restoreSelectedAccount !== false,
+                  'Restore selected account on refresh'
+                )}
+                <div class="vest-pf-fields-box">
+                  <div class="vest-ed-grid-2">
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Default Order Leverage</label>
+                      <select class="vest-ed-select" id="vest-pf-input-leverage">
+                        ${['1x', '2x', '3x', '5x', '10x', '15x', '20x', '24x', '25x', '50x', '100x'].map(v => `<option value="${v}" ${lev === v ? 'selected' : ''}>${v}</option>`).join('')}
+                      </select>
+                    </div>
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Trader Notes / Firm Rules</label>
+                      <input type="text" class="vest-ed-input" id="vest-pf-input-notes" value="${escapeHtml(firm.notes || '')}" placeholder="e.g. Max drawdown 4%, trade NY Killzone" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="vest-pf-card is-sky">
+              <div class="vest-pf-card-head">
+                <div class="vest-pf-card-head-left">
+                  <span class="vest-pf-card-icon">📐</span>
+                  <div>
+                    <div class="vest-pf-card-title">Top-Bar Placement &amp; Spacing</div>
+                    <div class="vest-pf-card-desc">Fine-tune where the Cortex bar sits relative to ${escapeHtml(venueVisualsName)}'s navigation header.</div>
+                  </div>
+                </div>
+              </div>
+              <div class="vest-pf-fields-box">
+                <div class="vest-ed-grid-2">
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Cortex Bar Placement Mode</label>
+                    <select class="vest-ed-select" id="vest-pf-input-topbarmode">
+                      <option value="auto" ${topMode === 'auto' ? 'selected' : ''}>Auto Detect (Navbar / Ticker Row)</option>
+                      <option value="custom" ${topMode === 'custom' ? 'selected' : ''}>Custom Fixed Offset (px)</option>
+                    </select>
+                  </div>
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Custom Top-Bar Offset <span id="vest-pf-val-offset" class="vest-pf-val-pill">${offsetPx}px</span></label>
+                    <input type="range" class="vest-ed-range" id="vest-pf-input-offset" min="0" max="140" step="2" value="${offsetPx}" ${topMode === 'auto' ? 'disabled style="opacity:0.45;"' : ''} />
+                  </div>
+                </div>
+                <div class="vest-ed-grid-2">
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Bottom Margin Spacing <span id="vest-pf-val-margin" class="vest-pf-val-pill">${marginPx}px</span></label>
+                    <input type="range" class="vest-ed-range" id="vest-pf-input-margin" min="0" max="32" step="1" value="${marginPx}" />
+                  </div>
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Firm Header Height <span id="vest-pf-val-header" class="vest-pf-val-pill">${headerPx}px</span></label>
+                    <input type="range" class="vest-ed-range" id="vest-pf-input-header" min="32" max="100" step="2" value="${headerPx}" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="vest-pf-card is-indigo">
+              <div class="vest-pf-card-head">
+                <div class="vest-pf-card-head-left">
+                  <span class="vest-pf-card-icon">🌐</span>
+                  <div>
+                    <div class="vest-pf-card-title">Firm Identification &amp; URL Routing</div>
+                    <div class="vest-pf-card-desc">Display metadata and domain patterns used to automatically activate Trading Cortex on this site.</div>
+                  </div>
+                </div>
+              </div>
+              <div class="vest-pf-fields-box">
+                <div class="vest-ed-grid-2">
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Firm Display Name</label>
+                    <input type="text" class="vest-ed-input" id="vest-pf-input-name" value="${escapeHtml(firm.name)}" />
+                  </div>
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Account Tier / Type</label>
+                    <input type="text" class="vest-ed-input" id="vest-pf-input-tier" value="${escapeHtml(firm.accountTier || '')}" placeholder="e.g. Evaluation / Funded / DEX / Perpetuals" />
+                  </div>
+                </div>
+                <div class="vest-ed-grid-2">
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Web Trading URL</label>
+                    <input type="text" class="vest-ed-input" id="vest-pf-input-url" value="${escapeHtml(firm.url || '')}" placeholder="https://example.com/trade" />
+                  </div>
+                  <div class="vest-ed-field" style="margin:0;">
+                    <label class="vest-ed-label">Domain Match Patterns (comma-separated)</label>
+                    <input type="text" class="vest-ed-input" id="vest-pf-input-patterns" value="${escapeHtml(Array.isArray(firm.matchPatterns) ? firm.matchPatterns.join(', ') : '')}" placeholder="example.com, trade.example.com" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+
         return `
-          <div class="vest-pf-detail-card" id="vest-pf-detail-card">
+          <div class="vest-pf-detail-card ${isShowAll ? 'is-show-all' : ''}" id="vest-pf-detail-card">
             <input type="hidden" id="vest-pf-current-id" value="${firm.id}" />
 
             <div class="vest-pf-detail-header">
               <div class="vest-pf-detail-title-group">
-                <div class="vest-pf-avatar" style="width:36px; height:36px; display:flex; align-items:center; justify-content:center;">
+                <div class="vest-pf-avatar" style="width:38px; height:38px; display:flex; align-items:center; justify-content:center;">
                   ${getPropFirmLogoSvg(firm.id, 26)}
                 </div>
-                <div>
-                  <div class="vest-pf-detail-title">${firm.name}</div>
-                  <div class="vest-pf-detail-subtitle">${firm.url || 'No URL specified'}</div>
+                <div style="min-width:0;">
+                  <div class="vest-pf-detail-title">${escapeHtml(firm.name)}</div>
+                  <div class="vest-pf-detail-subtitle">${escapeHtml(firm.url || 'No URL specified')}</div>
                 </div>
               </div>
 
-              <div style="display:flex; align-items:center; gap:12px;">
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <span style="font-size:11.5px; font-weight:600; color:${firm.enabled ? '#34d399' : '#94a3b8'};">
-                    ${firm.enabled ? 'Cortex Active' : 'Cortex Disabled'}
-                  </span>
-                  <label class="vest-tvs-switch" title="Enable or disable Trading Cortex on this firm">
-                    <input type="checkbox" id="vest-pf-input-enabled" ${firm.enabled ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            ${hypernovaWorkspacePanelsHtml}
-            ${hypernovaVisualsHtml}
-
-            <!-- Section 1: Firm Identification & URL Routing -->
-            <div class="vest-ed-section" style="padding:12px 14px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.07); border-radius:10px; margin-bottom:12px;">
-              <div style="font-size:11px; font-weight:700; color:#868993; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
-                Firm Identification &amp; Routing
-              </div>
-              <div class="vest-ed-grid-2" style="margin-bottom:10px;">
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Firm Display Name</label>
-                  <input type="text" class="vest-ed-input" id="vest-pf-input-name" value="${firm.name}" />
-                </div>
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Account Tier / Type</label>
-                  <input type="text" class="vest-ed-input" id="vest-pf-input-tier" value="${firm.accountTier || ''}" placeholder="e.g. Evaluation / Funded / DEX / Perpetuals" />
-                </div>
-              </div>
-              <div class="vest-ed-grid-2">
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Web Trading URL</label>
-                  <input type="text" class="vest-ed-input" id="vest-pf-input-url" value="${firm.url || ''}" placeholder="https://example.com/trade" />
-                </div>
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Domain Match Patterns (comma-separated)</label>
-                  <input type="text" class="vest-ed-input" id="vest-pf-input-patterns" value="${Array.isArray(firm.matchPatterns) ? firm.matchPatterns.join(', ') : ''}" placeholder="example.com, trade.example.com" />
-                </div>
-              </div>
-            </div>
-
-            <!-- Section 2: Layout & Top-Bar Spacing -->
-            <div class="vest-ed-section" style="padding:12px 14px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.07); border-radius:10px; margin-bottom:12px;">
-              <div style="font-size:11px; font-weight:700; color:#868993; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
-                Top-Bar Placement &amp; Spacing
-              </div>
-              <div class="vest-ed-grid-2" style="margin-bottom:10px;">
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Cortex Bar Placement Mode</label>
-                  <select class="vest-ed-select" id="vest-pf-input-topbarmode">
-                    <option value="auto" ${topMode === 'auto' ? 'selected' : ''}>Auto Detect (Navbar / Ticker Row)</option>
-                    <option value="custom" ${topMode === 'custom' ? 'selected' : ''}>Custom Fixed Offset (px)</option>
-                  </select>
-                </div>
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Custom Top-Bar Offset: <span id="vest-pf-val-offset" style="color:#38bdf8; font-weight:700;">${offsetPx}px</span></label>
-                  <input type="range" class="vest-ed-range" id="vest-pf-input-offset" min="0" max="140" step="2" value="${offsetPx}" ${topMode === 'auto' ? 'disabled style="opacity:0.45;"' : ''} />
-                </div>
-              </div>
-              <div class="vest-ed-grid-2">
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Bottom Margin Spacing: <span id="vest-pf-val-margin" style="color:#38bdf8; font-weight:700;">${marginPx}px</span></label>
-                  <input type="range" class="vest-ed-range" id="vest-pf-input-margin" min="0" max="32" step="1" value="${marginPx}" />
-                  <div style="font-size:10.5px; color:#64748b; margin-top:3px;">Pushes the chart and tickers down so they aren't squished against the Cortex bar.</div>
-                </div>
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Firm Header Height: <span id="vest-pf-val-header" style="color:#38bdf8; font-weight:700;">${headerPx}px</span></label>
-                  <input type="range" class="vest-ed-range" id="vest-pf-input-header" min="32" max="100" step="2" value="${headerPx}" />
-                  <div style="font-size:10.5px; color:#64748b; margin-top:3px;">Standard height of this firm's primary navigation header.</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Section 3: Trading Defaults & Trader Notes -->
-            <div class="vest-ed-section" style="padding:12px 14px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.07); border-radius:10px;">
-              <div style="font-size:11px; font-weight:700; color:#868993; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
-                Trading Defaults &amp; Notes
-              </div>
-              <div class="vest-ed-grid-2" style="margin-bottom:10px;">
-                <div class="vest-ed-field">
-                  <label class="vest-ed-label">Default Order Leverage</label>
-                  <select class="vest-ed-select" id="vest-pf-input-leverage">
-                    ${['1x', '2x', '3x', '5x', '10x', '15x', '20x', '24x', '25x', '50x', '100x'].map(v => `<option value="${v}" ${lev === v ? 'selected' : ''}>${v}</option>`).join('')}
-                  </select>
-                </div>
-                <div class="vest-ed-field" style="display:flex; align-items:center; justify-content:space-between; padding-top:16px;">
-                  <label class="vest-ed-label" style="margin:0;">Remember Order Amount / Size</label>
-                  <label class="vest-tvs-switch">
-                    <input type="checkbox" id="vest-pf-input-remember-size" ${firm.rememberOrderAmount !== false ? 'checked' : ''} />
-                    <span class="vest-tvs-switch-slider"></span>
-                  </label>
-                </div>
-              </div>
-              <div class="vest-ed-field">
-                <label class="vest-ed-label">Trader Notes / Firm Rules</label>
-                <input type="text" class="vest-ed-input" id="vest-pf-input-notes" value="${firm.notes || ''}" placeholder="e.g. Max drawdown 4%, trade only during NY Killzone" />
-              </div>
-            </div>
-
-            <!-- Section 4: Account Persistence & Subaccount Routing -->
-            <div class="vest-ed-section" style="padding:12px 14px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.07); border-radius:10px; margin-top:12px;">
-              <div style="font-size:11px; font-weight:700; color:#868993; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
-                Account Persistence &amp; Subaccount Routing
-              </div>
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <div style="max-width:80%;">
-                  <div style="font-size:12px; font-weight:600; color:#f8fafc;">Restore Selected Account on Refresh</div>
-                  <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Keeps track of which account is selected on this exchange (e.g. Vest subaccounts or evaluation accounts) and restores your tab to that account on refresh.</div>
-                </div>
-                <label class="vest-tvs-switch" title="Restore selected account on refresh">
-                  <input type="checkbox" id="vest-pf-input-restore-account" ${firm.restoreSelectedAccount !== false ? 'checked' : ''} />
+              <div class="vest-pf-row-ctrl">
+                <span id="vest-pf-master-status-label" class="vest-pf-state-pill ${firm.enabled ? 'is-on' : 'is-off'}" style="padding:3px 9px; font-size:10.5px;">
+                  ${firm.enabled ? 'Cortex Active' : 'Cortex Disabled'}
+                </span>
+                <label class="vest-tvs-switch" title="Enable or disable Trading Cortex on this firm">
+                  <input type="checkbox" id="vest-pf-input-enabled" ${firm.enabled ? 'checked' : ''} />
                   <span class="vest-tvs-switch-slider"></span>
                 </label>
               </div>
             </div>
 
-            <!-- Section 5: Positions & Orders Panel Management -->
-            <div class="vest-ed-section" style="padding:12px 14px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.07); border-radius:10px; margin-top:12px;">
-              <div style="font-size:11px; font-weight:700; color:#868993; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
-                Positions &amp; Orders Panel Management
-              </div>
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <div style="max-width:80%;">
-                  <div style="font-size:12px; font-weight:600; color:#f8fafc;">Manage Positions &amp; Orders Panel (Dock / Minimize / Detach)</div>
-                  <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Allows detaching or minimizing the Positions &amp; Orders bottom panel into full screen chart mode on this firm. When minimized or detached, a sleek POSITIONS item docks into the Cortex taskbar.</div>
-                </div>
-                <label class="vest-tvs-switch" title="Toggle Positions & Orders Panel Management">
-                  <input type="checkbox" id="vest-pf-input-manage-positions" ${firm.managePositionsPanel !== false ? 'checked' : ''} />
-                  <span class="vest-tvs-switch-slider"></span>
-                </label>
-              </div>
+            <div class="vest-pf-subtabs" role="tablist" aria-label="${escapeHtml(firm.name)} settings categories">
+              ${subTabs.map(t => `
+                <button type="button" role="tab" class="vest-pf-subtab-btn ${selectedFirmSubTab === t.id ? 'is-active' : ''}" data-pf-subtab="${t.id}" aria-selected="${selectedFirmSubTab === t.id ? 'true' : 'false'}">
+                  <span>${t.icon}</span>
+                  <span>${t.label}</span>
+                  ${t.count ? `<span class="vest-pf-subtab-count">${t.count}</span>` : ''}
+                </button>
+              `).join('')}
             </div>
 
-            <!-- Section 6: Chart Timeframe Favoriting -->
-            <div class="vest-ed-section" style="padding:12px 14px; background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.07); border-radius:10px; margin-top:12px;">
-              <div style="font-size:11px; font-weight:700; color:#868993; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
-                Chart Timeframe Favoriting
-              </div>
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <div style="max-width:80%;">
-                  <div style="font-size:12px; font-weight:600; color:#f8fafc;">Custom Timeframe Favorites Bar</div>
-                  <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Injects Cortex timeframe quick-action chips into the chart toolbar. Keep disabled for platforms with native timeframe favoriting (like My Funded Perpetuals and Kalshi Pro) so native stars and chips are used instead.</div>
-                </div>
-                <label class="vest-tvs-switch" title="Toggle custom timeframe favorites bar for this firm">
-                  <input type="checkbox" id="vest-pf-input-enable-timeframes" ${firm.enableTimeframeFavorites !== false ? 'checked' : ''} />
-                  <span class="vest-tvs-switch-slider"></span>
-                </label>
-              </div>
-            </div>
+            ${workspacePanelHtml}
+            ${chartLinesPanelHtml}
+            ${alertsPanelHtml}
+            ${generalPanelHtml}
           </div>
         `;
       }
@@ -16516,6 +16573,75 @@
 
         const detailCard = overlay.querySelector('#vest-pf-detail-card');
         if (detailCard) {
+          // Segmented category sub-tabs (Workspace | Chart & Lines | Alerts | General & Layout | All)
+          detailCard.querySelectorAll('.vest-pf-subtab-btn[data-pf-subtab]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const targetTab = btn.dataset.pfSubtab;
+              if (!targetTab) return;
+              selectedFirmSubTab = targetTab;
+              detailCard.classList.toggle('is-show-all', targetTab === 'all');
+              detailCard.querySelectorAll('.vest-pf-subtab-btn[data-pf-subtab]').forEach(b => {
+                const active = b.dataset.pfSubtab === targetTab;
+                b.classList.toggle('is-active', active);
+                b.setAttribute('aria-selected', active ? 'true' : 'false');
+              });
+              detailCard.querySelectorAll('.vest-pf-tab-panel[data-pf-panel]').forEach(p => {
+                p.classList.toggle('is-active', targetTab !== 'all' && p.dataset.pfPanel === targetTab);
+              });
+            });
+          });
+
+          // Collapsible line customization sub-cards (Current Price, Breach Price, Breach Trade)
+          detailCard.querySelectorAll('.vest-pf-expand-btn[data-pf-subcard]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const key = btn.dataset.pfSubcard;
+              if (!key) return;
+              const box = detailCard.querySelector(`.vest-pf-subcard[data-pf-subcard-box="${key}"]`);
+              if (!box) return;
+              const nextExpanded = !box.classList.contains('is-expanded');
+              box.classList.toggle('is-expanded', nextExpanded);
+              btn.textContent = nextExpanded ? 'Hide Style ▴' : 'Customize ▾';
+              if (nextExpanded) expandedFirmSubcards.add(key);
+              else expandedFirmSubcards.delete(key);
+            });
+          });
+
+          // Live ON/OFF status pill & left accent indicator sync for every checkbox in the firm card
+          detailCard.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            cb.addEventListener('change', () => {
+              const isOn = Boolean(cb.checked);
+              if (cb.id === 'vest-pf-input-enabled') {
+                const masterLbl = detailCard.querySelector('#vest-pf-master-status-label');
+                if (masterLbl) {
+                  masterLbl.textContent = isOn ? 'Cortex Active' : 'Cortex Disabled';
+                  masterLbl.classList.toggle('is-on', isOn);
+                  masterLbl.classList.toggle('is-off', !isOn);
+                }
+                return;
+              }
+              const row = cb.closest('.vest-pf-row');
+              if (row) {
+                row.classList.toggle('is-on', isOn);
+                const pill = row.querySelector('.vest-pf-state-pill');
+                if (pill) {
+                  pill.textContent = isOn ? 'ON' : 'OFF';
+                  pill.classList.toggle('is-on', isOn);
+                  pill.classList.toggle('is-off', !isOn);
+                }
+                return;
+              }
+              const headActions = cb.closest('.vest-pf-card-actions');
+              if (headActions) {
+                const pill = headActions.querySelector('.vest-pf-state-pill');
+                if (pill) {
+                  pill.textContent = isOn ? 'ON' : 'OFF';
+                  pill.classList.toggle('is-on', isOn);
+                  pill.classList.toggle('is-off', !isOn);
+                }
+              }
+            });
+          });
+
           const offsetRange = detailCard.querySelector('#vest-pf-input-offset');
           const offsetVal = detailCard.querySelector('#vest-pf-val-offset');
           if (offsetRange && offsetVal) {

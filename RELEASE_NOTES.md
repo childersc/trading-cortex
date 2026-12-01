@@ -1,3 +1,10 @@
+Trading Cortex v1.1.178 — Clean, Uniform Perp Firm Settings Redesign
+
+- **Scannable, Uniform Perp Firm Settings (`v1.1.178`)**: Rebuilt the Perp Firms detail settings panel so every option stands out clearly at a glance:
+  - **Segmented Category Sub-Tabs**: Switch cleanly between **Workspace**, **Chart & Lines**, **Alerts** (with active alert count), **General & Layout**, or **All** in 1 click without losing any unsaved changes.
+  - **Uniform Accent-Coded Cards & Live ON/OFF Pills**: Every section now uses a consistent elevated card with an icon badge, bold header, and color-coded left accent stripe, and every toggle row displays an unmistakable live **`ON` / `OFF`** status pill + active left bar highlight.
+  - **Collapsible Line Stylers**: Current Price, Breach Price, and Breach Trade line customization grids fold neatly behind a **`Customize ▾`** button so your switches stay super tidy and easy to scan.
+
 Trading Cortex v1.1.177 — Top-Bar Account PnL / Daily Floor / Target Left, Ticker & TV Bar Toggles + Full MFP & Vest Rollout
 
 - **Hypernova Top Symbol Bar Account Stats (`v1.1.177`)**: Placed cleanly after a copied native divider right past `Funding / Countdown` (individually toggleable in Hypernova site settings, live even when Order Entry is tucked away):
