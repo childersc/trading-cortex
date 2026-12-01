@@ -2083,6 +2083,9 @@
       showOrderBookColumn: true,
       orderEntryPulloutTab: false,
       showTvBottomBar: true,
+      showTopBarAccountPnl: true,
+      showTopBarDailyFloor: true,
+      showTopBarProfitTargetRemaining: true,
       defaultLeverage: "5x",
       notes: "Top-bar anchored below primary navbar and above ticker row",
       chartVisuals: { ...DEFAULT_HYPERNOVA_VISUALS }
@@ -2108,6 +2111,8 @@
       showBottomTickerBar: true,
       showTvBottomBar: true,
       showTopBarAccountPnl: true,
+      showTopBarDailyFloor: true,
+      showTopBarProfitTargetRemaining: true,
       defaultLeverage: "10x",
       notes: "Arbitrum perpetual DEX on Vest"
     },
@@ -2203,15 +2208,15 @@
         ...(supportsWorkspacePanels ? {
           showOrderBookColumn: typeof existing.showOrderBookColumn === 'boolean' ? existing.showOrderBookColumn : (def.showOrderBookColumn !== false),
           orderEntryPulloutTab: typeof existing.orderEntryPulloutTab === 'boolean' ? existing.orderEntryPulloutTab : Boolean(def.orderEntryPulloutTab),
-          showTvBottomBar: typeof existing.showTvBottomBar === 'boolean' ? existing.showTvBottomBar : (def.showTvBottomBar !== false)
+          showTvBottomBar: typeof existing.showTvBottomBar === 'boolean' ? existing.showTvBottomBar : (def.showTvBottomBar !== false),
+          showTopBarAccountPnl: typeof existing.showTopBarAccountPnl === 'boolean' ? existing.showTopBarAccountPnl : (def.showTopBarAccountPnl !== false),
+          showTopBarDailyFloor: typeof existing.showTopBarDailyFloor === 'boolean' ? existing.showTopBarDailyFloor : (def.showTopBarDailyFloor !== false),
+          showTopBarProfitTargetRemaining: typeof existing.showTopBarProfitTargetRemaining === 'boolean' ? existing.showTopBarProfitTargetRemaining : (def.showTopBarProfitTargetRemaining !== false)
         } : {}),
         ...(def.id === 'hypernova' || def.id === 'vestmarkets' ? {
-          showBottomTickerBar: typeof existing.showBottomTickerBar === 'boolean' ? existing.showBottomTickerBar : (def.showBottomTickerBar !== false),
-          showTopBarAccountPnl: typeof existing.showTopBarAccountPnl === 'boolean' ? existing.showTopBarAccountPnl : (def.showTopBarAccountPnl !== false)
+          showBottomTickerBar: typeof existing.showBottomTickerBar === 'boolean' ? existing.showBottomTickerBar : (def.showBottomTickerBar !== false)
         } : {}),
         ...(def.id === 'hypernova' ? {
-          showTopBarDailyFloor: typeof existing.showTopBarDailyFloor === 'boolean' ? existing.showTopBarDailyFloor : (def.showTopBarDailyFloor !== false),
-          showTopBarProfitTargetRemaining: typeof existing.showTopBarProfitTargetRemaining === 'boolean' ? existing.showTopBarProfitTargetRemaining : (def.showTopBarProfitTargetRemaining !== false),
           hypernovaVisuals: { ...normalizedVisuals }
         } : {})
       });
@@ -8209,7 +8214,7 @@
       return;
     }
 
-    // Build / reconcile exact native Hypernova `.symbol-toolbar-divider` + `.symbol-toolbar-metric` nodes right after Funding / Countdown
+    // Build / reconcile exact native Hypernova `.symbol-toolbar-divider` + `.symbol-toolbar-metric` nodes strictly AFTER Funding / Countdown
     const desiredKeys = [];
     items.forEach((it) => {
       desiredKeys.push(`div-${it.key}`);
@@ -8218,6 +8223,27 @@
     const existingNodes = Array.from(metricsBar.querySelectorAll('[data-vest-hn-topbar-node]'));
     const existingSig = existingNodes.map(n => n.getAttribute('data-vest-hn-topbar-node')).join('|');
     const desiredSig = desiredKeys.join('|');
+
+    // React often mounts `Funding / Countdown` asynchronously AFTER our initial append,
+    // which pushes `Funding / Countdown` to the right of our injected nodes.
+    // Always verify our nodes sit strictly AFTER the last native child (Funding / Countdown).
+    const checkAfterNativeEnd = (nodes) => {
+      if (!nodes || !nodes.length) return false;
+      const kids = Array.from(metricsBar.children || []);
+      let lastNativeIdx = -1;
+      for (let i = kids.length - 1; i >= 0; i--) {
+        const k = kids[i];
+        if (!k.hasAttribute || !k.hasAttribute('data-vest-hn-topbar-node')) {
+          lastNativeIdx = i;
+          break;
+        }
+      }
+      if (lastNativeIdx < 0) return true;
+      const firstInjectedIdx = kids.indexOf(nodes[0]);
+      if (firstInjectedIdx < 0 || firstInjectedIdx < lastNativeIdx) return false;
+      return kids[kids.length - 1] === nodes[nodes.length - 1];
+    };
+
     if (existingSig !== desiredSig) {
       existingNodes.forEach(n => n.remove());
       for (const it of items) {
@@ -8250,6 +8276,9 @@
         metricsBar.appendChild(metric);
       }
     } else {
+      if (!checkAfterNativeEnd(existingNodes)) {
+        existingNodes.forEach(n => metricsBar.appendChild(n));
+      }
       for (const it of items) {
         const metric = metricsBar.querySelector(`[data-vest-hn-topbar-node="metric-${it.key}"]`);
         if (!metric) continue;
@@ -8269,101 +8298,492 @@
     }
   }
 
+  function reconcileAnchoredTopBarMetrics(statsStrip, anchorNode, items, prefix = 'vm') {
+    if (!statsStrip || !anchorNode) return;
+    if (!items || !items.length) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+    const desiredKeys = [];
+    items.forEach((it) => {
+      desiredKeys.push(`div-${prefix}-${it.key}`);
+      desiredKeys.push(`metric-${prefix}-${it.key}`);
+    });
+    const existingNodes = Array.from(statsStrip.querySelectorAll('[data-vest-hn-topbar-node]'));
+    const existingSig = existingNodes.map(n => n.getAttribute('data-vest-hn-topbar-node')).join('|');
+    const desiredSig = desiredKeys.join('|');
+
+    const isAnchoredRightAfter = (nodes) => {
+      if (!nodes.length || anchorNode.parentElement !== statsStrip) return false;
+      let cursor = anchorNode.nextSibling;
+      for (let i = 0; i < nodes.length; i++) {
+        if (cursor !== nodes[i]) return false;
+        cursor = cursor ? cursor.nextSibling : null;
+      }
+      return true;
+    };
+
+    if (existingSig !== desiredSig) {
+      removeInjectedTopBarAccountMetrics();
+      let refNode = anchorNode.nextSibling;
+      for (const it of items) {
+        const div = document.createElement('div');
+        div.className = 'vest-vm-topbar-divider';
+        div.setAttribute('data-vest-hn-topbar-node', `div-${prefix}-${it.key}`);
+
+        const metric = document.createElement('div');
+        metric.className = 'vest-vm-topbar-metric';
+        metric.setAttribute('data-vest-hn-topbar-node', `metric-${prefix}-${it.key}`);
+        metric.title = it.title || '';
+        const lbl = document.createElement('span');
+        lbl.className = 'vest-vm-topbar-metric-label';
+        lbl.textContent = it.label;
+        const val = document.createElement('span');
+        val.className = `vest-vm-topbar-metric-value ${it.toneCls || 'vest-hn-topbar-tone-neutral'}`;
+        const mainSpan = document.createElement('span');
+        mainSpan.className = 'vest-hn-topbar-val-main';
+        mainSpan.textContent = it.main;
+        val.appendChild(mainSpan);
+        const subSpan = document.createElement('span');
+        subSpan.className = 'vest-hn-topbar-val-sub';
+        subSpan.textContent = it.sub || '';
+        subSpan.style.display = it.sub ? '' : 'none';
+        val.appendChild(subSpan);
+        metric.appendChild(lbl);
+        metric.appendChild(val);
+
+        statsStrip.insertBefore(div, refNode);
+        statsStrip.insertBefore(metric, refNode);
+      }
+    } else {
+      if (!isAnchoredRightAfter(existingNodes) && anchorNode.parentElement === statsStrip) {
+        let cursor = anchorNode;
+        existingNodes.forEach((n) => {
+          if (cursor.nextSibling !== n) {
+            statsStrip.insertBefore(n, cursor.nextSibling);
+          }
+          cursor = n;
+        });
+      }
+      for (const it of items) {
+        const metric = statsStrip.querySelector(`[data-vest-hn-topbar-node="metric-${prefix}-${it.key}"]`);
+        if (!metric) continue;
+        if (metric.title !== (it.title || '')) metric.title = it.title || '';
+        const val = metric.querySelector('.vest-vm-topbar-metric-value');
+        const nextValCls = `vest-vm-topbar-metric-value ${it.toneCls || 'vest-hn-topbar-tone-neutral'}`;
+        if (val && val.className !== nextValCls) val.className = nextValCls;
+        const mainSpan = metric.querySelector('.vest-hn-topbar-val-main');
+        if (mainSpan && mainSpan.textContent !== it.main) mainSpan.textContent = it.main;
+        const subSpan = metric.querySelector('.vest-hn-topbar-val-sub');
+        if (subSpan) {
+          const nextSub = it.sub || '';
+          if (subSpan.textContent !== nextSub) subSpan.textContent = nextSub;
+          const nextDisp = nextSub ? '' : 'none';
+          if (subSpan.style.display !== nextDisp) subSpan.style.display = nextDisp;
+        }
+      }
+    }
+  }
+
+  function parseCompactUsdToken(numStr, suffixStr) {
+    const base = parseHypernovaNumber(numStr);
+    if (!Number.isFinite(base) || base <= 0) return null;
+    const suf = String(suffixStr || '').trim().toUpperCase();
+    if (suf === 'K') return base * 1000;
+    if (suf === 'M') return base * 1000000;
+    return base;
+  }
+
+  function computeMfpAccountMetrics(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const numOrNull = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+    const posOrNull = (v) => {
+      const n = numOrNull(v);
+      return n !== null && n > 0 ? n : null;
+    };
+    const equity = posOrNull(src.equity) ?? posOrNull(src.marginBalance);
+    const accountSize = posOrNull(src.accountSize);
+    const dllPercent = posOrNull(src.dllPercent);
+    const openPnl = numOrNull(src.openPnl);
+    const marginBalance = posOrNull(src.marginBalance);
+    const availableBalance = numOrNull(src.availableBalance);
+    const phase = src.phase ? String(src.phase).trim() : '';
+
+    let overallPnl = null;
+    if (equity !== null && accountSize !== null) {
+      overallPnl = equity - accountSize;
+    } else if (openPnl !== null) {
+      overallPnl = openPnl;
+    }
+
+    let dailyLossLimit = null;
+    if (accountSize !== null && dllPercent !== null) {
+      dailyLossLimit = accountSize * (dllPercent / 100);
+    }
+
+    let dailyFloor = posOrNull(src.dailyFloor);
+    let dailyBuffer = null;
+    if (dailyFloor !== null && equity !== null) {
+      dailyBuffer = Math.max(0, equity - dailyFloor);
+    }
+
+    const profitTargetGoal = posOrNull(src.profitTargetGoal);
+    let profitTargetRemaining = null;
+    if (profitTargetGoal !== null && equity !== null) {
+      profitTargetRemaining = Math.max(0, profitTargetGoal - equity);
+    }
+
+    return {
+      equity,
+      accountSize,
+      dllPercent,
+      dailyLossLimit,
+      dailyFloor,
+      dailyBuffer,
+      overallPnl,
+      openPnl,
+      marginBalance,
+      availableBalance,
+      phase,
+      profitTargetGoal,
+      profitTargetRemaining
+    };
+  }
+
+  function scrapeMfpAccountSummaryRaw() {
+    if (typeof document === 'undefined' || !document.querySelector) return null;
+    let equity = null;
+    let accountSize = null;
+    let dllPercent = null;
+    let phase = '';
+    let marginBalance = null;
+    let availableBalance = null;
+    let openPnl = null;
+
+    // 1. Compact top navbar account switcher badge (e.g. "Elite 3% DLL $5K · Evaluation · Equity $4,709.56")
+    const hdr = document.querySelector('header');
+    if (hdr) {
+      const hdrTxt = String(hdr.textContent || '');
+      const eqM = hdrTxt.match(/Equity\s*[:\s]*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (eqM && eqM[1]) {
+        const v = Math.abs(parseHypernovaNumber(eqM[1]));
+        if (Number.isFinite(v) && v > 0) equity = v;
+      }
+      const dllM = hdrTxt.match(/(\d+(?:\.\d+)?)\s*%\s*DLL/i);
+      if (dllM && dllM[1]) {
+        const d = Number(dllM[1]);
+        if (Number.isFinite(d) && d > 0 && d <= 50) dllPercent = d;
+      }
+      const sizeKM = hdrTxt.match(/\$\s*(\d+(?:\.\d+)?)\s*([KM])\b/i);
+      if (sizeKM && sizeKM[1]) {
+        accountSize = parseCompactUsdToken(sizeKM[1], sizeKM[2]);
+      } else {
+        const virtM = hdrTxt.match(/\$\s*([\d,]+(?:\.\d+)?)\s*Virtual\s*Balance/i);
+        if (virtM && virtM[1]) {
+          const v = Math.abs(parseHypernovaNumber(virtM[1]));
+          if (Number.isFinite(v) && v > 0) accountSize = v;
+        }
+      }
+      if (/\bEvaluation\b/i.test(hdrTxt)) phase = 'Evaluation';
+      else if (/\bFunded\b/i.test(hdrTxt)) phase = 'Funded';
+      else if (/\bDemo\b/i.test(hdrTxt)) phase = 'Demo';
+    }
+
+    // 2. Order Ticket bottom balances (Margin Balance / Available Balance — stays mounted even when drawer is closed!)
+    const ticket = document.querySelector('[data-testid="rail-row-orderTicket"], [data-testid="rail-right"], #rail-right');
+    if (ticket) {
+      const tTxt = String(ticket.textContent || '');
+      const mbM = tTxt.match(/Margin\s*Balance\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (mbM && mbM[1]) {
+        const v = Math.abs(parseHypernovaNumber(mbM[1]));
+        if (Number.isFinite(v) && v > 0) marginBalance = v;
+      }
+      const abM = tTxt.match(/Available\s*Balance\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (abM && abM[1]) {
+        const v = parseHypernovaNumber(abM[1]);
+        if (Number.isFinite(v)) availableBalance = v;
+      }
+    }
+
+    // 3. Positions bar Total Net Open PnL
+    const posRoot = document.querySelector('[data-testid="positions"], #positions, [data-testid="market"], #market');
+    if (posRoot) {
+      const pTxt = String(posRoot.textContent || '');
+      const openM = pTxt.match(/Total\s*Net\s*Open\s*PnL\s*[:\s]*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
+      if (openM && openM[1]) {
+        const p = parseHypernovaNumber(openM[1]);
+        if (Number.isFinite(p)) openPnl = p;
+      }
+    }
+
+    if (equity === null && marginBalance === null && openPnl === null && accountSize === null) {
+      return null;
+    }
+    return { equity, accountSize, dllPercent, phase, marginBalance, availableBalance, openPnl };
+  }
+
+  function findMfpTopBarAnchor() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+    const sections = Array.from(document.querySelectorAll('main section, section'));
+    for (let i = 0; i < sections.length; i++) {
+      const sec = sections[i];
+      if (!sec || !sec.children || sec.children.length < 3) continue;
+      const kids = Array.from(sec.children);
+      let volChild = null;
+      let oiChild = null;
+      for (let j = 0; j < kids.length; j++) {
+        const k = kids[j];
+        if (k.hasAttribute && k.hasAttribute('data-vest-hn-topbar-node')) continue;
+        const txt = String(k.textContent || '');
+        if (/24h\s*Volume/i.test(txt)) {
+          volChild = k;
+          break;
+        }
+        if (/Open\s*Interest/i.test(txt)) oiChild = k;
+      }
+      const anchor = volChild || oiChild;
+      if (anchor) {
+        return { statsStrip: sec, anchorNode: anchor };
+      }
+    }
+    return null;
+  }
+
+  function syncMfpTopBarAccountMetrics(activeFirm) {
+    if (typeof document === 'undefined') return;
+    const showPnl = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarAccountPnl !== false);
+    const showFloor = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarDailyFloor !== false);
+    const showTarget = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarProfitTargetRemaining !== false);
+    if (!showPnl && !showFloor && !showTarget) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+    const anchorInfo = findMfpTopBarAnchor();
+    if (!anchorInfo) return;
+
+    const raw = scrapeMfpAccountSummaryRaw();
+    if (!raw) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+    const m = computeMfpAccountMetrics(raw);
+
+    const items = [];
+    if (showPnl && (m.overallPnl !== null || m.equity !== null)) {
+      const pnlVal = m.overallPnl !== null ? m.overallPnl : 0;
+      const toneCls = pnlVal > 0.005
+        ? 'vest-hn-topbar-tone-pos'
+        : (pnlVal < -0.005 ? 'vest-hn-topbar-tone-neg' : 'vest-hn-topbar-tone-neutral');
+      const showOpenSub = m.openPnl !== null && (m.overallPnl === null || Math.abs(m.openPnl - m.overallPnl) > 0.01);
+      const subText = showOpenSub
+        ? ` / Open ${formatTopBarUsdSigned(m.openPnl)}`
+        : (m.accountSize !== null ? ` / $${Math.round(m.accountSize / 1000)}K` : '');
+      const tipParts = [];
+      if (m.equity !== null) tipParts.push(`Equity: ${formatTopBarUsdAbs(m.equity)}`);
+      if (m.accountSize !== null) tipParts.push(`Account Size: ${formatTopBarUsdAbs(m.accountSize)}`);
+      if (m.overallPnl !== null) tipParts.push(`Account PnL: ${formatTopBarUsdSigned(m.overallPnl)}`);
+      if (m.openPnl !== null) tipParts.push(`Net Open PnL: ${formatTopBarUsdSigned(m.openPnl)}`);
+      if (m.availableBalance !== null) tipParts.push(`Available: ${formatTopBarUsdAbs(m.availableBalance)}`);
+      items.push({
+        key: 'account-pnl',
+        label: 'Account PnL',
+        main: m.overallPnl !== null ? formatTopBarUsdSigned(m.overallPnl) : formatTopBarUsdAbs(m.equity),
+        sub: subText,
+        toneCls,
+        title: tipParts.join(' · ')
+      });
+    }
+
+    if (showFloor && (m.dailyFloor !== null || m.dailyLossLimit !== null)) {
+      const hasFloor = m.dailyFloor !== null;
+      const mainText = hasFloor ? formatTopBarUsdAbs(m.dailyFloor) : formatTopBarUsdAbs(m.dailyLossLimit);
+      const subText = hasFloor
+        ? (m.dailyBuffer !== null ? ` / ${formatTopBarUsdAbs(m.dailyBuffer)} left` : '')
+        : (m.dllPercent !== null ? ` / ${m.dllPercent}% DLL` : '');
+      const tipParts = [];
+      if (hasFloor) tipParts.push(`Daily Loss Floor: ${formatTopBarUsdAbs(m.dailyFloor)}`);
+      if (m.dailyLossLimit !== null) tipParts.push(`Daily Loss Limit (${m.dllPercent}% DLL): ${formatTopBarUsdAbs(m.dailyLossLimit)}/day`);
+      if (m.accountSize !== null) tipParts.push(`Account Size: ${formatTopBarUsdAbs(m.accountSize)}`);
+      items.push({
+        key: 'daily-floor',
+        label: hasFloor ? 'Daily Floor' : 'Daily Limit',
+        main: mainText,
+        sub: subText,
+        toneCls: 'vest-hn-topbar-tone-warn',
+        title: tipParts.join(' · ')
+      });
+    }
+
+    if (showTarget && (m.profitTargetRemaining !== null || m.equity !== null)) {
+      if (m.profitTargetRemaining !== null) {
+        const isHit = m.profitTargetRemaining <= 0.005;
+        items.push({
+          key: 'target-left',
+          label: 'Target Left',
+          main: isHit ? 'TARGET HIT!' : formatTopBarUsdAbs(m.profitTargetRemaining),
+          sub: (!isHit && m.profitTargetGoal !== null) ? ` / ${formatTopBarUsdAbs(m.profitTargetGoal)}` : '',
+          toneCls: isHit ? 'vest-hn-topbar-tone-pos' : 'vest-hn-topbar-tone-neutral',
+          title: `Profit Target Remaining: ${formatTopBarUsdAbs(m.profitTargetRemaining)}`
+        });
+      } else if (m.equity !== null) {
+        const phaseTag = m.phase ? ` / ${m.phase}` : '';
+        const tipParts = [`Account Equity: ${formatTopBarUsdAbs(m.equity)}`];
+        if (m.marginBalance !== null) tipParts.push(`Margin Balance: ${formatTopBarUsdAbs(m.marginBalance)}`);
+        if (m.availableBalance !== null) tipParts.push(`Available: ${formatTopBarUsdAbs(m.availableBalance)}`);
+        if (m.phase) tipParts.push(`Phase: ${m.phase}`);
+        items.push({
+          key: 'equity-status',
+          label: 'Account Equity',
+          main: formatTopBarUsdAbs(m.equity),
+          sub: phaseTag,
+          toneCls: 'vest-hn-topbar-tone-neutral',
+          title: tipParts.join(' · ')
+        });
+      }
+    }
+
+    reconcileAnchoredTopBarMetrics(anchorInfo.statsStrip, anchorInfo.anchorNode, items, 'mfp');
+  }
+
   function syncVestTopBarAccountMetrics(activeFirm) {
     if (typeof document === 'undefined') return;
     const showPnl = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarAccountPnl !== false);
-    if (!showPnl) {
+    const showHealth = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarDailyFloor !== false);
+    const showEquity = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarProfitTargetRemaining !== false);
+    if (!showPnl && !showHealth && !showEquity) {
       removeInjectedTopBarAccountMetrics();
       return;
     }
     const volEl = document.querySelector('[data-testid="market-volume24h"]');
     const volCol = volEl ? volEl.parentElement : null;
     const statsStrip = (volCol && volCol.parentElement) || volCol;
-    if (!statsStrip) return;
+    if (!statsStrip || !volCol) return;
 
-    // Scrape Unrealized PnL & Account Value from Vest's #account-health card (or compact header fallback — never document.body.innerText!)
+    // Scrape exact data-testid values from Vest's #account-health card (plus compact header fallback — never document.body.innerText!)
     let unrPnl = null;
     let eqVal = null;
+    let healthPct = null;
+    let leverageText = '';
+    let availMargin = null;
+
     const healthCard = document.getElementById('account-health');
     if (healthCard) {
-      const txt = String(healthCard.textContent || '');
-      const pnlM = txt.match(/Unrealized\s*PnL\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
-      if (pnlM && pnlM[1]) {
-        const p = parseHypernovaNumber(pnlM[1]);
+      const readTestIdText = (tid) => {
+        const node = healthCard.querySelector ? healthCard.querySelector(`[data-testid="${tid}"]`) : null;
+        return node ? String(node.textContent || '').trim() : '';
+      };
+      const upnlTxt = readTestIdText('account-upnl');
+      if (upnlTxt) {
+        const p = parseHypernovaNumber(upnlTxt);
         if (Number.isFinite(p)) unrPnl = p;
       }
-      const eqM = txt.match(/Account\s*Value\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
-      if (eqM && eqM[1]) {
-        const e = Math.abs(parseHypernovaNumber(eqM[1]));
+      const valTxt = readTestIdText('account-value');
+      if (valTxt) {
+        const e = Math.abs(parseHypernovaNumber(valTxt));
         if (Number.isFinite(e)) eqVal = e;
       }
-    }
-    if (unrPnl === null) {
-      const hdrEl = document.querySelector('header, nav');
-      const hdrTxt = hdrEl ? String(hdrEl.textContent || '') : '';
-      const hdrM = hdrTxt.match(/Unr\.\s*PnL:\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
-      if (hdrM && hdrM[1]) {
-        const p = parseHypernovaNumber(hdrM[1]);
-        if (Number.isFinite(p)) unrPnl = p;
+      const hTxt = readTestIdText('account-health');
+      if (hTxt && /%/.test(hTxt)) {
+        const h = parseHypernovaNumber(hTxt);
+        if (Number.isFinite(h)) healthPct = h;
+      }
+      const levTxt = readTestIdText('account-leverage');
+      if (levTxt && levTxt !== '-') leverageText = levTxt;
+
+      // Fallback regex on #account-health textContent if testids are absent
+      if (unrPnl === null || eqVal === null) {
+        const txt = String(healthCard.textContent || '');
+        if (unrPnl === null) {
+          const pnlM = txt.match(/Unrealized\s*PnL\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
+          if (pnlM && pnlM[1]) {
+            const p = parseHypernovaNumber(pnlM[1]);
+            if (Number.isFinite(p)) unrPnl = p;
+          }
+        }
+        if (eqVal === null) {
+          const eqM = txt.match(/Account\s*Value\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+          if (eqM && eqM[1]) {
+            const e = Math.abs(parseHypernovaNumber(eqM[1]));
+            if (Number.isFinite(e)) eqVal = e;
+          }
+        }
       }
     }
-    if (unrPnl === null && eqVal === null) {
+
+    const hdrEl = document.querySelector('header, nav');
+    if (hdrEl) {
+      const hdrTxt = String(hdrEl.textContent || '');
+      if (unrPnl === null) {
+        const hdrM = hdrTxt.match(/Unr\.\s*PnL:\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
+        if (hdrM && hdrM[1]) {
+          const p = parseHypernovaNumber(hdrM[1]);
+          if (Number.isFinite(p)) unrPnl = p;
+        }
+      }
+      const amM = hdrTxt.match(/Available\s*Margin:\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (amM && amM[1]) {
+        const a = Math.abs(parseHypernovaNumber(amM[1]));
+        if (Number.isFinite(a)) availMargin = a;
+      }
+    }
+
+    if (unrPnl === null && eqVal === null && healthPct === null) {
       removeInjectedTopBarAccountMetrics();
       return;
     }
 
-    const toneCls = unrPnl !== null
-      ? (unrPnl > 0.005 ? 'vest-hn-topbar-tone-pos' : (unrPnl < -0.005 ? 'vest-hn-topbar-tone-neg' : 'vest-hn-topbar-tone-neutral'))
-      : 'vest-hn-topbar-tone-neutral';
-    const mainText = unrPnl !== null ? formatTopBarUsdSigned(unrPnl) : formatTopBarUsdAbs(eqVal);
-    const subText = (unrPnl !== null && eqVal !== null) ? ` / Eq ${formatTopBarUsdAbs(eqVal)}` : '';
-    const tipText = [
-      unrPnl !== null ? `Unrealized PnL: ${formatTopBarUsdSigned(unrPnl)}` : '',
-      eqVal !== null ? `Account Value: ${formatTopBarUsdAbs(eqVal)}` : ''
-    ].filter(Boolean).join(' · ');
+    const items = [];
+    if (showPnl && (unrPnl !== null || eqVal !== null)) {
+      const toneCls = unrPnl !== null
+        ? (unrPnl > 0.005 ? 'vest-hn-topbar-tone-pos' : (unrPnl < -0.005 ? 'vest-hn-topbar-tone-neg' : 'vest-hn-topbar-tone-neutral'))
+        : 'vest-hn-topbar-tone-neutral';
+      const tipParts = [];
+      if (unrPnl !== null) tipParts.push(`Unrealized PnL: ${formatTopBarUsdSigned(unrPnl)}`);
+      if (eqVal !== null) tipParts.push(`Account Value: ${formatTopBarUsdAbs(eqVal)}`);
+      if (availMargin !== null) tipParts.push(`Available Margin: ${formatTopBarUsdAbs(availMargin)}`);
+      items.push({
+        key: 'account-pnl',
+        label: 'Account PnL',
+        main: unrPnl !== null ? formatTopBarUsdSigned(unrPnl) : formatTopBarUsdAbs(eqVal),
+        sub: (!showEquity && unrPnl !== null && eqVal !== null) ? ` / Eq ${formatTopBarUsdAbs(eqVal)}` : '',
+        toneCls,
+        title: tipParts.join(' · ')
+      });
+    }
 
-    let div = statsStrip.querySelector('[data-vest-hn-topbar-node="div-vest-pnl"]');
-    let metric = statsStrip.querySelector('[data-vest-hn-topbar-node="metric-vest-pnl"]');
-    if (!div || !metric) {
-      removeInjectedTopBarAccountMetrics();
-      div = document.createElement('div');
-      div.className = 'vest-vm-topbar-divider';
-      div.setAttribute('data-vest-hn-topbar-node', 'div-vest-pnl');
-      metric = document.createElement('div');
-      metric.className = 'vest-vm-topbar-metric';
-      metric.setAttribute('data-vest-hn-topbar-node', 'metric-vest-pnl');
-      const lbl = document.createElement('span');
-      lbl.className = 'vest-vm-topbar-metric-label';
-      lbl.textContent = 'Account PnL';
-      const val = document.createElement('span');
-      val.className = `vest-vm-topbar-metric-value ${toneCls}`;
-      const mainSpan = document.createElement('span');
-      mainSpan.className = 'vest-hn-topbar-val-main';
-      mainSpan.textContent = mainText;
-      val.appendChild(mainSpan);
-      const subSpan = document.createElement('span');
-      subSpan.className = 'vest-hn-topbar-val-sub';
-      subSpan.textContent = subText;
-      subSpan.style.display = subText ? '' : 'none';
-      val.appendChild(subSpan);
-      metric.appendChild(lbl);
-      metric.appendChild(val);
-      // Insert cleanly right after the 24h Volume column (before right-aligned Pre-Market Hours pill!)
-      const anchorNode = (volCol && volCol.parentElement === statsStrip) ? volCol : volEl;
-      const insertAfter = anchorNode ? anchorNode.nextSibling : null;
-      statsStrip.insertBefore(div, insertAfter);
-      statsStrip.insertBefore(metric, insertAfter);
+    if (showHealth && healthPct !== null) {
+      const hasOpenRisk = Boolean(leverageText || (unrPnl !== null && Math.abs(unrPnl) > 0.001));
+      const toneCls = !hasOpenRisk
+        ? (healthPct >= 50 ? 'vest-hn-topbar-tone-pos' : 'vest-hn-topbar-tone-neutral')
+        : (healthPct <= 25 ? 'vest-hn-topbar-tone-neg' : (healthPct <= 50 ? 'vest-hn-topbar-tone-warn' : 'vest-hn-topbar-tone-pos'));
+      const tipParts = [`Account Health: ${healthPct}%`];
+      if (leverageText) tipParts.push(`Leverage: ${leverageText}`);
+      if (availMargin !== null) tipParts.push(`Available Margin: ${formatTopBarUsdAbs(availMargin)}`);
+      items.push({
+        key: 'account-health',
+        label: 'Account Health',
+        main: `${healthPct}%`,
+        sub: leverageText ? ` / ${leverageText}` : '',
+        toneCls,
+        title: tipParts.join(' · ')
+      });
     }
-    metric.title = tipText;
-    const val = metric.querySelector('.vest-vm-topbar-metric-value');
-    if (val) val.className = `vest-vm-topbar-metric-value ${toneCls}`;
-    const mainSpan = metric.querySelector('.vest-hn-topbar-val-main');
-    if (mainSpan && mainSpan.textContent !== mainText) mainSpan.textContent = mainText;
-    const subSpan = metric.querySelector('.vest-hn-topbar-val-sub');
-    if (subSpan) {
-      if (subSpan.textContent !== subText) subSpan.textContent = subText;
-      subSpan.style.display = subText ? '' : 'none';
+
+    if (showEquity && eqVal !== null) {
+      const tipParts = [`Account Value: ${formatTopBarUsdAbs(eqVal)}`];
+      if (availMargin !== null) tipParts.push(`Available Margin: ${formatTopBarUsdAbs(availMargin)}`);
+      items.push({
+        key: 'account-equity',
+        label: 'Account Value',
+        main: formatTopBarUsdAbs(eqVal),
+        sub: availMargin !== null ? ` / Avail ${formatTopBarUsdAbs(availMargin)}` : '',
+        toneCls: 'vest-hn-topbar-tone-neutral',
+        title: tipParts.join(' · ')
+      });
     }
+
+    const anchorNode = volCol.parentElement === statsStrip ? volCol : volEl;
+    reconcileAnchoredTopBarMetrics(statsStrip, anchorNode, items, 'vest');
   }
 
   function installHypernovaWorkspaceLayoutHooks() {
@@ -8465,6 +8885,8 @@
 
       if (firmId === 'hypernova') {
         syncHypernovaTopBarAccountMetrics(activeFirm);
+      } else if (firmId === 'myfundedperpetuals') {
+        syncMfpTopBarAccountMetrics(activeFirm);
       } else if (firmId === 'vestmarkets') {
         syncVestTopBarAccountMetrics(activeFirm);
       } else {
@@ -11062,8 +11484,32 @@
         const hnVis = supportsChartVisuals ? normalizeHypernovaVisualsConfig(firm.chartVisuals || firm.hypernovaVisuals) : null;
         const venueVisualsName = firm.name || 'Exchange';
         const showTickerOpt = firm.id === 'hypernova' || firm.id === 'vestmarkets';
-        const showTopBarPnlOpt = firm.id === 'hypernova' || firm.id === 'vestmarkets';
-        const showTopBarAssessmentOpt = firm.id === 'hypernova';
+        const showTopBarPnlOpt = supportsWorkspacePanels;
+        const topBarCardDesc = firm.id === 'hypernova'
+          ? 'Injects live account stats right after <strong>Funding / Countdown</strong> with matching vertical dividers—stays live even while Order Entry is collapsed.'
+          : firm.id === 'myfundedperpetuals'
+            ? 'Injects live Account PnL, Daily Loss Limit (DLL), and Equity status right after <strong>24h Volume</strong> in the top symbol bar.'
+            : 'Injects live Account PnL, Account Health, and Account Value right after <strong>24h Volume</strong> in the top symbol bar.';
+        const topBarFloorTitle = firm.id === 'hypernova'
+          ? 'Daily Loss Floor (Do Not Hit)'
+          : firm.id === 'myfundedperpetuals'
+            ? 'Daily Loss Limit / Floor (DLL)'
+            : 'Account Health Status';
+        const topBarFloorDesc = firm.id === 'hypernova'
+          ? 'Shows the exact daily equity floor and remaining dollar cushion for the day.'
+          : firm.id === 'myfundedperpetuals'
+            ? 'Shows your daily loss limit (e.g. 3% DLL = $150/day) or daily equity floor right in the top symbol bar.'
+            : 'Shows your live Account Health percentage and active leverage right in the top symbol bar.';
+        const topBarTargetTitle = firm.id === 'hypernova'
+          ? 'Profit Target Remaining (Assessment)'
+          : firm.id === 'myfundedperpetuals'
+            ? 'Account Equity &amp; Phase Status'
+            : 'Account Value / Equity';
+        const topBarTargetDesc = firm.id === 'hypernova'
+          ? 'Shows how much profit is remaining until your assessment profit target is hit.'
+          : firm.id === 'myfundedperpetuals'
+            ? 'Shows live Account Equity and Evaluation/Funded phase (or Profit Target remaining when detected).'
+            : 'Shows live Account Value and Available Margin right in the top symbol bar.';
         const firmPriceAlerts = supportsChartVisuals
           ? normalizeChartPriceAlerts(settings.chartPriceAlerts).filter(a => a.firmId === firm.id)
           : [];
@@ -11159,7 +11605,7 @@
                     <span class="vest-pf-card-icon">📊</span>
                     <div>
                       <div class="vest-pf-card-title">Top Symbol Bar Account Stats</div>
-                      <div class="vest-pf-card-desc">${showTopBarAssessmentOpt ? 'Injects live account stats right after <strong>Funding / Countdown</strong> with matching vertical dividers—stays live even while Order Entry is collapsed.' : 'Injects live Account PnL right after <strong>24h Volume</strong> in the top symbol bar.'}</div>
+                      <div class="vest-pf-card-desc">${topBarCardDesc}</div>
                     </div>
                   </div>
                 </div>
@@ -11171,20 +11617,20 @@
                     firm.showTopBarAccountPnl !== false,
                     'Show Active Account PnL in the top symbol bar'
                   )}
-                  ${showTopBarAssessmentOpt ? pfToggleRow(
+                  ${pfToggleRow(
                     `<input type="checkbox" id="vest-pf-hn-topbar-daily-floor" ${firm.showTopBarDailyFloor !== false ? 'checked' : ''} />`,
-                    'Daily Loss Floor (Do Not Hit)',
-                    'Shows the exact daily equity floor and remaining dollar cushion for the day.',
+                    topBarFloorTitle,
+                    topBarFloorDesc,
                     firm.showTopBarDailyFloor !== false,
-                    'Show Daily Loss Floor in the top symbol bar'
-                  ) : ''}
-                  ${showTopBarAssessmentOpt ? pfToggleRow(
+                    'Show daily floor / health metric in the top symbol bar'
+                  )}
+                  ${pfToggleRow(
                     `<input type="checkbox" id="vest-pf-hn-topbar-target-left" ${firm.showTopBarProfitTargetRemaining !== false ? 'checked' : ''} />`,
-                    'Profit Target Remaining (Assessment)',
-                    'Shows how much profit is remaining until your assessment profit target is hit.',
+                    topBarTargetTitle,
+                    topBarTargetDesc,
                     firm.showTopBarProfitTargetRemaining !== false,
-                    'Show remaining amount to hit the assessment profit target'
-                  ) : ''}
+                    'Show target remaining / account equity in the top symbol bar'
+                  )}
                 </div>
               </div>
             ` : ''}

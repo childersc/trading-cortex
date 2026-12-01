@@ -1872,7 +1872,14 @@ function extractBlock(src, startMarker, endMarker) {
           children,
           parentElement: null,
           previousElementSibling: null,
-          nextSibling: null,
+          get nextSibling() {
+            if (!node.parentElement) return null;
+            const idx = node.parentElement.children.indexOf(node);
+            return idx >= 0 && idx + 1 < node.parentElement.children.length ? node.parentElement.children[idx + 1] : null;
+          },
+          get lastElementChild() {
+            return children.length ? children[children.length - 1] : null;
+          },
           classList: {
             add: (c) => nodeClasses.add(c),
             remove: (c) => nodeClasses.delete(c),
@@ -1881,13 +1888,33 @@ function extractBlock(src, startMarker, endMarker) {
           },
           setAttribute: (k, v) => { attrs[k] = String(v); },
           getAttribute: (k) => (k in attrs ? attrs[k] : null),
-          appendChild: (ch) => { ch.parentElement = node; children.push(ch); return ch; },
-          insertBefore: (ch) => { ch.parentElement = node; children.push(ch); return ch; },
+          hasAttribute: (k) => k in attrs,
+          appendChild: (ch) => {
+            if (ch.parentElement) {
+              const oldIdx = ch.parentElement.children.indexOf(ch);
+              if (oldIdx >= 0) ch.parentElement.children.splice(oldIdx, 1);
+            }
+            ch.parentElement = node;
+            children.push(ch);
+            return ch;
+          },
+          insertBefore: (ch, ref) => {
+            if (ch.parentElement) {
+              const oldIdx = ch.parentElement.children.indexOf(ch);
+              if (oldIdx >= 0) ch.parentElement.children.splice(oldIdx, 1);
+            }
+            ch.parentElement = node;
+            const refIdx = ref ? children.indexOf(ref) : -1;
+            if (refIdx >= 0) children.splice(refIdx, 0, ch);
+            else children.push(ch);
+            return ch;
+          },
           remove: () => {
             if (mountedTab === node) mountedTab = null;
             if (node.parentElement) {
               const idx = node.parentElement.children.indexOf(node);
               if (idx >= 0) node.parentElement.children.splice(idx, 1);
+              node.parentElement = null;
             }
           },
           querySelector: (sel) => {
@@ -1896,6 +1923,10 @@ function extractBlock(src, startMarker, endMarker) {
               if (sel.startsWith('[data-vest-hn-topbar-node="')) {
                 const want = sel.slice(27, -2);
                 if (c.getAttribute('data-vest-hn-topbar-node') === want) return c;
+              }
+              if (sel.startsWith('[data-testid="')) {
+                const want = sel.slice(14, -2);
+                if (c.getAttribute('data-testid') === want) return c;
               }
               if (sel.startsWith('.') && c.className && c.className.split(/\s+/).includes(sel.slice(1))) return c;
               const sub = c.querySelector ? c.querySelector(sel) : null;
@@ -1919,6 +1950,44 @@ function extractBlock(src, startMarker, endMarker) {
         return node;
       };
       const metricsBarMock = makeMockNode('div');
+      const hnFundingChildMock = makeMockNode('div');
+      hnFundingChildMock.className = 'symbol-toolbar-metric';
+      hnFundingChildMock.textContent = 'Funding / Countdown -0.0010% / 32:02';
+
+      // MFP top symbol bar & account mocks
+      const mfpTopBarSectionMock = makeMockNode('section');
+      const mfpSymChild = makeMockNode('span'); mfpSymChild.textContent = 'NVDA-USD 2x';
+      const mfpVolChild = makeMockNode('div'); mfpVolChild.textContent = '24h Volume $1.8B';
+      const mfpRightCtrlChild = makeMockNode('div'); mfpRightCtrlChild.className = 'ml-auto flex';
+      mfpTopBarSectionMock.appendChild(mfpSymChild);
+      mfpTopBarSectionMock.appendChild(mfpVolChild);
+      mfpTopBarSectionMock.appendChild(mfpRightCtrlChild);
+      const mfpHeaderMock = makeMockNode('header');
+      mfpHeaderMock.textContent = 'My Funded Perps Elite 3% DLL $5K Evaluation Equity $4,709.56';
+      const mfpPositionsMock = makeMockNode('div');
+      mfpPositionsMock.textContent = 'Positions 2 Total Net Open PnL +$1.36';
+
+      // Vest top symbol bar & #account-health mocks
+      const vestStatsStripMock = makeMockNode('div');
+      const vestVolColMock = makeMockNode('div');
+      const vestVolValMock = makeMockNode('div');
+      vestVolValMock.setAttribute('data-testid', 'market-volume24h');
+      vestVolValMock.textContent = '$170.05M';
+      vestVolColMock.appendChild(vestVolValMock);
+      const vestPreMarketMock = makeMockNode('div');
+      vestPreMarketMock.textContent = 'Pre-Market Hours';
+      vestStatsStripMock.appendChild(vestVolColMock);
+      vestStatsStripMock.appendChild(vestPreMarketMock);
+      const vestAccountHealthMock = makeMockNode('div');
+      vestAccountHealthMock.id = 'account-health';
+      const vestUpnlNode = makeMockNode('p'); vestUpnlNode.setAttribute('data-testid', 'account-upnl'); vestUpnlNode.textContent = '+$0.08';
+      const vestEqNode = makeMockNode('span'); vestEqNode.setAttribute('data-testid', 'account-value'); vestEqNode.textContent = '$1.30';
+      const vestHealthNode = makeMockNode('p'); vestHealthNode.setAttribute('data-testid', 'account-health'); vestHealthNode.textContent = '100%';
+      const vestLevNode = makeMockNode('span'); vestLevNode.setAttribute('data-testid', 'account-leverage'); vestLevNode.textContent = '4.69x';
+      vestAccountHealthMock.appendChild(vestUpnlNode);
+      vestAccountHealthMock.appendChild(vestEqNode);
+      vestAccountHealthMock.appendChild(vestHealthNode);
+      vestAccountHealthMock.appendChild(vestLevNode);
       const mfpBookSplitterMock = makeMockNode('div');
       mfpBookSplitterMock.setAttribute('data-slot', 'resizable-handle');
       const mfpBookMock = makeMockNode('div');
@@ -2011,12 +2080,23 @@ function extractBlock(src, startMarker, endMarker) {
           body: {
             appendChild: (el) => { mountedTab = el; return el; }
           },
-          getElementById: (id) => (mountedTab && mountedTab.id === id ? mountedTab : null),
+          getElementById: (id) => {
+            if (mountedTab && mountedTab.id === id) return mountedTab;
+            if (id === 'account-health' && currentFirmIdMock === 'vestmarkets') return vestAccountHealthMock;
+            return null;
+          },
           createElement: (t) => makeMockNode(t),
           querySelector: (sel) => {
             if (sel === '.symbol-toolbar-metrics') return currentFirmIdMock === 'hypernova' ? metricsBarMock : null;
             if (sel === '[data-testid="portfolio-summary"], .portfolio-summary-root, .account-overview') {
               return currentFirmIdMock === 'hypernova' ? mockPortfolioSummary : null;
+            }
+            if (sel === 'header') return currentFirmIdMock === 'myfundedperpetuals' ? mfpHeaderMock : null;
+            if (sel === '[data-testid="positions"], #positions, [data-testid="market"], #market') {
+              return currentFirmIdMock === 'myfundedperpetuals' ? mfpPositionsMock : null;
+            }
+            if (sel === '[data-testid="market-volume24h"]') {
+              return currentFirmIdMock === 'vestmarkets' ? vestVolValMock : null;
             }
             if (!hasGrid) return null;
             if (sel === '.trade-page .trade-grid') {
@@ -2041,7 +2121,14 @@ function extractBlock(src, startMarker, endMarker) {
           },
           querySelectorAll: (sel) => {
             if (sel === 'iframe[title="Financial Chart"], iframe[id^="tradingview_"]') return [mockTvIframe];
-            if (sel === '[data-vest-hn-topbar-node]') return metricsBarMock.querySelectorAll(sel);
+            if (sel === '[data-vest-hn-topbar-node]') {
+              return [
+                ...metricsBarMock.querySelectorAll(sel),
+                ...mfpTopBarSectionMock.querySelectorAll(sel),
+                ...vestStatsStripMock.querySelectorAll(sel)
+              ];
+            }
+            if (sel === 'main section, section') return currentFirmIdMock === 'myfundedperpetuals' ? [mfpTopBarSectionMock] : [];
             if (sel === 'footer') return currentFirmIdMock === 'vestmarkets' ? [vestFooterMock] : [];
             return [];
           },
@@ -2094,7 +2181,7 @@ function extractBlock(src, startMarker, endMarker) {
       const mHit = wsCtx.computeHypernovaAccountMetrics({ accountValue: 5460, meterStart: 5000, meterTarget: 5450 });
       assert.strictEqual(mHit.profitTargetRemaining, 0, 'Target remaining must clamp to 0 once target is hit');
 
-      // 17b. Hypernova default + all toggles active (Order Book hide, Order Entry drawer, Bottom Ticker hide, TV Bottom Bar hide, Top-Bar stats + copied divider)
+      // 17b. Hypernova default + all toggles active (Order Book hide, Order Entry drawer, Bottom Ticker hide, TV Bottom Bar hide, Top-Bar stats + copied divider AFTER Funding / Countdown)
       wsCtx.applyHypernovaWorkspacePanelsLayout();
       assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), false);
       assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), false);
@@ -2102,6 +2189,14 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(tvIframeClasses.has('vest-cortex-hide-tv-bottom-bar'), false);
       assert.strictEqual(metricsBarMock.children.length, 6, 'Must inject 3 copied .symbol-toolbar-divider + 3 metric nodes (Account PnL, Daily Floor, Target Left)');
       assert.strictEqual(metricsBarMock.children[0].className, 'symbol-toolbar-divider', 'First injected node after Funding/Countdown must be native .symbol-toolbar-divider');
+
+      // Simulate React asynchronously appending Funding / Countdown AFTER our injected nodes (v1.1.182 regression test!)
+      metricsBarMock.appendChild(hnFundingChildMock);
+      assert.strictEqual(metricsBarMock.children[metricsBarMock.children.length - 1], hnFundingChildMock);
+      wsCtx.applyHypernovaWorkspacePanelsLayout();
+      assert.strictEqual(metricsBarMock.children[0], hnFundingChildMock, 'Funding / Countdown must remain BEFORE injected Account PnL / Daily Floor / Target Left');
+      assert.strictEqual(metricsBarMock.children[1].className, 'symbol-toolbar-divider', 'Native divider must sit immediately after Funding / Countdown');
+      assert.strictEqual(metricsBarMock.children[metricsBarMock.children.length - 1].getAttribute('data-vest-hn-topbar-node'), 'metric-target-left');
 
       activeFirmMock = {
         id: 'hypernova',
@@ -2120,7 +2215,8 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(wsClasses.has('vest-hn-hide-bottom-ticker'), true, 'Turning OFF bottom ticker must add vest-hn-hide-bottom-ticker');
       assert.strictEqual(tvIframeClasses.has('vest-cortex-hide-tv-bottom-bar'), true, 'Turning OFF TradingView bottom bar must add vest-cortex-hide-tv-bottom-bar on chart iframe');
       assert.ok(tvIframeResizeCount >= 1, 'Toggling TradingView bottom bar must dispatch resize inside chart iframe');
-      assert.strictEqual(metricsBarMock.children.length, 4, 'Disabling Daily Floor must leave 2 dividers + 2 metrics (Account PnL & Target Left)');
+      assert.strictEqual(metricsBarMock.querySelectorAll('[data-vest-hn-topbar-node]').length, 4, 'Disabling Daily Floor must leave 2 dividers + 2 metrics (Account PnL & Target Left)');
+      assert.strictEqual(metricsBarMock.children[0], hnFundingChildMock, 'Funding / Countdown must still precede injected metrics after toggle');
       assert.ok(mountedTab && mountedTab.id === 'vest-hn-order-drawer-tab');
       assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '46px');
       assert.strictEqual(wsStyles['--vest-hn-drawer-bottom'], '34px');
@@ -2137,9 +2233,9 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), false);
       assert.strictEqual(chevronNode.textContent, '‹');
 
-      // 17c. My Funded Perps: Order Book hide (including vertical splitter), Order Entry pull-out drawer & TV bottom bar hide
+      // 17c. My Funded Perps: Order Book hide (including vertical splitter), Order Entry pull-out drawer, TV bottom bar hide & Top Symbol Bar Account Stats
       currentFirmIdMock = 'myfundedperpetuals';
-      activeFirmMock = { id: 'myfundedperpetuals', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true, showTvBottomBar: false };
+      activeFirmMock = { id: 'myfundedperpetuals', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true, showTvBottomBar: false, showTopBarAccountPnl: true, showTopBarDailyFloor: true, showTopBarProfitTargetRemaining: true };
       wsCtx.applyHypernovaWorkspacePanelsLayout();
       assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), true);
       assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), true);
@@ -2147,10 +2243,15 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(mfpRailSplitterMock._classes.has('vest-cortex-oe-splitter'), true, 'MFP must tag Order Entry vertical splitter for clean collapse');
       assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '109px');
       assert.strictEqual(tvIframeClasses.has('vest-cortex-hide-tv-bottom-bar'), true);
+      const mfpInjected = mfpTopBarSectionMock.querySelectorAll('[data-vest-hn-topbar-node]');
+      assert.strictEqual(mfpInjected.length, 6, 'MFP must inject 3 dividers + 3 stats (Account PnL, Daily Limit, Account Equity) into top symbol strip');
+      assert.strictEqual(mfpTopBarSectionMock.children[mfpTopBarSectionMock.children.length - 1], mfpRightCtrlChild, 'MFP stats must stay cleanly before the right-aligned .ml-auto controls');
+      assert.strictEqual(mfpInjected[1].querySelector('.vest-hn-topbar-val-main').textContent, '-$290.44', 'MFP Account PnL must equal $4,709.56 - $5,000 = -$290.44');
+      assert.strictEqual(mfpInjected[3].querySelector('.vest-hn-topbar-val-main').textContent, '$150.00', 'MFP 3% DLL on $5K must equal $150.00');
 
-      // 17d. Vest Markets: Order Book hide, Order Entry pull-out drawer, Bottom Ticker hide & TV bottom bar hide
+      // 17d. Vest Markets: Order Book hide, Order Entry pull-out drawer, Bottom Ticker hide, TV bottom bar hide & Top Symbol Bar Account Stats
       currentFirmIdMock = 'vestmarkets';
-      activeFirmMock = { id: 'vestmarkets', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true, showBottomTickerBar: false, showTvBottomBar: false, showTopBarAccountPnl: true };
+      activeFirmMock = { id: 'vestmarkets', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true, showBottomTickerBar: false, showTvBottomBar: false, showTopBarAccountPnl: true, showTopBarDailyFloor: true, showTopBarProfitTargetRemaining: true };
       wsCtx.applyHypernovaWorkspacePanelsLayout();
       assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), true);
       assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), true);
@@ -2159,6 +2260,13 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(vestOrderColMock._classes.has('vest-cortex-oe-drawer'), true, 'Vest must tag Order Entry + Account Health column');
       assert.strictEqual(vestFooterMock._classes.has('vest-cortex-bottom-ticker'), true, 'Vest must tag bottom marquee footer');
       assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '53px');
+      const vestInjected = vestStatsStripMock.querySelectorAll('[data-vest-hn-topbar-node]');
+      assert.strictEqual(vestInjected.length, 6, 'Vest must inject 3 dividers + 3 stats (Account PnL, Account Health, Account Value) into horizontal stats bar');
+      assert.strictEqual(vestStatsStripMock.children[0], vestVolColMock, 'Vest 24h Volume column must precede injected stats');
+      assert.strictEqual(vestStatsStripMock.children[vestStatsStripMock.children.length - 1], vestPreMarketMock, 'Vest Pre-Market Hours must remain after injected stats');
+      assert.strictEqual(vestInjected[1].querySelector('.vest-hn-topbar-val-main').textContent, '+$0.08');
+      assert.strictEqual(vestInjected[3].querySelector('.vest-hn-topbar-val-main').textContent, '100%');
+      assert.strictEqual(vestInjected[5].querySelector('.vest-hn-topbar-val-main').textContent, '$1.30');
 
       // Disabling Cortex restores all classes & removes tab/injected metrics cleanly
       activeFirmMock = { id: 'vestmarkets', enabled: false, showOrderBookColumn: false, orderEntryPulloutTab: true, showBottomTickerBar: false, showTvBottomBar: false };

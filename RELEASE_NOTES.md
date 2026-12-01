@@ -1,3 +1,9 @@
+Trading Cortex v1.1.182 — Hypernova Stats Strictly After Funding/Countdown + Full MFP & Vest Top-Bar Account Status
+
+- **Hypernova Top-Bar Placement Fixed (`v1.1.182`)**: Account PnL, Daily Floor, and Target Left now stay strictly **after Funding / Countdown** (with a matching native vertical divider) even when Hypernova's React app mounts Funding / Countdown asynchronously after page load.
+- **My Funded Perps Top Symbol Bar Account Status (`v1.1.182`)**: Added the **Top Symbol Bar Account Stats** card to **Perp Firm Settings → My Funded Perpetuals → Workspace** and live injection right after **`24h Volume`** showing **Active Account PnL** (overall PnL + Open PnL), **Daily Loss Limit / Floor (DLL)**, and **Account Equity & Phase** (`Evaluation` / `Funded`).
+- **Vest Markets Top Symbol Bar Account Status (`v1.1.182`)**: Fixed top-bar anchoring into the horizontal stats strip right after **`24h Volume`** (before `Pre-Market Hours`), switched to exact `#account-health` `data-testid` scraping, and exposed all three toggles (**Active Account PnL**, **Account Health Status**, and **Account Value / Equity**) in **Perp Firm Settings → Vest Markets → Workspace**.
+
 Trading Cortex v1.1.181 — Fixed Browser Lockup When Toggling New Workspace Settings
 
 - **Fixed Browser Freeze on New Workspace Toggles (`v1.1.181`)**: Eliminated the resize re-entrancy / `MutationObserver` / `ResizeObserver` feedback loops that could lock up the tab when enabling or disabling the new Order Book, Order Entry Pull-Out Tab, Bottom Ticker, TradingView Bottom Bar, and Top-Bar Account Stats switches across Hypernova, My Funded Perps, and Vest Markets:

@@ -1,6 +1,24 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.181`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.182`) are documented in this file.
+
+---
+
+## [v1.1.182] — 2026-12-01
+
+### ✨ Fixed Hypernova Top-Bar Order (Strictly After Funding / Countdown) & Added Full Top Symbol Bar Account Status on My Funded Perps & Vest Markets
+- **Hypernova Top Symbol Bar Placement (`content/content-isolated.js`)**:
+  - Fixed the race where Hypernova's React app asynchronously mounted **Funding / Countdown** at the end of `.symbol-toolbar-metrics` after our initial injection, pushing Account PnL / Daily Floor / Target Left *before* Funding / Countdown. `syncHypernovaTopBarAccountMetrics()` now continuously enforces that all injected dividers and metrics sit strictly **after** the last native child (`Funding / Countdown`) with zero flicker.
+- **My Funded Perps Top Symbol Bar Account Stats & Settings (`content/content-isolated.js`)**:
+  - Added `scrapeMfpAccountSummaryRaw()`, `computeMfpAccountMetrics()`, and `syncMfpTopBarAccountMetrics()` plus the full **Top Symbol Bar Account Stats** card inside **Perp Firm Settings → My Funded Perpetuals → Workspace**:
+    1. **Active Account PnL** (`Equity - Account Size`, plus `/ Open +$X.XX` from `Total Net Open PnL`)
+    2. **Daily Loss Limit / Floor (DLL)** (e.g. `$150.00 / 3% DLL` on `$5K`, or exact Daily Floor when exposed)
+    3. **Account Equity & Phase Status** (live Equity + Evaluation/Funded phase, or Profit Target Remaining)
+  - Anchored cleanly right after **`24h Volume`** and before the right-aligned `.ml-auto` layout buttons with matching vertical dividers.
+- **Vest Markets Top Symbol Bar Account Stats & Settings (`content/content-isolated.js`)**:
+  - Fixed Vest's top symbol bar injection to anchor inside the horizontal metrics row (`[data-testid="market-volume24h"].parentElement.parentElement`) strictly after **`24h Volume`** and before **`Pre-Market Hours`** (previously clipped inside the narrow `24h Volume` `flex-col` container), and added exact `data-testid` scraping (`account-upnl`, `account-value`, `account-health`, `account-leverage`) plus all three toggleable stats (**Active Account PnL**, **Account Health Status**, **Account Value / Equity**) in **Perp Firm Settings → Vest Markets → Workspace**.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Expanded Section 17 VM tests to verify Hypernova async `Funding / Countdown` reordering, My Funded Perps `$5K / 3% DLL / Equity $4,709.56` math & top-bar injection before `.ml-auto`, and Vest Markets `#account-health` `data-testid` scraping & horizontal top-bar placement between `24h Volume` and `Pre-Market Hours`.
 
 ---
 
