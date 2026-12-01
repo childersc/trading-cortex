@@ -1,3 +1,9 @@
+Trading Cortex v1.1.176 — Hypernova Order Book Column Toggle & Order Entry Right-Edge Pull-Out Tab
+
+- **Hypernova Workspace Panels (`v1.1.176`)**: Added two new controls inside **Perp Firms → Hypernova** site settings:
+  - **Show Order Book & Trades Column**: Enable or disable the left Order Book / Trades column next to Order Entry to instantly reclaim `~308px` of chart width.
+  - **Order Entry Right-Edge Pull-Out Tab**: Turns the right Order Entry window into a smooth slide-out drawer with a protruding right-edge **`ORDER`** tab so you can open or close it anytime without losing chart space (and drag the tab vertically along the right edge to put it wherever you like).
+
 Trading Cortex v1.1.175 — Fixed Pair Trade Symbol Collision Hijacking Entry / TP / SL Labels
 
 - **Fixed Wrong Chart Labels When Holding Pair Trades (`v1.1.175`)**: Fixed a bug where cross-asset Pair Trades in the Positions table (like `HYPE/SKY Pair` at `1,315.9`) were truncated to the first ticker (`HYPE`) and matched instead of your single-asset perp (`HYPE/USD` at `$64.705`), causing Entry, TP, and SL labels to jump to completely wrong prices and routing SL/TP drags to the Pair row. Trading Cortex now keeps cross-asset Pair symbols distinct (`HYPE/SKY` vs `HYPE`), isolates Pair rows from single-asset rows across both chart overlays and TP/SL/BE/Close/Reverse actions, and rejects any table row whose entry price deviates by >15% from the chart's native position line.

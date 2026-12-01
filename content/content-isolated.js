@@ -2137,6 +2137,8 @@
       rememberOrderAmount: true,
       restoreSelectedAccount: false,
       managePositionsPanel: true,
+      showOrderBookColumn: true,
+      orderEntryPulloutTab: false,
       defaultLeverage: "10x",
       notes: "Hypernova perpetuals trading terminal (app.hypernova.xyz)",
       chartVisuals: { ...DEFAULT_HYPERNOVA_VISUALS },
@@ -2182,7 +2184,11 @@
         defaultLeverage: String(existing.defaultLeverage || def.defaultLeverage || '10x'),
         notes: String(existing.notes || def.notes || ''),
         ...(supportsVisuals ? { chartVisuals: normalizedVisuals } : {}),
-        ...(def.id === 'hypernova' ? { hypernovaVisuals: { ...normalizedVisuals } } : {})
+        ...(def.id === 'hypernova' ? {
+          showOrderBookColumn: typeof existing.showOrderBookColumn === 'boolean' ? existing.showOrderBookColumn : (def.showOrderBookColumn !== false),
+          orderEntryPulloutTab: typeof existing.orderEntryPulloutTab === 'boolean' ? existing.orderEntryPulloutTab : Boolean(def.orderEntryPulloutTab),
+          hypernovaVisuals: { ...normalizedVisuals }
+        } : {})
       });
       seenIds.add(def.id);
     }
@@ -2984,6 +2990,9 @@
       }
       if (typeof syncActiveDrawingBarVisibility === 'function') {
         syncActiveDrawingBarVisibility();
+      }
+      if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
+        applyHypernovaWorkspacePanelsLayout();
       }
     } catch (e) {}
 
@@ -6683,6 +6692,9 @@
 
   function syncHypernovaPositionsToMainWorld(force = false) {
     if (!isTopWindow || !isChartVisualsHost()) return;
+    if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
+      applyHypernovaWorkspacePanelsLayout();
+    }
     hypernovaSyncTickCount++;
     const activeAccount = getActiveTradingAccountIdentity();
     const accountChanged = Boolean(lastSyncedTradingAccountId && activeAccount.accountId !== lastSyncedTradingAccountId);
@@ -7470,8 +7482,254 @@
     } catch (e) {}
   }
 
+  // -------------------------------------------------------------
+  // Hypernova Workspace Panels: Order Book Toggle & Order Entry Pull-Out Drawer
+  // -------------------------------------------------------------
+  const HN_ORDER_DRAWER_TAB_ID = 'vest-hn-order-drawer-tab';
+  const HN_ORDER_DRAWER_OPEN_LS_KEY = '__trading_cortex_hn_order_drawer_open__';
+  const HN_ORDER_TAB_Y_LS_KEY = '__trading_cortex_hn_order_tab_y__';
+  let hypernovaOrderDrawerOpen = false;
+  let hypernovaOrderDrawerStateLoaded = false;
+  let hypernovaOrderTabYRatio = 0.48;
+  let hypernovaWorkspaceLayoutHooksInstalled = false;
+  let hypernovaWorkspaceRafId = 0;
+  let lastHypernovaHideOrderBookState = null;
+  let lastHypernovaDrawerEnabledState = null;
+
+  function loadHypernovaOrderDrawerState() {
+    if (hypernovaOrderDrawerStateLoaded) return;
+    hypernovaOrderDrawerStateLoaded = true;
+    try {
+      hypernovaOrderDrawerOpen = window.localStorage.getItem(HN_ORDER_DRAWER_OPEN_LS_KEY) === '1';
+      const savedY = Number(window.localStorage.getItem(HN_ORDER_TAB_Y_LS_KEY));
+      if (Number.isFinite(savedY) && savedY >= 0.12 && savedY <= 0.88) {
+        hypernovaOrderTabYRatio = savedY;
+      }
+    } catch (e) {}
+  }
+
+  function triggerHypernovaChartLayoutResize() {
+    const fire = () => {
+      try {
+        window.dispatchEvent(new Event('resize'));
+      } catch (e) {}
+    };
+    fire();
+    setTimeout(fire, 70);
+    setTimeout(fire, 270);
+  }
+
+  function syncHypernovaOrderDrawerBounds() {
+    if (typeof document === 'undefined' || !document.documentElement) return false;
+    const tradeGrid = document.querySelector('.trade-page .trade-grid');
+    const rightCol = document.querySelector('.trade-page .trade-right-column');
+    if (!tradeGrid || !rightCol) return false;
+    const gridRect = typeof tradeGrid.getBoundingClientRect === 'function' ? tradeGrid.getBoundingClientRect() : null;
+    if (!gridRect || gridRect.height < 120 || gridRect.width < 300) return false;
+
+    const topPx = Math.max(0, Math.round(gridRect.top));
+    const bottomPx = Math.max(0, Math.round(Math.max(0, window.innerHeight - gridRect.bottom)));
+    const drawerW = 316;
+    const root = document.documentElement;
+    root.style.setProperty('--vest-hn-drawer-top', `${topPx}px`);
+    root.style.setProperty('--vest-hn-drawer-bottom', `${bottomPx}px`);
+    root.style.setProperty('--vest-hn-drawer-width', `${drawerW}px`);
+
+    const tabBtn = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
+    if (tabBtn && !tabBtn.classList.contains('is-dragging')) {
+      const minTop = topPx + 66;
+      const maxTop = Math.max(minTop, Math.round(gridRect.bottom - 66));
+      const targetTop = Math.round(Math.max(minTop, Math.min(maxTop, gridRect.top + gridRect.height * hypernovaOrderTabYRatio)));
+      tabBtn.style.top = `${targetTop}px`;
+    }
+    return true;
+  }
+
+  function setHypernovaOrderDrawerOpen(nextOpen, persist = true) {
+    loadHypernovaOrderDrawerState();
+    hypernovaOrderDrawerOpen = Boolean(nextOpen);
+    if (persist) {
+      try {
+        window.localStorage.setItem(HN_ORDER_DRAWER_OPEN_LS_KEY, hypernovaOrderDrawerOpen ? '1' : '0');
+      } catch (e) {}
+    }
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.classList.toggle('vest-hn-order-drawer-open', hypernovaOrderDrawerOpen);
+    }
+    const tabBtn = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
+    if (tabBtn) {
+      tabBtn.setAttribute('aria-expanded', hypernovaOrderDrawerOpen ? 'true' : 'false');
+      tabBtn.classList.toggle('is-open', hypernovaOrderDrawerOpen);
+      tabBtn.title = hypernovaOrderDrawerOpen
+        ? 'Close Order Entry (drag vertically to reposition tab)'
+        : 'Open Order Entry (drag vertically to reposition tab)';
+      const chev = tabBtn.querySelector('.vest-hn-od-chevron');
+      if (chev) chev.textContent = hypernovaOrderDrawerOpen ? '›' : '‹';
+    }
+  }
+
+  function ensureHypernovaOrderDrawerTab() {
+    if (!document.body) return null;
+    let tabBtn = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
+    if (!tabBtn) {
+      tabBtn = document.createElement('button');
+      tabBtn.type = 'button';
+      tabBtn.id = HN_ORDER_DRAWER_TAB_ID;
+      tabBtn.className = 'vest-hn-order-drawer-tab';
+      tabBtn.setAttribute('aria-label', 'Toggle Order Entry panel');
+      tabBtn.innerHTML = `
+        <span class="vest-hn-od-dot"></span>
+        <span class="vest-hn-od-chevron">‹</span>
+        <span class="vest-hn-od-label">ORDER</span>
+      `;
+      tabBtn.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        ev.stopPropagation();
+        const startY = ev.clientY;
+        const startRect = tabBtn.getBoundingClientRect();
+        const startCenterY = startRect.top + startRect.height / 2;
+        let moved = false;
+        const pid = ev.pointerId;
+        try {
+          if (typeof tabBtn.setPointerCapture === 'function' && pid !== undefined) {
+            tabBtn.setPointerCapture(pid);
+          }
+        } catch (e) {}
+
+        const onMove = (mv) => {
+          const dy = mv.clientY - startY;
+          if (!moved && Math.abs(dy) >= 6) {
+            moved = true;
+            tabBtn.classList.add('is-dragging');
+          }
+          if (!moved) return;
+          const tradeGrid = document.querySelector('.trade-page .trade-grid');
+          const gRect = tradeGrid && typeof tradeGrid.getBoundingClientRect === 'function'
+            ? tradeGrid.getBoundingClientRect()
+            : { top: 48, bottom: window.innerHeight - 36, height: Math.max(200, window.innerHeight - 84) };
+          const minTop = Math.round(gRect.top + 66);
+          const maxTop = Math.max(minTop, Math.round(gRect.bottom - 66));
+          const nextTop = Math.round(Math.max(minTop, Math.min(maxTop, startCenterY + dy)));
+          tabBtn.style.top = `${nextTop}px`;
+          if (gRect.height > 120) {
+            hypernovaOrderTabYRatio = Math.max(0.12, Math.min(0.88, (nextTop - gRect.top) / gRect.height));
+          }
+        };
+
+        const cleanup = () => {
+          window.removeEventListener('pointermove', onMove, true);
+          window.removeEventListener('pointerup', onUp, true);
+          window.removeEventListener('pointercancel', onCancel, true);
+          tabBtn.classList.remove('is-dragging');
+          try {
+            if (typeof tabBtn.releasePointerCapture === 'function' && pid !== undefined) {
+              tabBtn.releasePointerCapture(pid);
+            }
+          } catch (e) {}
+        };
+
+        const onUp = (upEv) => {
+          cleanup();
+          if (moved) {
+            try {
+              window.localStorage.setItem(HN_ORDER_TAB_Y_LS_KEY, hypernovaOrderTabYRatio.toFixed(4));
+            } catch (e) {}
+            upEv.preventDefault();
+            return;
+          }
+          setHypernovaOrderDrawerOpen(!hypernovaOrderDrawerOpen);
+        };
+
+        const onCancel = () => cleanup();
+
+        window.addEventListener('pointermove', onMove, true);
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onCancel, true);
+      });
+      document.body.appendChild(tabBtn);
+    }
+    return tabBtn;
+  }
+
+  function installHypernovaWorkspaceLayoutHooks() {
+    if (hypernovaWorkspaceLayoutHooksInstalled || !isTopWindow) return;
+    hypernovaWorkspaceLayoutHooksInstalled = true;
+    window.addEventListener('resize', () => {
+      if (hypernovaWorkspaceRafId) return;
+      hypernovaWorkspaceRafId = requestAnimationFrame(() => {
+        hypernovaWorkspaceRafId = 0;
+        applyHypernovaWorkspacePanelsLayout();
+      });
+    }, { passive: true });
+    document.addEventListener('keydown', (ev) => {
+      if (!ev || ev.key !== 'Escape') return;
+      if (!hypernovaOrderDrawerOpen) return;
+      if (!document.documentElement.classList.contains('vest-hn-order-drawer-enabled')) return;
+      // Never hijack Escape when a modal, dropdown popover, or Cortex settings dialog is open
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], #vest-studio-settings-dialog, #vest-template-manager-dialog')) {
+        return;
+      }
+      setHypernovaOrderDrawerOpen(false);
+    });
+  }
+
+  function applyHypernovaWorkspacePanelsLayout() {
+    if (!isTopWindow || typeof document === 'undefined' || !document.documentElement) return;
+    const hostFirmId = typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null;
+    const activeFirm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
+    const isHypernovaHost = hostFirmId === 'hypernova' || (activeFirm && activeFirm.id === 'hypernova');
+    const root = document.documentElement;
+
+    if (!isHypernovaHost || !activeFirm || !activeFirm.enabled) {
+      const wasActive = root.classList.contains('vest-hn-hide-orderbook') || root.classList.contains('vest-hn-order-drawer-enabled');
+      root.classList.remove('vest-hn-hide-orderbook', 'vest-hn-order-drawer-enabled', 'vest-hn-order-drawer-open');
+      root.style.removeProperty('--vest-hn-drawer-top');
+      root.style.removeProperty('--vest-hn-drawer-bottom');
+      root.style.removeProperty('--vest-hn-drawer-width');
+      const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
+      if (existingTab) existingTab.remove();
+      lastHypernovaHideOrderBookState = false;
+      lastHypernovaDrawerEnabledState = false;
+      if (wasActive) triggerHypernovaChartLayoutResize();
+      return;
+    }
+
+    loadHypernovaOrderDrawerState();
+    installHypernovaWorkspaceLayoutHooks();
+
+    const hideOrderBook = activeFirm.showOrderBookColumn === false;
+    const wantOrderDrawer = Boolean(activeFirm.orderEntryPulloutTab);
+
+    root.classList.toggle('vest-hn-hide-orderbook', hideOrderBook);
+
+    const hasDesktopTradeGrid = syncHypernovaOrderDrawerBounds();
+    const drawerEnabled = Boolean(wantOrderDrawer && hasDesktopTradeGrid);
+    root.classList.toggle('vest-hn-order-drawer-enabled', drawerEnabled);
+
+    if (drawerEnabled) {
+      ensureHypernovaOrderDrawerTab();
+      syncHypernovaOrderDrawerBounds();
+      setHypernovaOrderDrawerOpen(hypernovaOrderDrawerOpen, false);
+    } else {
+      root.classList.remove('vest-hn-order-drawer-open');
+      const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
+      if (existingTab) existingTab.remove();
+    }
+
+    const hideChanged = lastHypernovaHideOrderBookState !== null && lastHypernovaHideOrderBookState !== hideOrderBook;
+    const drawerChanged = lastHypernovaDrawerEnabledState !== null && lastHypernovaDrawerEnabledState !== drawerEnabled;
+    lastHypernovaHideOrderBookState = hideOrderBook;
+    lastHypernovaDrawerEnabledState = drawerEnabled;
+    if (hideChanged || drawerChanged) {
+      triggerHypernovaChartLayoutResize();
+    }
+  }
+
   function ensureCortexTopBar() {
     if (!document.body) return null;
+    if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
+      applyHypernovaWorkspacePanelsLayout();
+    }
     const activeFirm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
     if (activeFirm && !activeFirm.enabled) {
       const existingBar = document.getElementById(CORTEX_TOP_BAR_ID);
@@ -9909,6 +10167,9 @@
         perpFirms: settings.perpFirms
       });
       renderStudioHeaderPill();
+      if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
+        applyHypernovaWorkspacePanelsLayout();
+      }
       if (typeof renderChartNewsBox === 'function') {
         renderChartNewsBox();
       }
@@ -10008,6 +10269,42 @@
         const supportsChartVisuals = CHART_VISUALS_SUPPORTED_FIRM_IDS.includes(firm.id);
         const hnVis = supportsChartVisuals ? normalizeHypernovaVisualsConfig(firm.chartVisuals || firm.hypernovaVisuals) : null;
         const venueVisualsName = firm.name || 'Exchange';
+        const hypernovaWorkspacePanelsHtml = firm.id === 'hypernova' ? `
+            <!-- Hypernova Workspace Panels (Order Book & Order Entry Pull-Out Drawer) -->
+            <div class="vest-ed-section" style="padding:14px 16px; background:linear-gradient(145deg, rgba(16,185,129,0.08), rgba(15,23,42,0.58)); border:1px solid rgba(52,211,153,0.3); border-radius:10px; margin-bottom:12px;">
+              <div style="margin-bottom:10px;">
+                <div style="font-size:11.5px; font-weight:800; color:#34d399; text-transform:uppercase; letter-spacing:0.65px;">
+                  Hypernova Workspace Panels (Order Book &amp; Order Entry)
+                </div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">
+                  Reclaim chart width on Hypernova desktop by toggling the Order Book / Trades column or turning the right Order Entry window into an always-accessible right-edge pull-out tab.
+                </div>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
+                  <div style="max-width:80%;">
+                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Show Order Book &amp; Trades Column</div>
+                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows or hides the left Order Book / Trades column next to Order Entry. Turn OFF to expand the chart by ~300px.</div>
+                  </div>
+                  <label class="vest-tvs-switch" title="Enable or disable the Order Book & Trades column on Hypernova">
+                    <input type="checkbox" id="vest-pf-hn-show-orderbook" ${firm.showOrderBookColumn !== false ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
+                  <div style="max-width:80%;">
+                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Order Entry Right-Edge Pull-Out Tab</div>
+                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Turns the right Order Entry window into a slide-out drawer with a protruding <strong>ORDER</strong> tab on the right edge—click anytime to open or close (drag vertically to move the tab).</div>
+                  </div>
+                  <label class="vest-tvs-switch" title="Turn the Hypernova Order Entry column into a right-edge pull-out tab">
+                    <input type="checkbox" id="vest-pf-hn-order-entry-pullout" ${firm.orderEntryPulloutTab ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+        ` : '';
         const hypernovaVisualsHtml = hnVis ? `
             <!-- Chart Visuals & Trade Controls (${escapeHtml(venueVisualsName)}) -->
             <div class="vest-ed-section" style="padding:14px 16px; background:linear-gradient(145deg, rgba(14,165,233,0.08), rgba(15,23,42,0.55)); border:1px solid rgba(56,189,248,0.28); border-radius:10px; margin-bottom:12px;">
@@ -10572,6 +10869,7 @@
               </div>
             </div>
 
+            ${hypernovaWorkspacePanelsHtml}
             ${hypernovaVisualsHtml}
 
             <!-- Section 1: Firm Identification & URL Routing -->
@@ -13532,6 +13830,10 @@
       if (managePositionsEl) firm.managePositionsPanel = Boolean(managePositionsEl.checked);
       const enableTimeframesEl = overlay.querySelector('#vest-pf-input-enable-timeframes');
       if (enableTimeframesEl) firm.enableTimeframeFavorites = Boolean(enableTimeframesEl.checked);
+      const hnShowOrderBookEl = overlay.querySelector('#vest-pf-hn-show-orderbook');
+      if (hnShowOrderBookEl) firm.showOrderBookColumn = Boolean(hnShowOrderBookEl.checked);
+      const hnOrderEntryPulloutEl = overlay.querySelector('#vest-pf-hn-order-entry-pullout');
+      if (hnOrderEntryPulloutEl) firm.orderEntryPulloutTab = Boolean(hnOrderEntryPulloutEl.checked);
       if (notesEl) firm.notes = notesEl.value.trim();
 
       if (CHART_VISUALS_SUPPORTED_FIRM_IDS.includes(firm.id)) {

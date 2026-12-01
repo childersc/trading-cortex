@@ -1,6 +1,19 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.175`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.176`) are documented in this file.
+
+---
+
+## [v1.1.176] — 2026-12-01
+
+### ✨ Hypernova Workspace Panels: Order Book Column Toggle & Order Entry Right-Edge Pull-Out Tab
+- **Hypernova Site Settings (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Added a dedicated **Hypernova Workspace Panels (Order Book & Order Entry)** card right inside **Perp Firms → Hypernova** with two live toggles:
+    1. **Show Order Book & Trades Column** (`showOrderBookColumn`, default ON): Turn OFF to cleanly hide `.trade-book` (`[data-testid="trade-book"]`) via `html.vest-hn-hide-orderbook`, immediately expanding Hypernova's chart across the reclaimed `~308px` width and staying hidden across reloads/market switches.
+    2. **Order Entry Pull-Out Drawer Tab** (`orderEntryPulloutTab`, default OFF): Turns Hypernova's right Order Entry column (`.trade-right-column`) into a smooth GPU-accelerated slide-out drawer aligned cleanly between the top bar and bottom ticker strip (`--vest-hn-drawer-top` / `--vest-hn-drawer-bottom`, `z-index: 44` so Hypernova's Radix leverage/margin/PRO dropdowns always pop cleanly on top), while expanding `.trade-grid` to `1fr` across the full viewport width.
+  - Added a sleek protruding right-edge **`ORDER`** tab (`#vest-hn-order-drawer-tab`, `z-index: 45`) that slides smoothly in lockstep with the drawer (`‹` to open, `›` to close), supports vertical dragging along the right edge (persisted in `localStorage`), closes on `Escape` when no modal/menu is open, keeps `.trade-right-column` mounted & readable so Breach Price / Order Ticket scrapers work even while collapsed, and automatically disables on mobile/non-trade routes or when Cortex is disabled on Hypernova.
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added Section 17 VM & structural tests covering `showOrderBookColumn` & `orderEntryPulloutTab` defaults, Order Book hiding, `.trade-grid` alignment, protruding `ORDER` tab open/close click cycle, `localStorage` persistence, mobile auto-disable, and clean full restoration.
 
 ---
 

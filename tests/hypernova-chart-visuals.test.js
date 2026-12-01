@@ -1822,6 +1822,160 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(guardedPos.side, 'short');
       assert.strictEqual(guardedPos.tpPrice, null);
       console.log('✓ Cross-asset Pair Trade isolation (HYPE/SKY Pair vs HYPE/USD) & >15% entry sanity guard verified');
+
+      // 17. Hypernova Workspace Panels: Order Book Column Toggle & Right-Edge Order Entry Pull-Out Tab
+      const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'content', 'template-bar.css'), 'utf8');
+      const wsBlock = extractBlock(
+        isolatedSrc,
+        'const HN_ORDER_DRAWER_TAB_ID =',
+        'function ensureCortexTopBar()'
+      );
+      const wsClasses = new Set();
+      const wsStyles = {};
+      const wsStorage = {};
+      let resizeCount = 0;
+      let hasGrid = true;
+      let mountedTab = null;
+      let activeFirmMock = { id: 'hypernova', enabled: true, showOrderBookColumn: true, orderEntryPulloutTab: false };
+      const chevronNode = { textContent: '‹' };
+      const makeMockTab = () => {
+        const listeners = {};
+        const tabClasses = new Set();
+        const attrs = {};
+        const el = {
+          id: '',
+          type: '',
+          className: '',
+          style: {},
+          title: '',
+          innerHTML: '',
+          classList: {
+            add: (c) => tabClasses.add(c),
+            remove: (c) => tabClasses.delete(c),
+            toggle: (c, f) => { if (f === undefined ? !tabClasses.has(c) : Boolean(f)) tabClasses.add(c); else tabClasses.delete(c); },
+            contains: (c) => tabClasses.has(c)
+          },
+          setAttribute: (k, v) => { attrs[k] = String(v); },
+          getAttribute: (k) => attrs[k],
+          querySelector: (sel) => (sel === '.vest-hn-od-chevron' ? chevronNode : null),
+          getBoundingClientRect: () => ({ top: 400, bottom: 508, left: 1592, right: 1620, width: 28, height: 108 }),
+          addEventListener: (ev, fn) => { listeners[ev] = fn; },
+          remove: () => { if (mountedTab === el) mountedTab = null; },
+          _listeners: listeners,
+          _attrs: attrs
+        };
+        return el;
+      };
+      const wsWinListeners = {};
+      const wsCtx = {
+        isTopWindow: true,
+        Event: function (t) { this.type = t; },
+        setTimeout: (fn) => { return 1; },
+        requestAnimationFrame: (fn) => { fn(); return 1; },
+        getChartVisualsHostFirmId: () => 'hypernova',
+        getActivePerpFirm: () => activeFirmMock,
+        window: {
+          innerHeight: 1000,
+          innerWidth: 1620,
+          localStorage: {
+            getItem: (k) => (k in wsStorage ? wsStorage[k] : null),
+            setItem: (k, v) => { wsStorage[k] = String(v); }
+          },
+          dispatchEvent: (ev) => { if (ev && ev.type === 'resize') resizeCount++; },
+          addEventListener: (ev, fn) => { wsWinListeners[ev] = fn; },
+          removeEventListener: (ev) => { delete wsWinListeners[ev]; }
+        },
+        document: {
+          documentElement: {
+            classList: {
+              toggle: (c, f) => { if (f === undefined ? !wsClasses.has(c) : Boolean(f)) wsClasses.add(c); else wsClasses.delete(c); },
+              remove: (...cs) => cs.forEach(c => wsClasses.delete(c)),
+              contains: (c) => wsClasses.has(c)
+            },
+            style: {
+              setProperty: (k, v) => { wsStyles[k] = v; },
+              removeProperty: (k) => { delete wsStyles[k]; }
+            }
+          },
+          body: {
+            appendChild: (el) => { mountedTab = el; return el; }
+          },
+          getElementById: (id) => (mountedTab && mountedTab.id === id ? mountedTab : null),
+          createElement: () => makeMockTab(),
+          querySelector: (sel) => {
+            if (!hasGrid) return null;
+            if (sel === '.trade-page .trade-grid') {
+              return { getBoundingClientRect: () => ({ top: 46, bottom: 966, width: 1550, height: 920 }) };
+            }
+            if (sel === '.trade-page .trade-right-column') {
+              return { getBoundingClientRect: () => ({ top: 46, bottom: 966, width: 300, height: 920 }) };
+            }
+            return null;
+          },
+          addEventListener: () => {}
+        }
+      };
+      vm.runInNewContext(
+        `${wsBlock}
+         this.applyHypernovaWorkspacePanelsLayout = applyHypernovaWorkspacePanelsLayout;
+         this.setHypernovaOrderDrawerOpen = setHypernovaOrderDrawerOpen;`,
+        wsCtx
+      );
+
+      // Default state: Order Book visible, Order Entry docked (no drawer tab)
+      wsCtx.applyHypernovaWorkspacePanelsLayout();
+      assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), false);
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), false);
+      assert.strictEqual(mountedTab, null);
+
+      // Disable Order Book column + Enable Order Entry Pull-Out Tab
+      activeFirmMock = { id: 'hypernova', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true };
+      wsCtx.applyHypernovaWorkspacePanelsLayout();
+      assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), true, 'Disabling Order Book must add vest-hn-hide-orderbook');
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), true, 'Enabling pull-out tab must add vest-hn-order-drawer-enabled');
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), false, 'Order Entry drawer must start collapsed with tab sitting out');
+      assert.ok(mountedTab && mountedTab.id === 'vest-hn-order-drawer-tab', 'Must mount right-edge ORDER pull-out tab');
+      assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '46px', 'Must align drawer top to .trade-grid top');
+      assert.strictEqual(wsStyles['--vest-hn-drawer-bottom'], '34px', 'Must align drawer bottom above bottom ticker strip');
+      assert.ok(resizeCount >= 1, 'Toggling Order Book / Order Entry layout must trigger chart resize');
+
+      // Click the tab (pointerdown + pointerup < 6px) -> opens drawer; click again -> closes drawer
+      mountedTab._listeners.pointerdown({ button: 0, pointerType: 'mouse', clientY: 450, stopPropagation: () => {} });
+      wsWinListeners.pointerup({ preventDefault: () => {} });
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), true, 'Clicking ORDER tab must open Order Entry drawer');
+      assert.strictEqual(chevronNode.textContent, '›', 'Open drawer tab chevron must flip to ›');
+      assert.strictEqual(mountedTab._attrs['aria-expanded'], 'true');
+      assert.strictEqual(wsStorage.__trading_cortex_hn_order_drawer_open__, '1');
+
+      mountedTab._listeners.pointerdown({ button: 0, pointerType: 'mouse', clientY: 450, stopPropagation: () => {} });
+      wsWinListeners.pointerup({ preventDefault: () => {} });
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), false, 'Clicking ORDER tab again must close Order Entry drawer');
+      assert.strictEqual(chevronNode.textContent, '‹');
+      assert.strictEqual(wsStorage.__trading_cortex_hn_order_drawer_open__, '0');
+
+      // Mobile / non-trade page (no .trade-page .trade-grid) must auto-hide desktop pull-out tab
+      hasGrid = false;
+      wsCtx.applyHypernovaWorkspacePanelsLayout();
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), false, 'Desktop drawer must auto-disable when .trade-grid is absent (mobile/home)');
+      assert.strictEqual(mountedTab, null, 'Desktop ORDER tab must unmount on mobile/home');
+
+      // Disabling Cortex on Hypernova restores all native columns cleanly
+      hasGrid = true;
+      activeFirmMock = { id: 'hypernova', enabled: false, showOrderBookColumn: false, orderEntryPulloutTab: true };
+      wsCtx.applyHypernovaWorkspacePanelsLayout();
+      assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), false);
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), false);
+      assert.strictEqual(mountedTab, null);
+
+      // Structural UI & CSS checks (including keeping .trade-right-column innerText readable without visibility: hidden)
+      assert.strictEqual(isolatedSrc.includes('showOrderBookColumn: true'), true, 'Hypernova firm defaults must include showOrderBookColumn: true');
+      assert.strictEqual(isolatedSrc.includes('orderEntryPulloutTab: false'), true, 'Hypernova firm defaults must include orderEntryPulloutTab: false');
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-orderbook"'), true, 'Hypernova site settings must expose Show Order Book toggle');
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-order-entry-pullout"'), true, 'Hypernova site settings must expose Order Entry Pull-Out Tab toggle');
+      assert.strictEqual(cssSrc.includes('html.vest-hn-hide-orderbook .trade-page .trade-book'), true, 'CSS must cleanly hide Hypernova .trade-book column');
+      assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled .trade-page .trade-right-column'), true, 'CSS must style Hypernova .trade-right-column as slide-out drawer');
+      assert.strictEqual(cssSrc.includes('#vest-hn-order-drawer-tab.vest-hn-order-drawer-tab'), true, 'CSS must style protruding right-edge ORDER tab');
+      console.log('✓ Hypernova Workspace Panels (Order Book column toggle + Order Entry pull-out drawer tab) verified');
       console.log('All Hypernova Chart Visuals tests passed!');
     });
   }).catch(err => {
