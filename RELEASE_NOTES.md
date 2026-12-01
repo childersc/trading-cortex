@@ -1,3 +1,14 @@
+Trading Cortex v1.1.177 — Top-Bar Account PnL / Daily Floor / Target Left, Ticker & TV Bar Toggles + Full MFP & Vest Rollout
+
+- **Hypernova Top Symbol Bar Account Stats (`v1.1.177`)**: Placed cleanly after a copied native divider right past `Funding / Countdown` (individually toggleable in Hypernova site settings, live even when Order Entry is tucked away):
+  - **Active Account PnL**: Overall account PnL (+ Today / Open sub-readout).
+  - **Daily Loss Floor**: Exact daily equity floor not to hit today + remaining dollar cushion left.
+  - **Profit Target Remaining**: Exact dollar amount remaining until your assessment profit target is reached.
+- **Bottom Market Ticker Bar & TradingView Bottom Bar Toggles (`v1.1.177`)**:
+  - Toggle the scrolling **Bottom Market Ticker Bar** on/off in **Hypernova** and **Vest Markets** settings.
+  - Toggle TradingView's bottom **`5y / 1d / UTC / % log auto`** toolbar on/off across **Hypernova**, **My Funded Perps**, and **Vest Markets** (reclaiming the full `39px` chart height cleanly).
+- **Order Book Hide & Order Entry Pull-Out Tab Everywhere (`v1.1.177`)**: Rolled out the exact same **Show Order Book & Trades Column** toggle and **Order Entry Right-Edge Pull-Out Tab (`ORDER`)** to **My Funded Perps** and **Vest Markets** (plus live **Account PnL** in Vest's top symbol bar).
+
 Trading Cortex v1.1.176 — Hypernova Order Book Column Toggle & Order Entry Right-Edge Pull-Out Tab
 
 - **Hypernova Workspace Panels (`v1.1.176`)**: Added two new controls inside **Perp Firms → Hypernova** site settings:

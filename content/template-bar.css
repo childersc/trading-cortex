@@ -5418,36 +5418,79 @@ body.vest-mobile-top-dock-active .vest-tvs-resize-handle {
 }
 
 /* ============================================================= */
-/* Hypernova Workspace Panels: Order Book Toggle & Order Drawer  */
+/* Multi-Venue Workspace Panels: Order Book, Order Drawer & Bars */
+/* (Hypernova, My Funded Perps, Vest Markets)                    */
 /* ============================================================= */
 
+/* 1. Hide Order Book / Trades Column across Hypernova, MFP & Vest */
 html.vest-hn-hide-orderbook .trade-page .trade-book,
-html.vest-hn-hide-orderbook .trade-page [data-testid="trade-book"] {
+html.vest-hn-hide-orderbook .trade-page [data-testid="trade-book"],
+html.vest-hn-hide-orderbook [data-testid="book"],
+html.vest-hn-hide-orderbook #book,
+html.vest-hn-hide-orderbook .vest-cortex-ob-panel,
+html.vest-hn-hide-orderbook .vest-cortex-ob-splitter {
   display: none !important;
   width: 0 !important;
   min-width: 0 !important;
+  flex: 0 0 0px !important;
   margin: 0 !important;
   padding: 0 !important;
   opacity: 0 !important;
   pointer-events: none !important;
 }
 
+html.vest-hn-hide-orderbook [data-testid="chart"],
+html.vest-hn-hide-orderbook #chart {
+  flex: 1 1 100% !important;
+  max-width: 100% !important;
+}
+
+/* 2. Hide Bottom Market Ticker Strip (Hypernova & Vest Markets) */
+html.vest-hn-hide-bottom-ticker .trade-page .bottom-bar,
+html.vest-hn-hide-bottom-ticker .trade-page [data-testid="price-ticker"],
+html.vest-hn-hide-bottom-ticker .vest-cortex-bottom-ticker {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+
+/* 3. Right-Edge Pull-Out Order Entry Drawer (Hypernova, MFP & Vest) */
 html.vest-hn-order-drawer-enabled .trade-page .trade-grid {
   grid-template-columns: minmax(0, 1fr) !important;
   column-gap: 0 !important;
 }
 
-html.vest-hn-order-drawer-enabled .trade-page .trade-right-column {
+html.vest-hn-order-drawer-enabled .vest-cortex-oe-splitter {
+  display: none !important;
+  width: 0 !important;
+  flex: 0 0 0px !important;
+}
+
+html.vest-hn-order-drawer-enabled [data-testid="market"],
+html.vest-hn-order-drawer-enabled #market {
+  flex: 1 1 100% !important;
+  max-width: 100% !important;
+}
+
+html.vest-hn-order-drawer-enabled .trade-page .trade-right-column,
+html.vest-hn-order-drawer-enabled [data-testid="rail-right"],
+html.vest-hn-order-drawer-enabled #rail-right,
+html.vest-hn-order-drawer-enabled .vest-cortex-oe-drawer {
   position: fixed !important;
   top: var(--vest-hn-drawer-top, 46px) !important;
   bottom: var(--vest-hn-drawer-bottom, 34px) !important;
   right: 0 !important;
-  width: var(--vest-hn-drawer-width, 316px) !important;
-  max-width: min(92vw, 340px) !important;
+  left: auto !important;
+  width: var(--vest-hn-drawer-width, 320px) !important;
+  max-width: min(92vw, 348px) !important;
   height: auto !important;
+  min-height: 0 !important;
   margin: 0 !important;
   z-index: 44 !important;
-  background-color: #10131a !important;
+  background-color: var(--vest-hn-drawer-bg, #10131a) !important;
   background-image: linear-gradient(180deg, rgba(16, 20, 29, 0.99), rgba(11, 14, 20, 0.99)) !important;
   border-left: 1px solid rgba(56, 189, 248, 0.42) !important;
   border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
@@ -5462,11 +5505,67 @@ html.vest-hn-order-drawer-enabled .trade-page .trade-right-column {
   overscroll-behavior: contain !important;
 }
 
-html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .trade-page .trade-right-column {
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .trade-page .trade-right-column,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-testid="rail-right"],
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #rail-right,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .vest-cortex-oe-drawer {
   transform: translateX(0) !important;
   opacity: 1 !important;
   pointer-events: auto !important;
   box-shadow: -14px 0 38px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(56, 189, 248, 0.16) !important;
+}
+
+/* 4. Top Symbol Bar Injected Account Metrics (Hypernova & Vest) */
+.vest-hn-topbar-val-sub {
+  font-size: 11px;
+  font-weight: 500;
+  color: #94a3b8;
+  margin-left: 4px;
+}
+
+.vest-hn-topbar-tone-pos {
+  color: var(--positive, #4ec363) !important;
+}
+
+.vest-hn-topbar-tone-neg {
+  color: var(--negative, #ef3c42) !important;
+}
+
+.vest-hn-topbar-tone-warn {
+  color: #fbbf24 !important;
+}
+
+.vest-hn-topbar-tone-neutral {
+  color: var(--foreground, #f8fafc) !important;
+}
+
+.vest-vm-topbar-divider {
+  width: 1px;
+  height: 28px;
+  background-color: rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+
+.vest-vm-topbar-metric {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: fit-content;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.vest-vm-topbar-metric-label {
+  font-size: 11px;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.vest-vm-topbar-metric-value {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
 }
 
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab {

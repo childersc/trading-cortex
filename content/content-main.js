@@ -5371,6 +5371,9 @@
         } else {
           enhanceTimeframeFavoritesBar();
         }
+        if (typeof syncTradingViewBottomBarMainWorld === 'function') {
+          syncTradingViewBottomBarMainWorld();
+        }
         restoreGlobalDrawings();
 
         const activeTpl = getActiveTemplate();
@@ -9832,6 +9835,82 @@
 
   function isHypernovaMainWorldHost() {
     return Boolean(getChartVisualsMainWorldFirmId());
+  }
+
+  function getWorkspacePanelsMainWorldFirmId() {
+    const checkStr = (s) => {
+      const low = String(s || '').toLowerCase();
+      if (!low) return null;
+      if (low.includes('hypernova')) return 'hypernova';
+      if (low.includes('myfundedperpetuals') || low.includes('myfundedperps')) return 'myfundedperpetuals';
+      if (low.includes('vestmarkets')) return 'vestmarkets';
+      return null;
+    };
+    try {
+      const topMatch = checkStr(window.top && window.top.location && window.top.location.hostname);
+      if (topMatch) return topMatch;
+    } catch (e) {}
+    try {
+      const selfHostMatch = checkStr(window.location && window.location.hostname);
+      if (selfHostMatch) return selfHostMatch;
+      const selfHrefMatch = checkStr(window.location && window.location.href);
+      if (selfHrefMatch) return selfHrefMatch;
+    } catch (e) {}
+    return null;
+  }
+
+  function syncTradingViewBottomBarMainWorld() {
+    if (typeof document === 'undefined' || !document.documentElement) return;
+    const firmId = getWorkspacePanelsMainWorldFirmId();
+    const firms = Array.isArray(currentSettings && currentSettings.perpFirms) ? currentSettings.perpFirms : [];
+    const firm = firmId ? firms.find(f => f && f.id === firmId) : null;
+    const hideBottomBar = Boolean(firm && firm.enabled !== false && firm.showTvBottomBar === false);
+    const docs = [document];
+    try {
+      const frames = document.querySelectorAll('iframe[title="Financial Chart"], iframe[id^="tradingview_"]');
+      frames.forEach(fr => {
+        try {
+          if (fr && fr.contentDocument && !docs.includes(fr.contentDocument)) {
+            docs.push(fr.contentDocument);
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
+    for (const d of docs) {
+      try {
+        if (!d || !d.documentElement) continue;
+        let styleEl = d.getElementById('vest-cortex-tv-bottombar-style');
+        if (!styleEl && d.head) {
+          styleEl = d.createElement('style');
+          styleEl.id = 'vest-cortex-tv-bottombar-style';
+          styleEl.textContent = `
+            html.vest-cortex-hide-tv-bottom-bar .chart-toolbar.chart-controls-bar,
+            html.vest-cortex-hide-tv-bottom-bar .layout__area--bottom {
+              display: none !important;
+              height: 0 !important;
+              min-height: 0 !important;
+              border: none !important;
+              pointer-events: none !important;
+            }
+            html.vest-cortex-hide-tv-bottom-bar .layout__area--center > .chart-container {
+              height: 100% !important;
+            }
+          `;
+          d.head.appendChild(styleEl);
+        }
+        const hadClass = d.documentElement.classList.contains('vest-cortex-hide-tv-bottom-bar');
+        d.documentElement.classList.toggle('vest-cortex-hide-tv-bottom-bar', hideBottomBar);
+        if (hadClass !== hideBottomBar) {
+          const w = d.defaultView || window;
+          const fire = () => {
+            try { if (w && typeof w.dispatchEvent === 'function') w.dispatchEvent(new Event('resize')); } catch (e) {}
+          };
+          fire();
+          setTimeout(fire, 60);
+          setTimeout(fire, 220);
+        }
+      } catch (e) {}
+    }
   }
 
   function getHypernovaVisualsConfig() {

@@ -2061,6 +2061,8 @@
     };
   }
 
+  const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets'];
+
   const DEFAULT_PERP_FIRMS = [
     {
       id: "myfundedperpetuals",
@@ -2078,6 +2080,9 @@
       rememberOrderAmount: true,
       restoreSelectedAccount: false,
       managePositionsPanel: true,
+      showOrderBookColumn: true,
+      orderEntryPulloutTab: false,
+      showTvBottomBar: true,
       defaultLeverage: "5x",
       notes: "Top-bar anchored below primary navbar and above ticker row",
       chartVisuals: { ...DEFAULT_HYPERNOVA_VISUALS }
@@ -2098,6 +2103,11 @@
       rememberOrderAmount: true,
       restoreSelectedAccount: false,
       managePositionsPanel: true,
+      showOrderBookColumn: true,
+      orderEntryPulloutTab: false,
+      showBottomTickerBar: true,
+      showTvBottomBar: true,
+      showTopBarAccountPnl: true,
       defaultLeverage: "10x",
       notes: "Arbitrum perpetual DEX on Vest"
     },
@@ -2139,6 +2149,11 @@
       managePositionsPanel: true,
       showOrderBookColumn: true,
       orderEntryPulloutTab: false,
+      showBottomTickerBar: true,
+      showTvBottomBar: true,
+      showTopBarAccountPnl: true,
+      showTopBarDailyFloor: true,
+      showTopBarProfitTargetRemaining: true,
       defaultLeverage: "10x",
       notes: "Hypernova perpetuals trading terminal (app.hypernova.xyz)",
       chartVisuals: { ...DEFAULT_HYPERNOVA_VISUALS },
@@ -2160,6 +2175,7 @@
     for (const def of DEFAULT_PERP_FIRMS) {
       const existing = existingById.get(def.id) || {};
       const supportsVisuals = CHART_VISUALS_SUPPORTED_FIRM_IDS.includes(def.id);
+      const supportsWorkspacePanels = WORKSPACE_PANELS_SUPPORTED_FIRM_IDS.includes(def.id);
       const normalizedVisuals = supportsVisuals
         ? normalizeHypernovaVisualsConfig(existing.chartVisuals || existing.hypernovaVisuals || def.chartVisuals || def.hypernovaVisuals)
         : null;
@@ -2184,9 +2200,18 @@
         defaultLeverage: String(existing.defaultLeverage || def.defaultLeverage || '10x'),
         notes: String(existing.notes || def.notes || ''),
         ...(supportsVisuals ? { chartVisuals: normalizedVisuals } : {}),
-        ...(def.id === 'hypernova' ? {
+        ...(supportsWorkspacePanels ? {
           showOrderBookColumn: typeof existing.showOrderBookColumn === 'boolean' ? existing.showOrderBookColumn : (def.showOrderBookColumn !== false),
           orderEntryPulloutTab: typeof existing.orderEntryPulloutTab === 'boolean' ? existing.orderEntryPulloutTab : Boolean(def.orderEntryPulloutTab),
+          showTvBottomBar: typeof existing.showTvBottomBar === 'boolean' ? existing.showTvBottomBar : (def.showTvBottomBar !== false)
+        } : {}),
+        ...(def.id === 'hypernova' || def.id === 'vestmarkets' ? {
+          showBottomTickerBar: typeof existing.showBottomTickerBar === 'boolean' ? existing.showBottomTickerBar : (def.showBottomTickerBar !== false),
+          showTopBarAccountPnl: typeof existing.showTopBarAccountPnl === 'boolean' ? existing.showTopBarAccountPnl : (def.showTopBarAccountPnl !== false)
+        } : {}),
+        ...(def.id === 'hypernova' ? {
+          showTopBarDailyFloor: typeof existing.showTopBarDailyFloor === 'boolean' ? existing.showTopBarDailyFloor : (def.showTopBarDailyFloor !== false),
+          showTopBarProfitTargetRemaining: typeof existing.showTopBarProfitTargetRemaining === 'boolean' ? existing.showTopBarProfitTargetRemaining : (def.showTopBarProfitTargetRemaining !== false),
           hypernovaVisuals: { ...normalizedVisuals }
         } : {})
       });
@@ -7483,25 +7508,46 @@
   }
 
   // -------------------------------------------------------------
-  // Hypernova Workspace Panels: Order Book Toggle & Order Entry Pull-Out Drawer
+  // Multi-Venue Workspace Panels, Top-Bar Account Stats & Bars
+  // (Hypernova, My Funded Perps, Vest Markets)
   // -------------------------------------------------------------
   const HN_ORDER_DRAWER_TAB_ID = 'vest-hn-order-drawer-tab';
   const HN_ORDER_DRAWER_OPEN_LS_KEY = '__trading_cortex_hn_order_drawer_open__';
   const HN_ORDER_TAB_Y_LS_KEY = '__trading_cortex_hn_order_tab_y__';
+  const TV_BOTTOM_BAR_STYLE_ID = 'vest-cortex-tv-bottombar-style';
   let hypernovaOrderDrawerOpen = false;
-  let hypernovaOrderDrawerStateLoaded = false;
+  let hypernovaOrderDrawerStateLoadedForFirm = '';
   let hypernovaOrderTabYRatio = 0.48;
   let hypernovaWorkspaceLayoutHooksInstalled = false;
+  let hypernovaWorkspaceSyncInterval = null;
   let hypernovaWorkspaceRafId = 0;
   let lastHypernovaHideOrderBookState = null;
   let lastHypernovaDrawerEnabledState = null;
+  let lastHideBottomTickerState = null;
+  let lastHideTvBottomBarState = null;
+  let activeWorkspaceFirmId = '';
 
-  function loadHypernovaOrderDrawerState() {
-    if (hypernovaOrderDrawerStateLoaded) return;
-    hypernovaOrderDrawerStateLoaded = true;
+  function getWorkspaceOrderDrawerStorageKeys(firmId) {
+    const f = String(firmId || 'hypernova').trim().toLowerCase();
+    if (f === 'hypernova') {
+      return { openKey: HN_ORDER_DRAWER_OPEN_LS_KEY, yKey: HN_ORDER_TAB_Y_LS_KEY };
+    }
+    return {
+      openKey: `__trading_cortex_order_drawer_open__:${f}`,
+      yKey: `__trading_cortex_order_tab_y__:${f}`
+    };
+  }
+
+  function loadHypernovaOrderDrawerState(firmId = 'hypernova') {
+    const f = String(firmId || 'hypernova').trim().toLowerCase();
+    if (hypernovaOrderDrawerStateLoadedForFirm === f) return;
+    hypernovaOrderDrawerStateLoadedForFirm = f;
+    hypernovaOrderDrawerOpen = false;
+    hypernovaOrderTabYRatio = 0.48;
     try {
-      hypernovaOrderDrawerOpen = window.localStorage.getItem(HN_ORDER_DRAWER_OPEN_LS_KEY) === '1';
-      const savedY = Number(window.localStorage.getItem(HN_ORDER_TAB_Y_LS_KEY));
+      const keys = getWorkspaceOrderDrawerStorageKeys(f);
+      hypernovaOrderDrawerOpen = window.localStorage.getItem(keys.openKey) === '1';
+      const savedY = Number(window.localStorage.getItem(keys.yKey));
       if (Number.isFinite(savedY) && savedY >= 0.12 && savedY <= 0.88) {
         hypernovaOrderTabYRatio = savedY;
       }
@@ -7513,27 +7559,137 @@
       try {
         window.dispatchEvent(new Event('resize'));
       } catch (e) {}
+      try {
+        const frames = document.querySelectorAll('iframe[title="Financial Chart"], iframe[id^="tradingview_"]');
+        frames.forEach(fr => {
+          try {
+            if (fr && fr.contentWindow) fr.contentWindow.dispatchEvent(new Event('resize'));
+          } catch (e) {}
+        });
+      } catch (e) {}
     };
     fire();
     setTimeout(fire, 70);
     setTimeout(fire, 270);
   }
 
-  function syncHypernovaOrderDrawerBounds() {
+  function clearVenueWorkspaceDomTags() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    try {
+      document.querySelectorAll('.vest-cortex-ob-panel').forEach(el => el.classList.remove('vest-cortex-ob-panel'));
+      document.querySelectorAll('.vest-cortex-ob-splitter').forEach(el => el.classList.remove('vest-cortex-ob-splitter'));
+      document.querySelectorAll('.vest-cortex-oe-drawer').forEach(el => el.classList.remove('vest-cortex-oe-drawer'));
+      document.querySelectorAll('.vest-cortex-oe-splitter').forEach(el => el.classList.remove('vest-cortex-oe-splitter'));
+      document.querySelectorAll('.vest-cortex-bottom-ticker').forEach(el => el.classList.remove('vest-cortex-bottom-ticker'));
+    } catch (e) {}
+  }
+
+  function resolveVenueWorkspaceDom(firmId) {
+    if (typeof document === 'undefined') return null;
+    if (firmId === 'hypernova') {
+      const workspaceRectEl = document.querySelector('.trade-page .trade-grid');
+      const orderEntryEl = document.querySelector('.trade-page .trade-right-column');
+      const orderBookEl = document.querySelector('.trade-page .trade-book, .trade-page [data-testid="trade-book"]');
+      const bottomTickerEl = document.querySelector('.trade-page .bottom-bar, .trade-page [data-testid="price-ticker"]');
+      return {
+        workspaceRectEl,
+        orderEntryEl,
+        orderEntrySplitterEl: null,
+        orderBookEl,
+        orderBookSplitterEl: null,
+        bottomTickerEl,
+        drawerWidth: 316,
+        drawerBg: '#10131a'
+      };
+    }
+    if (firmId === 'myfundedperpetuals') {
+      const orderEntryEl = document.querySelector('[data-testid="rail-right"], #rail-right');
+      const workspaceRectEl = (orderEntryEl && orderEntryEl.parentElement) || document.querySelector('[data-testid="market"], #market');
+      const orderBookEl = document.querySelector('[data-testid="book"], #book');
+      const orderBookPrev = orderBookEl ? orderBookEl.previousElementSibling : null;
+      const orderBookSplitterEl = (orderBookPrev && orderBookPrev.getAttribute && orderBookPrev.getAttribute('data-slot') === 'resizable-handle')
+        ? orderBookPrev
+        : null;
+      const orderEntryPrev = orderEntryEl ? orderEntryEl.previousElementSibling : null;
+      const orderEntrySplitterEl = (orderEntryPrev && orderEntryPrev.getAttribute && orderEntryPrev.getAttribute('data-slot') === 'resizable-handle')
+        ? orderEntryPrev
+        : null;
+      return {
+        workspaceRectEl,
+        orderEntryEl,
+        orderEntrySplitterEl,
+        orderBookEl,
+        orderBookSplitterEl,
+        bottomTickerEl: null,
+        drawerWidth: 326,
+        drawerBg: '#1d222a'
+      };
+    }
+    if (firmId === 'vestmarkets') {
+      const orderFormEl = document.querySelector('[data-testid="order-form"]');
+      const orderEntryEl = orderFormEl ? orderFormEl.parentElement : null;
+      const workspaceRectEl = (orderEntryEl && orderEntryEl.parentElement) || document.querySelector('[data-testid="trade-chart-activity"], #trade-chart-activity');
+      const bookTabBtn = document.querySelector('[data-testid="activity-tab-order-book"]');
+      const orderBookEl = (bookTabBtn && typeof bookTabBtn.closest === 'function')
+        ? bookTabBtn.closest('[data-slot="card"]')
+        : null;
+      const bookPrev = orderBookEl ? orderBookEl.previousElementSibling : null;
+      const orderBookSplitterEl = (bookPrev && bookPrev.querySelector && bookPrev.querySelector('button') && !bookPrev.querySelector('#tv-chart-container, iframe'))
+        ? bookPrev
+        : null;
+      const footers = typeof document.querySelectorAll === 'function' ? Array.from(document.querySelectorAll('footer')) : [];
+      const bottomTickerEl = footers.find(f => Boolean(f && f.querySelector && f.querySelector('.animate-scroll-banner, a[aria-label*="Platform Status"]'))) || null;
+      return {
+        workspaceRectEl,
+        orderEntryEl,
+        orderEntrySplitterEl: null,
+        orderBookEl,
+        orderBookSplitterEl,
+        bottomTickerEl,
+        drawerWidth: 324,
+        drawerBg: '#141916'
+      };
+    }
+    return null;
+  }
+
+  function applyVenueWorkspaceDomTags(domInfo) {
+    if (!domInfo || typeof document === 'undefined') return;
+    const syncTag = (el, cls) => {
+      try {
+        if (typeof document.querySelectorAll === 'function') {
+          document.querySelectorAll(`.${cls}`).forEach(prev => {
+            if (prev !== el) prev.classList.remove(cls);
+          });
+        }
+        if (el && el.classList) el.classList.add(cls);
+      } catch (e) {}
+    };
+    syncTag(domInfo.orderBookEl, 'vest-cortex-ob-panel');
+    syncTag(domInfo.orderBookSplitterEl, 'vest-cortex-ob-splitter');
+    syncTag(domInfo.orderEntryEl, 'vest-cortex-oe-drawer');
+    syncTag(domInfo.orderEntrySplitterEl, 'vest-cortex-oe-splitter');
+    syncTag(domInfo.bottomTickerEl, 'vest-cortex-bottom-ticker');
+  }
+
+  function syncHypernovaOrderDrawerBounds(firmId = null, domInfoOverride = null) {
     if (typeof document === 'undefined' || !document.documentElement) return false;
-    const tradeGrid = document.querySelector('.trade-page .trade-grid');
-    const rightCol = document.querySelector('.trade-page .trade-right-column');
-    if (!tradeGrid || !rightCol) return false;
-    const gridRect = typeof tradeGrid.getBoundingClientRect === 'function' ? tradeGrid.getBoundingClientRect() : null;
+    const fId = firmId || activeWorkspaceFirmId || 'hypernova';
+    const domInfo = domInfoOverride || resolveVenueWorkspaceDom(fId);
+    if (!domInfo || !domInfo.workspaceRectEl || !domInfo.orderEntryEl) return false;
+    const gridRect = typeof domInfo.workspaceRectEl.getBoundingClientRect === 'function'
+      ? domInfo.workspaceRectEl.getBoundingClientRect()
+      : null;
     if (!gridRect || gridRect.height < 120 || gridRect.width < 300) return false;
 
     const topPx = Math.max(0, Math.round(gridRect.top));
     const bottomPx = Math.max(0, Math.round(Math.max(0, window.innerHeight - gridRect.bottom)));
-    const drawerW = 316;
+    const drawerW = domInfo.drawerWidth || 316;
     const root = document.documentElement;
     root.style.setProperty('--vest-hn-drawer-top', `${topPx}px`);
     root.style.setProperty('--vest-hn-drawer-bottom', `${bottomPx}px`);
     root.style.setProperty('--vest-hn-drawer-width', `${drawerW}px`);
+    root.style.setProperty('--vest-hn-drawer-bg', domInfo.drawerBg || '#10131a');
 
     const tabBtn = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
     if (tabBtn && !tabBtn.classList.contains('is-dragging')) {
@@ -7546,11 +7702,13 @@
   }
 
   function setHypernovaOrderDrawerOpen(nextOpen, persist = true) {
-    loadHypernovaOrderDrawerState();
+    const fId = activeWorkspaceFirmId || 'hypernova';
+    loadHypernovaOrderDrawerState(fId);
     hypernovaOrderDrawerOpen = Boolean(nextOpen);
     if (persist) {
       try {
-        window.localStorage.setItem(HN_ORDER_DRAWER_OPEN_LS_KEY, hypernovaOrderDrawerOpen ? '1' : '0');
+        const keys = getWorkspaceOrderDrawerStorageKeys(fId);
+        window.localStorage.setItem(keys.openKey, hypernovaOrderDrawerOpen ? '1' : '0');
       } catch (e) {}
     }
     if (typeof document !== 'undefined' && document.documentElement) {
@@ -7603,9 +7761,9 @@
             tabBtn.classList.add('is-dragging');
           }
           if (!moved) return;
-          const tradeGrid = document.querySelector('.trade-page .trade-grid');
-          const gRect = tradeGrid && typeof tradeGrid.getBoundingClientRect === 'function'
-            ? tradeGrid.getBoundingClientRect()
+          const domInfo = resolveVenueWorkspaceDom(activeWorkspaceFirmId || 'hypernova');
+          const gRect = domInfo && domInfo.workspaceRectEl && typeof domInfo.workspaceRectEl.getBoundingClientRect === 'function'
+            ? domInfo.workspaceRectEl.getBoundingClientRect()
             : { top: 48, bottom: window.innerHeight - 36, height: Math.max(200, window.innerHeight - 84) };
           const minTop = Math.round(gRect.top + 66);
           const maxTop = Math.max(minTop, Math.round(gRect.bottom - 66));
@@ -7632,7 +7790,8 @@
           cleanup();
           if (moved) {
             try {
-              window.localStorage.setItem(HN_ORDER_TAB_Y_LS_KEY, hypernovaOrderTabYRatio.toFixed(4));
+              const keys = getWorkspaceOrderDrawerStorageKeys(activeWorkspaceFirmId || 'hypernova');
+              window.localStorage.setItem(keys.yKey, hypernovaOrderTabYRatio.toFixed(4));
             } catch (e) {}
             upEv.preventDefault();
             return;
@@ -7651,6 +7810,459 @@
     return tabBtn;
   }
 
+  function syncTradingViewBottomBarOnDocument(targetDoc, targetWin, hideBottomBar) {
+    if (!targetDoc || !targetDoc.documentElement) return false;
+    try {
+      let styleEl = targetDoc.getElementById(TV_BOTTOM_BAR_STYLE_ID);
+      if (!styleEl && targetDoc.head) {
+        styleEl = targetDoc.createElement('style');
+        styleEl.id = TV_BOTTOM_BAR_STYLE_ID;
+        styleEl.textContent = `
+          html.vest-cortex-hide-tv-bottom-bar .chart-toolbar.chart-controls-bar,
+          html.vest-cortex-hide-tv-bottom-bar .layout__area--bottom {
+            display: none !important;
+            height: 0 !important;
+            min-height: 0 !important;
+            border: none !important;
+            pointer-events: none !important;
+          }
+          html.vest-cortex-hide-tv-bottom-bar .layout__area--center > .chart-container {
+            height: 100% !important;
+          }
+        `;
+        targetDoc.head.appendChild(styleEl);
+      }
+      const hadClass = targetDoc.documentElement.classList.contains('vest-cortex-hide-tv-bottom-bar');
+      targetDoc.documentElement.classList.toggle('vest-cortex-hide-tv-bottom-bar', Boolean(hideBottomBar));
+      if (hadClass !== Boolean(hideBottomBar) && targetWin && typeof targetWin.dispatchEvent === 'function') {
+        const fire = () => {
+          try { targetWin.dispatchEvent(new Event('resize')); } catch (e) {}
+        };
+        fire();
+        setTimeout(fire, 60);
+        setTimeout(fire, 220);
+      }
+      return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function syncTradingViewBottomBarFromTop(hideBottomBar) {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    try {
+      const frames = document.querySelectorAll('iframe[title="Financial Chart"], iframe[id^="tradingview_"]');
+      frames.forEach(fr => {
+        try {
+          if (fr && fr.contentDocument) {
+            syncTradingViewBottomBarOnDocument(fr.contentDocument, fr.contentWindow, hideBottomBar);
+          }
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
+
+  function formatTopBarUsdSigned(val) {
+    if (!Number.isFinite(val)) return '--';
+    const abs = Math.abs(val);
+    const formatted = abs.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (abs < 0.005) return '$0.00';
+    return `${val > 0 ? '+' : '-'}$${formatted}`;
+  }
+
+  function formatTopBarUsdAbs(val) {
+    if (!Number.isFinite(val)) return '--';
+    return `$${Math.abs(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function computeHypernovaAccountMetrics(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const numOrNull = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+    const posOrNull = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    const accountValue = posOrNull(src.accountValue);
+    const dailyPnl = numOrNull(src.dailyPnl);
+    const meterBreach = posOrNull(src.meterBreach);
+    const meterStart = posOrNull(src.meterStart);
+    const meterTarget = posOrNull(src.meterTarget);
+    const profitTargetAmount = numOrNull(src.profitTargetAmount);
+    const profitTargetLimit = posOrNull(src.profitTargetLimit);
+    const dailyLossAmount = numOrNull(src.dailyLossAmount);
+    const dailyLossLimit = posOrNull(src.dailyLossLimit);
+    const unrealizedPnl = numOrNull(src.unrealizedPnl);
+
+    // 1. Overall Active Account PnL (prefer Account Value - Start; fallback to Today's PnL / Unrealized PnL)
+    let overallPnl = null;
+    if (accountValue !== null && meterStart !== null) {
+      overallPnl = accountValue - meterStart;
+    } else if (dailyPnl !== null) {
+      overallPnl = dailyPnl;
+    } else if (unrealizedPnl !== null) {
+      overallPnl = unrealizedPnl;
+    }
+
+    // 2. Daily Loss Floor (exact equity floor not to hit today) & remaining daily cushion
+    let dailyFloor = null;
+    let dailyBuffer = null;
+    if (accountValue !== null) {
+      let floorFromDaily = null;
+      if (dailyLossLimit !== null) {
+        if (dailyLossAmount !== null && dailyLossAmount > 0.005) {
+          floorFromDaily = accountValue - Math.max(0, dailyLossLimit - dailyLossAmount);
+        } else if (dailyPnl !== null && dailyPnl > 0) {
+          floorFromDaily = (accountValue - dailyPnl) - dailyLossLimit;
+        } else {
+          floorFromDaily = accountValue - dailyLossLimit;
+        }
+      }
+      if (floorFromDaily !== null && meterBreach !== null) {
+        dailyFloor = Math.max(floorFromDaily, meterBreach);
+      } else {
+        dailyFloor = floorFromDaily !== null ? floorFromDaily : meterBreach;
+      }
+      if (dailyFloor !== null) {
+        dailyFloor = Math.max(0, dailyFloor);
+        dailyBuffer = Math.max(0, accountValue - dailyFloor);
+      }
+    } else if (meterBreach !== null) {
+      dailyFloor = meterBreach;
+    }
+    const isDailyTight = Boolean(
+      dailyBuffer !== null &&
+      dailyLossLimit !== null &&
+      dailyLossLimit > 0 &&
+      dailyBuffer <= dailyLossLimit * 0.25
+    );
+
+    // 3. Remaining until Assessment Profit Target is hit
+    let profitTargetRemaining = null;
+    let profitTargetGoal = null;
+    if (meterTarget !== null && accountValue !== null) {
+      profitTargetRemaining = Math.max(0, meterTarget - accountValue);
+      profitTargetGoal = meterTarget;
+    } else if (profitTargetLimit !== null) {
+      const progress = profitTargetAmount !== null ? Math.max(0, profitTargetAmount) : 0;
+      profitTargetRemaining = Math.max(0, profitTargetLimit - progress);
+      profitTargetGoal = profitTargetLimit;
+    }
+
+    return {
+      accountValue,
+      overallPnl,
+      todayPnl: dailyPnl,
+      unrealizedPnl,
+      meterStart,
+      meterBreach,
+      dailyFloor,
+      dailyBuffer,
+      dailyLossAmount,
+      dailyLossLimit,
+      isDailyTight,
+      profitTargetRemaining,
+      profitTargetGoal,
+      profitTargetAmount,
+      profitTargetLimit
+    };
+  }
+
+  function scrapeHypernovaPortfolioSummaryRaw() {
+    if (typeof document === 'undefined' || !document.querySelector) return null;
+    const summary = document.querySelector('[data-testid="portfolio-summary"], .portfolio-summary-root, .account-overview');
+    if (!summary) return null;
+    const readSignedByTestId = (tid) => {
+      const el = summary.querySelector(`[data-testid="${tid}"]`);
+      if (!el) return null;
+      const txt = (el.textContent || '').trim();
+      if (!txt) return null;
+      let val = parseHypernovaNumber(txt);
+      if (!Number.isFinite(val)) return null;
+      const tone = String(el.getAttribute('data-tone') || '').toLowerCase();
+      if (tone === 'negative' && val > 0) val = -val;
+      else if (tone === 'positive' && val < 0) val = Math.abs(val);
+      return val;
+    };
+    const readAbsByTestId = (tid) => {
+      const el = summary.querySelector(`[data-testid="${tid}"]`);
+      if (!el) return null;
+      const txt = (el.textContent || '').trim();
+      if (!txt) return null;
+      const val = Math.abs(parseHypernovaNumber(txt));
+      return Number.isFinite(val) ? val : null;
+    };
+    const accountValue = readAbsByTestId('account-value');
+    const dailyPnl = readSignedByTestId('daily-pnl');
+    const meterBreach = readAbsByTestId('meter-breach');
+    const meterStart = readAbsByTestId('meter-start');
+    const meterTarget = readAbsByTestId('meter-target');
+    const profitTargetAmount = readAbsByTestId('profit-target-amount');
+    const profitTargetLimit = readAbsByTestId('profit-target-limit');
+    const dailyLossAmount = readAbsByTestId('daily-loss-amount');
+    const dailyLossLimit = readAbsByTestId('daily-loss-limit');
+    const unrealizedPnl = readSignedByTestId('unrealized-pnl');
+    if (accountValue === null && dailyPnl === null && unrealizedPnl === null && meterBreach === null && meterTarget === null) {
+      return null;
+    }
+    return {
+      accountValue,
+      dailyPnl,
+      meterBreach,
+      meterStart,
+      meterTarget,
+      profitTargetAmount,
+      profitTargetLimit,
+      dailyLossAmount,
+      dailyLossLimit,
+      unrealizedPnl
+    };
+  }
+
+  function removeInjectedTopBarAccountMetrics() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return;
+    try {
+      document.querySelectorAll('[data-vest-hn-topbar-node]').forEach(el => el.remove());
+    } catch (e) {}
+  }
+
+  function syncHypernovaTopBarAccountMetrics(activeFirm) {
+    if (typeof document === 'undefined') return;
+    const showPnl = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarAccountPnl !== false);
+    const showFloor = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarDailyFloor !== false);
+    const showTarget = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarProfitTargetRemaining !== false);
+    if (!showPnl && !showFloor && !showTarget) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+    const metricsBar = document.querySelector('.symbol-toolbar-metrics');
+    if (!metricsBar) return;
+
+    const raw = scrapeHypernovaPortfolioSummaryRaw();
+    if (!raw) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+    const m = computeHypernovaAccountMetrics(raw);
+
+    const items = [];
+    if (showPnl && m.overallPnl !== null) {
+      const toneCls = m.overallPnl > 0.005
+        ? 'vest-hn-topbar-tone-pos'
+        : (m.overallPnl < -0.005 ? 'vest-hn-topbar-tone-neg' : 'vest-hn-topbar-tone-neutral');
+      const showTodaySub = m.todayPnl !== null && Math.abs(m.todayPnl - m.overallPnl) > 0.01;
+      const subText = showTodaySub
+        ? ` / Today ${formatTopBarUsdSigned(m.todayPnl)}`
+        : (m.unrealizedPnl !== null && Math.abs(m.unrealizedPnl) >= 0.01 ? ` / Open ${formatTopBarUsdSigned(m.unrealizedPnl)}` : '');
+      const tipParts = [];
+      if (m.accountValue !== null) tipParts.push(`Equity: ${formatTopBarUsdAbs(m.accountValue)}`);
+      if (m.meterStart !== null) tipParts.push(`Start: ${formatTopBarUsdAbs(m.meterStart)}`);
+      tipParts.push(`Account PnL: ${formatTopBarUsdSigned(m.overallPnl)}`);
+      if (m.todayPnl !== null) tipParts.push(`Today: ${formatTopBarUsdSigned(m.todayPnl)}`);
+      if (m.unrealizedPnl !== null) tipParts.push(`Open PnL: ${formatTopBarUsdSigned(m.unrealizedPnl)}`);
+      items.push({
+        key: 'account-pnl',
+        label: 'Account PnL',
+        main: formatTopBarUsdSigned(m.overallPnl),
+        sub: subText,
+        toneCls,
+        title: tipParts.join(' · ')
+      });
+    }
+    if (showFloor && m.dailyFloor !== null) {
+      const toneCls = m.isDailyTight ? 'vest-hn-topbar-tone-neg' : 'vest-hn-topbar-tone-warn';
+      const subText = m.dailyBuffer !== null ? ` / ${formatTopBarUsdAbs(m.dailyBuffer)} left` : '';
+      const tipParts = [`Daily Loss Floor (Do Not Hit): ${formatTopBarUsdAbs(m.dailyFloor)}`];
+      if (m.dailyBuffer !== null) tipParts.push(`Buffer Left: ${formatTopBarUsdAbs(m.dailyBuffer)}`);
+      if (m.dailyLossAmount !== null && m.dailyLossLimit !== null) {
+        tipParts.push(`Daily DD: ${formatTopBarUsdAbs(m.dailyLossAmount)} / ${formatTopBarUsdAbs(m.dailyLossLimit)}`);
+      }
+      if (m.meterBreach !== null) tipParts.push(`Max Loss Floor: ${formatTopBarUsdAbs(m.meterBreach)}`);
+      items.push({
+        key: 'daily-floor',
+        label: 'Daily Floor',
+        main: formatTopBarUsdAbs(m.dailyFloor),
+        sub: subText,
+        toneCls,
+        title: tipParts.join(' · ')
+      });
+    }
+    if (showTarget && m.profitTargetRemaining !== null) {
+      const isHit = m.profitTargetRemaining <= 0.005;
+      const toneCls = isHit ? 'vest-hn-topbar-tone-pos' : 'vest-hn-topbar-tone-neutral';
+      const mainText = isHit ? 'TARGET HIT!' : formatTopBarUsdAbs(m.profitTargetRemaining);
+      const subText = (!isHit && m.profitTargetGoal !== null) ? ` / ${formatTopBarUsdAbs(m.profitTargetGoal)}` : '';
+      const tipParts = [isHit ? 'Assessment Profit Target Hit!' : `Remaining to Profit Target: ${formatTopBarUsdAbs(m.profitTargetRemaining)}`];
+      if (m.profitTargetGoal !== null) tipParts.push(`Target Balance: ${formatTopBarUsdAbs(m.profitTargetGoal)}`);
+      if (m.accountValue !== null) tipParts.push(`Equity: ${formatTopBarUsdAbs(m.accountValue)}`);
+      if (m.profitTargetAmount !== null && m.profitTargetLimit !== null) {
+        tipParts.push(`Progress: ${formatTopBarUsdAbs(m.profitTargetAmount)} / ${formatTopBarUsdAbs(m.profitTargetLimit)}`);
+      }
+      items.push({
+        key: 'target-left',
+        label: 'Target Left',
+        main: mainText,
+        sub: subText,
+        toneCls,
+        title: tipParts.join(' · ')
+      });
+    }
+
+    if (!items.length) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+
+    // Build / reconcile exact native Hypernova `.symbol-toolbar-divider` + `.symbol-toolbar-metric` nodes right after Funding / Countdown
+    const desiredKeys = [];
+    items.forEach((it) => {
+      desiredKeys.push(`div-${it.key}`);
+      desiredKeys.push(`metric-${it.key}`);
+    });
+    const existingNodes = Array.from(metricsBar.querySelectorAll('[data-vest-hn-topbar-node]'));
+    const existingSig = existingNodes.map(n => n.getAttribute('data-vest-hn-topbar-node')).join('|');
+    const desiredSig = desiredKeys.join('|');
+    if (existingSig !== desiredSig) {
+      existingNodes.forEach(n => n.remove());
+      for (const it of items) {
+        const div = document.createElement('div');
+        div.className = 'symbol-toolbar-divider';
+        div.setAttribute('data-vest-hn-topbar-node', `div-${it.key}`);
+        metricsBar.appendChild(div);
+
+        const metric = document.createElement('div');
+        metric.className = 'symbol-toolbar-metric';
+        metric.setAttribute('data-metric-type', 'secondary');
+        metric.setAttribute('data-vest-hn-topbar-node', `metric-${it.key}`);
+        metric.title = it.title;
+        const lbl = document.createElement('span');
+        lbl.className = 'symbol-toolbar-metric-label';
+        lbl.textContent = it.label;
+        const val = document.createElement('span');
+        val.className = `symbol-toolbar-metric-value ${it.toneCls}`;
+        const mainSpan = document.createElement('span');
+        mainSpan.className = 'vest-hn-topbar-val-main';
+        mainSpan.textContent = it.main;
+        val.appendChild(mainSpan);
+        const subSpan = document.createElement('span');
+        subSpan.className = 'vest-hn-topbar-val-sub';
+        subSpan.textContent = it.sub;
+        subSpan.style.display = it.sub ? '' : 'none';
+        val.appendChild(subSpan);
+        metric.appendChild(lbl);
+        metric.appendChild(val);
+        metricsBar.appendChild(metric);
+      }
+    } else {
+      for (const it of items) {
+        const metric = metricsBar.querySelector(`[data-vest-hn-topbar-node="metric-${it.key}"]`);
+        if (!metric) continue;
+        metric.title = it.title;
+        const val = metric.querySelector('.symbol-toolbar-metric-value');
+        if (val) val.className = `symbol-toolbar-metric-value ${it.toneCls}`;
+        const mainSpan = metric.querySelector('.vest-hn-topbar-val-main');
+        if (mainSpan && mainSpan.textContent !== it.main) mainSpan.textContent = it.main;
+        const subSpan = metric.querySelector('.vest-hn-topbar-val-sub');
+        if (subSpan) {
+          if (subSpan.textContent !== it.sub) subSpan.textContent = it.sub;
+          subSpan.style.display = it.sub ? '' : 'none';
+        }
+      }
+    }
+  }
+
+  function syncVestTopBarAccountMetrics(activeFirm) {
+    if (typeof document === 'undefined') return;
+    const showPnl = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarAccountPnl !== false);
+    if (!showPnl) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+    const volEl = document.querySelector('[data-testid="market-volume24h"]');
+    const statsStrip = volEl ? volEl.parentElement : null;
+    if (!statsStrip) return;
+
+    // Scrape Unrealized PnL & Account Value from Vest's #account-health card (or top header fallback)
+    let unrPnl = null;
+    let eqVal = null;
+    const healthCard = document.getElementById('account-health');
+    if (healthCard) {
+      const txt = String(healthCard.innerText || healthCard.textContent || '');
+      const pnlM = txt.match(/Unrealized\s*PnL\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
+      if (pnlM && pnlM[1]) {
+        const p = parseHypernovaNumber(pnlM[1]);
+        if (Number.isFinite(p)) unrPnl = p;
+      }
+      const eqM = txt.match(/Account\s*Value\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (eqM && eqM[1]) {
+        const e = Math.abs(parseHypernovaNumber(eqM[1]));
+        if (Number.isFinite(e)) eqVal = e;
+      }
+    }
+    if (unrPnl === null) {
+      const bodyTxt = document.body ? String(document.body.innerText || '') : '';
+      const hdrM = bodyTxt.match(/Unr\.\s*PnL:\s*([+-]?\s*\$?\s*[\d,]+(?:\.\d+)?)/i);
+      if (hdrM && hdrM[1]) {
+        const p = parseHypernovaNumber(hdrM[1]);
+        if (Number.isFinite(p)) unrPnl = p;
+      }
+    }
+    if (unrPnl === null && eqVal === null) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+
+    const toneCls = unrPnl !== null
+      ? (unrPnl > 0.005 ? 'vest-hn-topbar-tone-pos' : (unrPnl < -0.005 ? 'vest-hn-topbar-tone-neg' : 'vest-hn-topbar-tone-neutral'))
+      : 'vest-hn-topbar-tone-neutral';
+    const mainText = unrPnl !== null ? formatTopBarUsdSigned(unrPnl) : formatTopBarUsdAbs(eqVal);
+    const subText = (unrPnl !== null && eqVal !== null) ? ` / Eq ${formatTopBarUsdAbs(eqVal)}` : '';
+    const tipText = [
+      unrPnl !== null ? `Unrealized PnL: ${formatTopBarUsdSigned(unrPnl)}` : '',
+      eqVal !== null ? `Account Value: ${formatTopBarUsdAbs(eqVal)}` : ''
+    ].filter(Boolean).join(' · ');
+
+    let div = statsStrip.querySelector('[data-vest-hn-topbar-node="div-vest-pnl"]');
+    let metric = statsStrip.querySelector('[data-vest-hn-topbar-node="metric-vest-pnl"]');
+    if (!div || !metric) {
+      removeInjectedTopBarAccountMetrics();
+      div = document.createElement('div');
+      div.className = 'vest-vm-topbar-divider';
+      div.setAttribute('data-vest-hn-topbar-node', 'div-vest-pnl');
+      metric = document.createElement('div');
+      metric.className = 'vest-vm-topbar-metric';
+      metric.setAttribute('data-vest-hn-topbar-node', 'metric-vest-pnl');
+      const lbl = document.createElement('span');
+      lbl.className = 'vest-vm-topbar-metric-label';
+      lbl.textContent = 'Account PnL';
+      const val = document.createElement('span');
+      val.className = `vest-vm-topbar-metric-value ${toneCls}`;
+      const mainSpan = document.createElement('span');
+      mainSpan.className = 'vest-hn-topbar-val-main';
+      mainSpan.textContent = mainText;
+      val.appendChild(mainSpan);
+      const subSpan = document.createElement('span');
+      subSpan.className = 'vest-hn-topbar-val-sub';
+      subSpan.textContent = subText;
+      subSpan.style.display = subText ? '' : 'none';
+      val.appendChild(subSpan);
+      metric.appendChild(lbl);
+      metric.appendChild(val);
+      // Insert cleanly right after 24h Volume (before right-aligned Pre-Market Hours pill!)
+      const insertAfter = volEl.nextSibling;
+      statsStrip.insertBefore(div, insertAfter);
+      statsStrip.insertBefore(metric, insertAfter);
+    }
+    metric.title = tipText;
+    const val = metric.querySelector('.vest-vm-topbar-metric-value');
+    if (val) val.className = `vest-vm-topbar-metric-value ${toneCls}`;
+    const mainSpan = metric.querySelector('.vest-hn-topbar-val-main');
+    if (mainSpan && mainSpan.textContent !== mainText) mainSpan.textContent = mainText;
+    const subSpan = metric.querySelector('.vest-hn-topbar-val-sub');
+    if (subSpan) {
+      if (subSpan.textContent !== subText) subSpan.textContent = subText;
+      subSpan.style.display = subText ? '' : 'none';
+    }
+  }
+
   function installHypernovaWorkspaceLayoutHooks() {
     if (hypernovaWorkspaceLayoutHooksInstalled || !isTopWindow) return;
     hypernovaWorkspaceLayoutHooksInstalled = true;
@@ -7666,49 +8278,73 @@
       if (!hypernovaOrderDrawerOpen) return;
       if (!document.documentElement.classList.contains('vest-hn-order-drawer-enabled')) return;
       // Never hijack Escape when a modal, dropdown popover, or Cortex settings dialog is open
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], #vest-studio-settings-dialog, #vest-template-manager-dialog')) {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], [data-slot="dialog-content"], [data-slot="popover-content"], #vest-studio-settings-dialog, #vest-template-manager-dialog')) {
         return;
       }
       setHypernovaOrderDrawerOpen(false);
     });
+    if (!hypernovaWorkspaceSyncInterval) {
+      hypernovaWorkspaceSyncInterval = setInterval(() => {
+        try {
+          applyHypernovaWorkspacePanelsLayout();
+        } catch (e) {}
+      }, 1000);
+    }
   }
 
   function applyHypernovaWorkspacePanelsLayout() {
     if (!isTopWindow || typeof document === 'undefined' || !document.documentElement) return;
     const hostFirmId = typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null;
     const activeFirm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
-    const isHypernovaHost = hostFirmId === 'hypernova' || (activeFirm && activeFirm.id === 'hypernova');
+    const firmId = (activeFirm && activeFirm.id) || hostFirmId || '';
+    const isSupportedFirm = WORKSPACE_PANELS_SUPPORTED_FIRM_IDS.includes(firmId);
     const root = document.documentElement;
 
-    if (!isHypernovaHost || !activeFirm || !activeFirm.enabled) {
-      const wasActive = root.classList.contains('vest-hn-hide-orderbook') || root.classList.contains('vest-hn-order-drawer-enabled');
-      root.classList.remove('vest-hn-hide-orderbook', 'vest-hn-order-drawer-enabled', 'vest-hn-order-drawer-open');
+    if (!isSupportedFirm || !activeFirm || !activeFirm.enabled) {
+      const wasActive =
+        root.classList.contains('vest-hn-hide-orderbook') ||
+        root.classList.contains('vest-hn-order-drawer-enabled') ||
+        root.classList.contains('vest-hn-hide-bottom-ticker');
+      root.classList.remove('vest-hn-hide-orderbook', 'vest-hn-order-drawer-enabled', 'vest-hn-order-drawer-open', 'vest-hn-hide-bottom-ticker');
       root.style.removeProperty('--vest-hn-drawer-top');
       root.style.removeProperty('--vest-hn-drawer-bottom');
       root.style.removeProperty('--vest-hn-drawer-width');
+      root.style.removeProperty('--vest-hn-drawer-bg');
+      clearVenueWorkspaceDomTags();
+      removeInjectedTopBarAccountMetrics();
+      syncTradingViewBottomBarFromTop(false);
       const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
       if (existingTab) existingTab.remove();
       lastHypernovaHideOrderBookState = false;
       lastHypernovaDrawerEnabledState = false;
+      lastHideBottomTickerState = false;
+      lastHideTvBottomBarState = false;
       if (wasActive) triggerHypernovaChartLayoutResize();
       return;
     }
 
-    loadHypernovaOrderDrawerState();
+    activeWorkspaceFirmId = firmId;
+    loadHypernovaOrderDrawerState(firmId);
     installHypernovaWorkspaceLayoutHooks();
+
+    const domInfo = resolveVenueWorkspaceDom(firmId);
+    applyVenueWorkspaceDomTags(domInfo);
 
     const hideOrderBook = activeFirm.showOrderBookColumn === false;
     const wantOrderDrawer = Boolean(activeFirm.orderEntryPulloutTab);
+    const hideBottomTicker = (firmId === 'hypernova' || firmId === 'vestmarkets') && activeFirm.showBottomTickerBar === false;
+    const hideTvBottomBar = activeFirm.showTvBottomBar === false;
 
     root.classList.toggle('vest-hn-hide-orderbook', hideOrderBook);
+    root.classList.toggle('vest-hn-hide-bottom-ticker', hideBottomTicker);
 
-    const hasDesktopTradeGrid = syncHypernovaOrderDrawerBounds();
-    const drawerEnabled = Boolean(wantOrderDrawer && hasDesktopTradeGrid);
+    const hasDesktopWorkspace = syncHypernovaOrderDrawerBounds(firmId, domInfo);
+    const drawerEnabled = Boolean(wantOrderDrawer && hasDesktopWorkspace);
     root.classList.toggle('vest-hn-order-drawer-enabled', drawerEnabled);
 
     if (drawerEnabled) {
       ensureHypernovaOrderDrawerTab();
-      syncHypernovaOrderDrawerBounds();
+      syncHypernovaOrderDrawerBounds(firmId, domInfo);
       setHypernovaOrderDrawerOpen(hypernovaOrderDrawerOpen, false);
     } else {
       root.classList.remove('vest-hn-order-drawer-open');
@@ -7716,11 +8352,25 @@
       if (existingTab) existingTab.remove();
     }
 
+    syncTradingViewBottomBarFromTop(hideTvBottomBar);
+
+    if (firmId === 'hypernova') {
+      syncHypernovaTopBarAccountMetrics(activeFirm);
+    } else if (firmId === 'vestmarkets') {
+      syncVestTopBarAccountMetrics(activeFirm);
+    } else {
+      removeInjectedTopBarAccountMetrics();
+    }
+
     const hideChanged = lastHypernovaHideOrderBookState !== null && lastHypernovaHideOrderBookState !== hideOrderBook;
     const drawerChanged = lastHypernovaDrawerEnabledState !== null && lastHypernovaDrawerEnabledState !== drawerEnabled;
+    const tickerChanged = lastHideBottomTickerState !== null && lastHideBottomTickerState !== hideBottomTicker;
+    const tvBarChanged = lastHideTvBottomBarState !== null && lastHideTvBottomBarState !== hideTvBottomBar;
     lastHypernovaHideOrderBookState = hideOrderBook;
     lastHypernovaDrawerEnabledState = drawerEnabled;
-    if (hideChanged || drawerChanged) {
+    lastHideBottomTickerState = hideBottomTicker;
+    lastHideTvBottomBarState = hideTvBottomBar;
+    if (hideChanged || drawerChanged || tickerChanged || tvBarChanged) {
       triggerHypernovaChartLayoutResize();
     }
   }
@@ -10267,26 +10917,30 @@
         const headerPx = firm.headerHeightPx ?? 48;
         const lev = firm.defaultLeverage || '10x';
         const supportsChartVisuals = CHART_VISUALS_SUPPORTED_FIRM_IDS.includes(firm.id);
+        const supportsWorkspacePanels = WORKSPACE_PANELS_SUPPORTED_FIRM_IDS.includes(firm.id);
         const hnVis = supportsChartVisuals ? normalizeHypernovaVisualsConfig(firm.chartVisuals || firm.hypernovaVisuals) : null;
         const venueVisualsName = firm.name || 'Exchange';
-        const hypernovaWorkspacePanelsHtml = firm.id === 'hypernova' ? `
-            <!-- Hypernova Workspace Panels (Order Book & Order Entry Pull-Out Drawer) -->
+        const showTickerOpt = firm.id === 'hypernova' || firm.id === 'vestmarkets';
+        const showTopBarPnlOpt = firm.id === 'hypernova' || firm.id === 'vestmarkets';
+        const showTopBarAssessmentOpt = firm.id === 'hypernova';
+        const hypernovaWorkspacePanelsHtml = supportsWorkspacePanels ? `
+            <!-- Workspace Panels & Bars (${escapeHtml(venueVisualsName)}) -->
             <div class="vest-ed-section" style="padding:14px 16px; background:linear-gradient(145deg, rgba(16,185,129,0.08), rgba(15,23,42,0.58)); border:1px solid rgba(52,211,153,0.3); border-radius:10px; margin-bottom:12px;">
               <div style="margin-bottom:10px;">
                 <div style="font-size:11.5px; font-weight:800; color:#34d399; text-transform:uppercase; letter-spacing:0.65px;">
-                  Hypernova Workspace Panels (Order Book &amp; Order Entry)
+                  ${escapeHtml(venueVisualsName)} Workspace Panels &amp; Bars
                 </div>
                 <div style="font-size:11px; color:#94a3b8; margin-top:2px;">
-                  Reclaim chart width on Hypernova desktop by toggling the Order Book / Trades column or turning the right Order Entry window into an always-accessible right-edge pull-out tab.
+                  Reclaim chart space on ${escapeHtml(venueVisualsName)} by toggling the Order Book column, turning Order Entry into a right-edge pull-out tab, or hiding bottom bars.
                 </div>
               </div>
               <div style="display:flex; flex-direction:column; gap:8px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
                   <div style="max-width:80%;">
                     <div style="font-size:12px; font-weight:600; color:#f8fafc;">Show Order Book &amp; Trades Column</div>
-                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows or hides the left Order Book / Trades column next to Order Entry. Turn OFF to expand the chart by ~300px.</div>
+                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows or hides the Order Book / Trades column to the left of Order Entry. Turn OFF to expand the chart cleanly.</div>
                   </div>
-                  <label class="vest-tvs-switch" title="Enable or disable the Order Book & Trades column on Hypernova">
+                  <label class="vest-tvs-switch" title="Enable or disable the Order Book & Trades column">
                     <input type="checkbox" id="vest-pf-hn-show-orderbook" ${firm.showOrderBookColumn !== false ? 'checked' : ''} />
                     <span class="vest-tvs-switch-slider"></span>
                   </label>
@@ -10297,11 +10951,73 @@
                     <div style="font-size:12px; font-weight:600; color:#f8fafc;">Order Entry Right-Edge Pull-Out Tab</div>
                     <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Turns the right Order Entry window into a slide-out drawer with a protruding <strong>ORDER</strong> tab on the right edge—click anytime to open or close (drag vertically to move the tab).</div>
                   </div>
-                  <label class="vest-tvs-switch" title="Turn the Hypernova Order Entry column into a right-edge pull-out tab">
+                  <label class="vest-tvs-switch" title="Turn the right Order Entry column into a right-edge pull-out tab">
                     <input type="checkbox" id="vest-pf-hn-order-entry-pullout" ${firm.orderEntryPulloutTab ? 'checked' : ''} />
                     <span class="vest-tvs-switch-slider"></span>
                   </label>
                 </div>
+
+                ${showTickerOpt ? `
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
+                  <div style="max-width:80%;">
+                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Show Bottom Market Ticker Bar</div>
+                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows or hides the scrolling market ticker strip along the very bottom of the screen to give your chart extra height.</div>
+                  </div>
+                  <label class="vest-tvs-switch" title="Show or hide the bottom market ticker strip">
+                    <input type="checkbox" id="vest-pf-hn-show-bottom-ticker" ${firm.showBottomTickerBar !== false ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>` : ''}
+
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.62); border:1px solid rgba(255,255,255,0.06);">
+                  <div style="max-width:80%;">
+                    <div style="font-size:12px; font-weight:600; color:#f8fafc;">Show TradingView Bottom Bar (5y / 1d / UTC / Auto)</div>
+                    <div style="font-size:10.5px; color:#94a3b8; margin-top:2px;">Shows or hides TradingView's bottom date-range &amp; scale toolbar inside the chart so candles expand into the freed space.</div>
+                  </div>
+                  <label class="vest-tvs-switch" title="Show or hide TradingView's bottom date-range and scale bar">
+                    <input type="checkbox" id="vest-pf-hn-show-tv-bottom-bar" ${firm.showTvBottomBar !== false ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                ${showTopBarPnlOpt ? `
+                <div style="margin-top:2px; padding:10px 12px; border-radius:8px; background:rgba(11,17,32,0.72); border:1px solid rgba(56,189,248,0.26); display:flex; flex-direction:column; gap:8px;">
+                  <div>
+                    <div style="font-size:11px; font-weight:700; color:#38bdf8; text-transform:uppercase; letter-spacing:0.55px;">Top Symbol Bar Account Stats</div>
+                    <div style="font-size:10.5px; color:#94a3b8; margin-top:1px;">${showTopBarAssessmentOpt ? 'Injects live account stats directly after <strong>Funding / Countdown</strong> with matching vertical dividers—stays live even while Order Entry is collapsed.' : 'Injects live Account PnL directly after <strong>24h Volume</strong> in the top symbol bar.'}</div>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                      <div style="font-size:12px; font-weight:600; color:#f8fafc;">Active Account PnL</div>
+                      <div style="font-size:10.5px; color:#94a3b8;">Displays your overall live account PnL right in the top bar.</div>
+                    </div>
+                    <label class="vest-tvs-switch" title="Show Active Account PnL in the top symbol bar">
+                      <input type="checkbox" id="vest-pf-hn-topbar-account-pnl" ${firm.showTopBarAccountPnl !== false ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                  ${showTopBarAssessmentOpt ? `
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                      <div style="font-size:12px; font-weight:600; color:#f8fafc;">Daily Loss Floor (Do Not Hit)</div>
+                      <div style="font-size:10.5px; color:#94a3b8;">Shows the exact daily equity floor and dollar buffer remaining for the day.</div>
+                    </div>
+                    <label class="vest-tvs-switch" title="Show Daily Loss Floor in the top symbol bar">
+                      <input type="checkbox" id="vest-pf-hn-topbar-daily-floor" ${firm.showTopBarDailyFloor !== false ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                      <div style="font-size:12px; font-weight:600; color:#f8fafc;">Profit Target Remaining (Assessment)</div>
+                      <div style="font-size:10.5px; color:#94a3b8;">Shows how much profit is remaining until your assessment profit target is hit.</div>
+                    </div>
+                    <label class="vest-tvs-switch" title="Show remaining amount to hit the assessment profit target">
+                      <input type="checkbox" id="vest-pf-hn-topbar-target-left" ${firm.showTopBarProfitTargetRemaining !== false ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>` : ''}
+                </div>` : ''}
               </div>
             </div>
         ` : '';
@@ -13834,6 +14550,16 @@
       if (hnShowOrderBookEl) firm.showOrderBookColumn = Boolean(hnShowOrderBookEl.checked);
       const hnOrderEntryPulloutEl = overlay.querySelector('#vest-pf-hn-order-entry-pullout');
       if (hnOrderEntryPulloutEl) firm.orderEntryPulloutTab = Boolean(hnOrderEntryPulloutEl.checked);
+      const hnShowBottomTickerEl = overlay.querySelector('#vest-pf-hn-show-bottom-ticker');
+      if (hnShowBottomTickerEl) firm.showBottomTickerBar = Boolean(hnShowBottomTickerEl.checked);
+      const hnShowTvBottomBarEl = overlay.querySelector('#vest-pf-hn-show-tv-bottom-bar');
+      if (hnShowTvBottomBarEl) firm.showTvBottomBar = Boolean(hnShowTvBottomBarEl.checked);
+      const hnTopBarPnlEl = overlay.querySelector('#vest-pf-hn-topbar-account-pnl');
+      if (hnTopBarPnlEl) firm.showTopBarAccountPnl = Boolean(hnTopBarPnlEl.checked);
+      const hnTopBarDailyFloorEl = overlay.querySelector('#vest-pf-hn-topbar-daily-floor');
+      if (hnTopBarDailyFloorEl) firm.showTopBarDailyFloor = Boolean(hnTopBarDailyFloorEl.checked);
+      const hnTopBarTargetLeftEl = overlay.querySelector('#vest-pf-hn-topbar-target-left');
+      if (hnTopBarTargetLeftEl) firm.showTopBarProfitTargetRemaining = Boolean(hnTopBarTargetLeftEl.checked);
       if (notesEl) firm.notes = notesEl.value.trim();
 
       if (CHART_VISUALS_SUPPORTED_FIRM_IDS.includes(firm.id)) {

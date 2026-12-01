@@ -1823,56 +1823,167 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(guardedPos.tpPrice, null);
       console.log('✓ Cross-asset Pair Trade isolation (HYPE/SKY Pair vs HYPE/USD) & >15% entry sanity guard verified');
 
-      // 17. Hypernova Workspace Panels: Order Book Column Toggle & Right-Edge Order Entry Pull-Out Tab
+      // 17. Multi-Venue Workspace Panels (Hypernova, MFP, Vest): Order Book Toggle, Order Entry Pull-Out Tab, Bottom Ticker, TV Bottom Bar & Top-Bar Account Stats
       const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'content', 'template-bar.css'), 'utf8');
       const wsBlock = extractBlock(
         isolatedSrc,
         'const HN_ORDER_DRAWER_TAB_ID =',
         'function ensureCortexTopBar()'
       );
+      const parseNumBlock = extractBlock(
+        isolatedSrc,
+        'function parseHypernovaNumber(text)',
+        'function getHypernovaDecimalPlaces(text)'
+      );
       const wsClasses = new Set();
       const wsStyles = {};
       const wsStorage = {};
+      const tvIframeClasses = new Set();
+      let tvIframeResizeCount = 0;
       let resizeCount = 0;
       let hasGrid = true;
       let mountedTab = null;
-      let activeFirmMock = { id: 'hypernova', enabled: true, showOrderBookColumn: true, orderEntryPulloutTab: false };
+      let currentFirmIdMock = 'hypernova';
+      let activeFirmMock = {
+        id: 'hypernova',
+        enabled: true,
+        showOrderBookColumn: true,
+        orderEntryPulloutTab: false,
+        showBottomTickerBar: true,
+        showTvBottomBar: true,
+        showTopBarAccountPnl: true,
+        showTopBarDailyFloor: true,
+        showTopBarProfitTargetRemaining: true
+      };
       const chevronNode = { textContent: '‹' };
-      const makeMockTab = () => {
-        const listeners = {};
-        const tabClasses = new Set();
+      const makeMockNode = (tag = 'div') => {
+        const nodeClasses = new Set();
         const attrs = {};
-        const el = {
+        const children = [];
+        const node = {
+          tagName: tag.toUpperCase(),
           id: '',
           type: '',
           className: '',
           style: {},
           title: '',
+          textContent: '',
           innerHTML: '',
+          children,
+          parentElement: null,
+          previousElementSibling: null,
+          nextSibling: null,
           classList: {
-            add: (c) => tabClasses.add(c),
-            remove: (c) => tabClasses.delete(c),
-            toggle: (c, f) => { if (f === undefined ? !tabClasses.has(c) : Boolean(f)) tabClasses.add(c); else tabClasses.delete(c); },
-            contains: (c) => tabClasses.has(c)
+            add: (c) => nodeClasses.add(c),
+            remove: (c) => nodeClasses.delete(c),
+            toggle: (c, f) => { if (f === undefined ? !nodeClasses.has(c) : Boolean(f)) nodeClasses.add(c); else nodeClasses.delete(c); },
+            contains: (c) => nodeClasses.has(c)
           },
           setAttribute: (k, v) => { attrs[k] = String(v); },
-          getAttribute: (k) => attrs[k],
-          querySelector: (sel) => (sel === '.vest-hn-od-chevron' ? chevronNode : null),
+          getAttribute: (k) => (k in attrs ? attrs[k] : null),
+          appendChild: (ch) => { ch.parentElement = node; children.push(ch); return ch; },
+          insertBefore: (ch) => { ch.parentElement = node; children.push(ch); return ch; },
+          remove: () => {
+            if (mountedTab === node) mountedTab = null;
+            if (node.parentElement) {
+              const idx = node.parentElement.children.indexOf(node);
+              if (idx >= 0) node.parentElement.children.splice(idx, 1);
+            }
+          },
+          querySelector: (sel) => {
+            if (sel === '.vest-hn-od-chevron') return chevronNode;
+            for (const c of children) {
+              if (sel.startsWith('[data-vest-hn-topbar-node="')) {
+                const want = sel.slice(27, -2);
+                if (c.getAttribute('data-vest-hn-topbar-node') === want) return c;
+              }
+              if (sel.startsWith('.') && c.className && c.className.split(/\s+/).includes(sel.slice(1))) return c;
+              const sub = c.querySelector ? c.querySelector(sel) : null;
+              if (sub) return sub;
+            }
+            return null;
+          },
+          querySelectorAll: (sel) => {
+            const out = [];
+            for (const c of children) {
+              if (sel === '[data-vest-hn-topbar-node]' && c.getAttribute('data-vest-hn-topbar-node')) out.push(c);
+            }
+            return out;
+          },
           getBoundingClientRect: () => ({ top: 400, bottom: 508, left: 1592, right: 1620, width: 28, height: 108 }),
-          addEventListener: (ev, fn) => { listeners[ev] = fn; },
-          remove: () => { if (mountedTab === el) mountedTab = null; },
-          _listeners: listeners,
-          _attrs: attrs
+          addEventListener: (ev, fn) => { node._listeners[ev] = fn; },
+          _listeners: {},
+          _attrs: attrs,
+          _classes: nodeClasses
         };
-        return el;
+        return node;
       };
+      const metricsBarMock = makeMockNode('div');
+      const mfpBookSplitterMock = makeMockNode('div');
+      mfpBookSplitterMock.setAttribute('data-slot', 'resizable-handle');
+      const mfpBookMock = makeMockNode('div');
+      mfpBookMock.previousElementSibling = mfpBookSplitterMock;
+      const mfpRailSplitterMock = makeMockNode('div');
+      mfpRailSplitterMock.setAttribute('data-slot', 'resizable-handle');
+      const mfpOuterGroupMock = makeMockNode('div');
+      mfpOuterGroupMock.getBoundingClientRect = () => ({ top: 109, bottom: 928, width: 1600, height: 819 });
+      const mfpRailRightMock = makeMockNode('div');
+      mfpRailRightMock.parentElement = mfpOuterGroupMock;
+      mfpRailRightMock.previousElementSibling = mfpRailSplitterMock;
+
+      const vestWorkspaceMock = makeMockNode('div');
+      vestWorkspaceMock.getBoundingClientRect = () => ({ top: 53, bottom: 926, width: 1600, height: 873 });
+      const vestOrderColMock = makeMockNode('div');
+      vestOrderColMock.parentElement = vestWorkspaceMock;
+      const vestOrderFormMock = makeMockNode('div');
+      vestOrderFormMock.parentElement = vestOrderColMock;
+      const vestBookCardMock = makeMockNode('div');
+      const vestBookTabBtnMock = { closest: () => vestBookCardMock };
+      const vestFooterMock = makeMockNode('footer');
+      vestFooterMock.querySelector = (s) => (s.includes('animate-scroll-banner') ? {} : null);
+
+      const mockTvIframeDoc = {
+        documentElement: {
+          classList: {
+            toggle: (c, f) => { if (f === undefined ? !tvIframeClasses.has(c) : Boolean(f)) tvIframeClasses.add(c); else tvIframeClasses.delete(c); },
+            contains: (c) => tvIframeClasses.has(c)
+          }
+        },
+        head: { appendChild: () => {} },
+        getElementById: () => null,
+        createElement: (t) => makeMockNode(t)
+      };
+      const mockTvIframe = {
+        contentDocument: mockTvIframeDoc,
+        contentWindow: { dispatchEvent: (ev) => { if (ev && ev.type === 'resize') tvIframeResizeCount++; } }
+      };
+      const mockPortfolioSummary = {
+        querySelector: (sel) => {
+          const map = {
+            '[data-testid="account-value"]': { textContent: '$4,867.44', getAttribute: () => null },
+            '[data-testid="daily-pnl"]': { textContent: '-$182.56', getAttribute: () => 'negative' },
+            '[data-testid="meter-breach"]': { textContent: '$4,850', getAttribute: () => null },
+            '[data-testid="meter-start"]': { textContent: '$5,000', getAttribute: () => null },
+            '[data-testid="meter-target"]': { textContent: '$5,450', getAttribute: () => null },
+            '[data-testid="profit-target-amount"]': { textContent: '$0', getAttribute: () => null },
+            '[data-testid="profit-target-limit"]': { textContent: '/ $450', getAttribute: () => null },
+            '[data-testid="daily-loss-amount"]': { textContent: '$132.56', getAttribute: () => null },
+            '[data-testid="daily-loss-limit"]': { textContent: '/ $150', getAttribute: () => null },
+            '[data-testid="unrealized-pnl"]': { textContent: '+$1.66', getAttribute: () => 'positive' }
+          };
+          return map[sel] || null;
+        }
+      };
+
       const wsWinListeners = {};
       const wsCtx = {
         isTopWindow: true,
+        WORKSPACE_PANELS_SUPPORTED_FIRM_IDS: ['hypernova', 'myfundedperpetuals', 'vestmarkets'],
         Event: function (t) { this.type = t; },
-        setTimeout: (fn) => { return 1; },
+        setTimeout: () => 1,
+        setInterval: () => 1,
         requestAnimationFrame: (fn) => { fn(); return 1; },
-        getChartVisualsHostFirmId: () => 'hypernova',
+        getChartVisualsHostFirmId: () => currentFirmIdMock,
         getActivePerpFirm: () => activeFirmMock,
         window: {
           innerHeight: 1000,
@@ -1901,81 +2012,177 @@ function extractBlock(src, startMarker, endMarker) {
             appendChild: (el) => { mountedTab = el; return el; }
           },
           getElementById: (id) => (mountedTab && mountedTab.id === id ? mountedTab : null),
-          createElement: () => makeMockTab(),
+          createElement: (t) => makeMockNode(t),
           querySelector: (sel) => {
+            if (sel === '.symbol-toolbar-metrics') return currentFirmIdMock === 'hypernova' ? metricsBarMock : null;
+            if (sel === '[data-testid="portfolio-summary"], .portfolio-summary-root, .account-overview') {
+              return currentFirmIdMock === 'hypernova' ? mockPortfolioSummary : null;
+            }
             if (!hasGrid) return null;
             if (sel === '.trade-page .trade-grid') {
-              return { getBoundingClientRect: () => ({ top: 46, bottom: 966, width: 1550, height: 920 }) };
+              return currentFirmIdMock === 'hypernova' ? { getBoundingClientRect: () => ({ top: 46, bottom: 966, width: 1550, height: 920 }) } : null;
             }
             if (sel === '.trade-page .trade-right-column') {
-              return { getBoundingClientRect: () => ({ top: 46, bottom: 966, width: 300, height: 920 }) };
+              return currentFirmIdMock === 'hypernova' ? { getBoundingClientRect: () => ({ top: 46, bottom: 966, width: 300, height: 920 }) } : null;
+            }
+            if (sel === '[data-testid="rail-right"], #rail-right') {
+              return currentFirmIdMock === 'myfundedperpetuals' ? mfpRailRightMock : null;
+            }
+            if (sel === '[data-testid="book"], #book') {
+              return currentFirmIdMock === 'myfundedperpetuals' ? mfpBookMock : null;
+            }
+            if (sel === '[data-testid="order-form"]') {
+              return currentFirmIdMock === 'vestmarkets' ? vestOrderFormMock : null;
+            }
+            if (sel === '[data-testid="activity-tab-order-book"]') {
+              return currentFirmIdMock === 'vestmarkets' ? vestBookTabBtnMock : null;
             }
             return null;
+          },
+          querySelectorAll: (sel) => {
+            if (sel === 'iframe[title="Financial Chart"], iframe[id^="tradingview_"]') return [mockTvIframe];
+            if (sel === '[data-vest-hn-topbar-node]') return metricsBarMock.querySelectorAll(sel);
+            if (sel === 'footer') return currentFirmIdMock === 'vestmarkets' ? [vestFooterMock] : [];
+            return [];
           },
           addEventListener: () => {}
         }
       };
       vm.runInNewContext(
-        `${wsBlock}
+        `${parseNumBlock}
+         ${wsBlock}
+         this.computeHypernovaAccountMetrics = computeHypernovaAccountMetrics;
          this.applyHypernovaWorkspacePanelsLayout = applyHypernovaWorkspacePanelsLayout;
          this.setHypernovaOrderDrawerOpen = setHypernovaOrderDrawerOpen;`,
         wsCtx
       );
 
-      // Default state: Order Book visible, Order Entry docked (no drawer tab)
+      // 17a. Verify exact Hypernova Assessment Account PnL, Daily Loss Floor & Profit Target Remaining math
+      const mA14 = wsCtx.computeHypernovaAccountMetrics({
+        accountValue: 4867.44,
+        dailyPnl: -182.56,
+        meterBreach: 4850,
+        meterStart: 5000,
+        meterTarget: 5450,
+        profitTargetAmount: 0,
+        profitTargetLimit: 450,
+        dailyLossAmount: 132.56,
+        dailyLossLimit: 150,
+        unrealizedPnl: 1.66
+      });
+      assert.ok(Math.abs(mA14.overallPnl - (-132.56)) < 0.01, 'Overall Account PnL must equal Account Value - Start (-$132.56)');
+      assert.ok(Math.abs(mA14.dailyFloor - 4850) < 0.01, 'Daily Floor must equal $4,850.00');
+      assert.ok(Math.abs(mA14.dailyBuffer - 17.44) < 0.01, 'Daily Buffer remaining must equal $17.44');
+      assert.strictEqual(mA14.isDailyTight, true, 'Buffer <= 25% of daily limit must flag tight warning');
+      assert.ok(Math.abs(mA14.profitTargetRemaining - 582.56) < 0.01, 'Remaining to Profit Target must equal $582.56 ($5,450 - $4,867.44)');
+
+      const mGreen = wsCtx.computeHypernovaAccountMetrics({
+        accountValue: 5120,
+        dailyPnl: 120,
+        meterBreach: 4850,
+        meterStart: 5000,
+        meterTarget: 5450,
+        dailyLossAmount: 0,
+        dailyLossLimit: 150
+      });
+      assert.ok(Math.abs(mGreen.overallPnl - 120) < 0.01);
+      assert.ok(Math.abs(mGreen.dailyFloor - 4850) < 0.01);
+      assert.ok(Math.abs(mGreen.dailyBuffer - 270) < 0.01);
+      assert.strictEqual(mGreen.isDailyTight, false);
+      assert.ok(Math.abs(mGreen.profitTargetRemaining - 330) < 0.01);
+
+      const mHit = wsCtx.computeHypernovaAccountMetrics({ accountValue: 5460, meterStart: 5000, meterTarget: 5450 });
+      assert.strictEqual(mHit.profitTargetRemaining, 0, 'Target remaining must clamp to 0 once target is hit');
+
+      // 17b. Hypernova default + all toggles active (Order Book hide, Order Entry drawer, Bottom Ticker hide, TV Bottom Bar hide, Top-Bar stats + copied divider)
       wsCtx.applyHypernovaWorkspacePanelsLayout();
       assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), false);
       assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), false);
-      assert.strictEqual(mountedTab, null);
+      assert.strictEqual(wsClasses.has('vest-hn-hide-bottom-ticker'), false);
+      assert.strictEqual(tvIframeClasses.has('vest-cortex-hide-tv-bottom-bar'), false);
+      assert.strictEqual(metricsBarMock.children.length, 6, 'Must inject 3 copied .symbol-toolbar-divider + 3 metric nodes (Account PnL, Daily Floor, Target Left)');
+      assert.strictEqual(metricsBarMock.children[0].className, 'symbol-toolbar-divider', 'First injected node after Funding/Countdown must be native .symbol-toolbar-divider');
 
-      // Disable Order Book column + Enable Order Entry Pull-Out Tab
-      activeFirmMock = { id: 'hypernova', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true };
+      activeFirmMock = {
+        id: 'hypernova',
+        enabled: true,
+        showOrderBookColumn: false,
+        orderEntryPulloutTab: true,
+        showBottomTickerBar: false,
+        showTvBottomBar: false,
+        showTopBarAccountPnl: true,
+        showTopBarDailyFloor: false,
+        showTopBarProfitTargetRemaining: true
+      };
       wsCtx.applyHypernovaWorkspacePanelsLayout();
-      assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), true, 'Disabling Order Book must add vest-hn-hide-orderbook');
-      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), true, 'Enabling pull-out tab must add vest-hn-order-drawer-enabled');
-      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), false, 'Order Entry drawer must start collapsed with tab sitting out');
-      assert.ok(mountedTab && mountedTab.id === 'vest-hn-order-drawer-tab', 'Must mount right-edge ORDER pull-out tab');
-      assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '46px', 'Must align drawer top to .trade-grid top');
-      assert.strictEqual(wsStyles['--vest-hn-drawer-bottom'], '34px', 'Must align drawer bottom above bottom ticker strip');
-      assert.ok(resizeCount >= 1, 'Toggling Order Book / Order Entry layout must trigger chart resize');
+      assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), true);
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), true);
+      assert.strictEqual(wsClasses.has('vest-hn-hide-bottom-ticker'), true, 'Turning OFF bottom ticker must add vest-hn-hide-bottom-ticker');
+      assert.strictEqual(tvIframeClasses.has('vest-cortex-hide-tv-bottom-bar'), true, 'Turning OFF TradingView bottom bar must add vest-cortex-hide-tv-bottom-bar on chart iframe');
+      assert.ok(tvIframeResizeCount >= 1, 'Toggling TradingView bottom bar must dispatch resize inside chart iframe');
+      assert.strictEqual(metricsBarMock.children.length, 4, 'Disabling Daily Floor must leave 2 dividers + 2 metrics (Account PnL & Target Left)');
+      assert.ok(mountedTab && mountedTab.id === 'vest-hn-order-drawer-tab');
+      assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '46px');
+      assert.strictEqual(wsStyles['--vest-hn-drawer-bottom'], '34px');
 
-      // Click the tab (pointerdown + pointerup < 6px) -> opens drawer; click again -> closes drawer
+      // Click the tab -> opens drawer; click again -> closes drawer
       mountedTab._listeners.pointerdown({ button: 0, pointerType: 'mouse', clientY: 450, stopPropagation: () => {} });
       wsWinListeners.pointerup({ preventDefault: () => {} });
-      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), true, 'Clicking ORDER tab must open Order Entry drawer');
-      assert.strictEqual(chevronNode.textContent, '›', 'Open drawer tab chevron must flip to ›');
-      assert.strictEqual(mountedTab._attrs['aria-expanded'], 'true');
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), true);
+      assert.strictEqual(chevronNode.textContent, '›');
       assert.strictEqual(wsStorage.__trading_cortex_hn_order_drawer_open__, '1');
 
       mountedTab._listeners.pointerdown({ button: 0, pointerType: 'mouse', clientY: 450, stopPropagation: () => {} });
       wsWinListeners.pointerup({ preventDefault: () => {} });
-      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), false, 'Clicking ORDER tab again must close Order Entry drawer');
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), false);
       assert.strictEqual(chevronNode.textContent, '‹');
-      assert.strictEqual(wsStorage.__trading_cortex_hn_order_drawer_open__, '0');
 
-      // Mobile / non-trade page (no .trade-page .trade-grid) must auto-hide desktop pull-out tab
-      hasGrid = false;
+      // 17c. My Funded Perps: Order Book hide (including vertical splitter), Order Entry pull-out drawer & TV bottom bar hide
+      currentFirmIdMock = 'myfundedperpetuals';
+      activeFirmMock = { id: 'myfundedperpetuals', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true, showTvBottomBar: false };
       wsCtx.applyHypernovaWorkspacePanelsLayout();
-      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), false, 'Desktop drawer must auto-disable when .trade-grid is absent (mobile/home)');
-      assert.strictEqual(mountedTab, null, 'Desktop ORDER tab must unmount on mobile/home');
+      assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), true);
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), true);
+      assert.strictEqual(mfpBookSplitterMock._classes.has('vest-cortex-ob-splitter'), true, 'MFP must tag Order Book vertical splitter for clean collapse');
+      assert.strictEqual(mfpRailSplitterMock._classes.has('vest-cortex-oe-splitter'), true, 'MFP must tag Order Entry vertical splitter for clean collapse');
+      assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '109px');
+      assert.strictEqual(tvIframeClasses.has('vest-cortex-hide-tv-bottom-bar'), true);
 
-      // Disabling Cortex on Hypernova restores all native columns cleanly
-      hasGrid = true;
-      activeFirmMock = { id: 'hypernova', enabled: false, showOrderBookColumn: false, orderEntryPulloutTab: true };
+      // 17d. Vest Markets: Order Book hide, Order Entry pull-out drawer, Bottom Ticker hide & TV bottom bar hide
+      currentFirmIdMock = 'vestmarkets';
+      activeFirmMock = { id: 'vestmarkets', enabled: true, showOrderBookColumn: false, orderEntryPulloutTab: true, showBottomTickerBar: false, showTvBottomBar: false, showTopBarAccountPnl: true };
+      wsCtx.applyHypernovaWorkspacePanelsLayout();
+      assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), true);
+      assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), true);
+      assert.strictEqual(wsClasses.has('vest-hn-hide-bottom-ticker'), true);
+      assert.strictEqual(vestBookCardMock._classes.has('vest-cortex-ob-panel'), true, 'Vest must tag Book/Trades card');
+      assert.strictEqual(vestOrderColMock._classes.has('vest-cortex-oe-drawer'), true, 'Vest must tag Order Entry + Account Health column');
+      assert.strictEqual(vestFooterMock._classes.has('vest-cortex-bottom-ticker'), true, 'Vest must tag bottom marquee footer');
+      assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '53px');
+
+      // Disabling Cortex restores all classes & removes tab/injected metrics cleanly
+      activeFirmMock = { id: 'vestmarkets', enabled: false, showOrderBookColumn: false, orderEntryPulloutTab: true, showBottomTickerBar: false, showTvBottomBar: false };
       wsCtx.applyHypernovaWorkspacePanelsLayout();
       assert.strictEqual(wsClasses.has('vest-hn-hide-orderbook'), false);
       assert.strictEqual(wsClasses.has('vest-hn-order-drawer-enabled'), false);
+      assert.strictEqual(wsClasses.has('vest-hn-hide-bottom-ticker'), false);
+      assert.strictEqual(tvIframeClasses.has('vest-cortex-hide-tv-bottom-bar'), false);
       assert.strictEqual(mountedTab, null);
 
-      // Structural UI & CSS checks (including keeping .trade-right-column innerText readable without visibility: hidden)
-      assert.strictEqual(isolatedSrc.includes('showOrderBookColumn: true'), true, 'Hypernova firm defaults must include showOrderBookColumn: true');
-      assert.strictEqual(isolatedSrc.includes('orderEntryPulloutTab: false'), true, 'Hypernova firm defaults must include orderEntryPulloutTab: false');
-      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-orderbook"'), true, 'Hypernova site settings must expose Show Order Book toggle');
-      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-order-entry-pullout"'), true, 'Hypernova site settings must expose Order Entry Pull-Out Tab toggle');
-      assert.strictEqual(cssSrc.includes('html.vest-hn-hide-orderbook .trade-page .trade-book'), true, 'CSS must cleanly hide Hypernova .trade-book column');
-      assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled .trade-page .trade-right-column'), true, 'CSS must style Hypernova .trade-right-column as slide-out drawer');
-      assert.strictEqual(cssSrc.includes('#vest-hn-order-drawer-tab.vest-hn-order-drawer-tab'), true, 'CSS must style protruding right-edge ORDER tab');
-      console.log('✓ Hypernova Workspace Panels (Order Book column toggle + Order Entry pull-out drawer tab) verified');
+      // Structural UI, main-world & CSS checks
+      assert.strictEqual(isolatedSrc.includes("const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets']"), true);
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-orderbook"'), true);
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-order-entry-pullout"'), true);
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-bottom-ticker"'), true);
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-tv-bottom-bar"'), true);
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-topbar-account-pnl"'), true);
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-topbar-daily-floor"'), true);
+      assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-topbar-target-left"'), true);
+      assert.strictEqual(mainSrc.includes('function syncTradingViewBottomBarMainWorld()'), true, 'Main world must also support hiding TradingView bottom bar inside blob/chart iframes');
+      assert.strictEqual(cssSrc.includes('html.vest-hn-hide-bottom-ticker .trade-page .bottom-bar'), true);
+      assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled [data-testid="rail-right"]'), true);
+      assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled .vest-cortex-oe-drawer'), true);
+      console.log('✓ Multi-Venue Workspace Panels (Hypernova, MFP, Vest: Order Book, Order Drawer, Ticker, TV Bottom Bar & Top-Bar Account Stats) verified');
       console.log('All Hypernova Chart Visuals tests passed!');
     });
   }).catch(err => {

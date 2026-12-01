@@ -1,6 +1,25 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.176`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.177`) are documented in this file.
+
+---
+
+## [v1.1.177] — 2026-12-01
+
+### ✨ Hypernova Top-Bar Account Metrics, Bottom Ticker Toggle, TradingView Bottom Bar Toggle & Full Multi-Venue Rollout (Hypernova, My Funded Perps & Vest Markets)
+- **Hypernova Top Symbol Bar Live Account Metrics (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Copies Hypernova's exact native `.symbol-toolbar-divider` directly after **`Funding / Countdown`** and adds three individually toggleable live stats inside **Perp Firms → Hypernova → Workspace Panels & Bars**:
+    1. **Active Account PnL** (`showTopBarAccountPnl`): Shows overall account PnL (`Account Value - Start`, plus inline `Today` / `Open` sub-readout and full hover breakdown), ticking live even while the Order Entry drawer is closed.
+    2. **Daily Loss Floor** (`showTopBarDailyFloor`): Computes and displays the exact daily equity floor not to hit today plus remaining dollar cushion (`$X left`, turning red when cushion drops to `<= 25%` of the daily limit).
+    3. **Profit Target Remaining** (`showTopBarProfitTargetRemaining`): Displays exact dollar amount remaining to hit the Assessment Profit Target (`Target - Account Value`, or **`TARGET HIT!`** in green once reached).
+- **Bottom Market Ticker Bar Toggle (`showBottomTickerBar`)**:
+  - Added **Show Bottom Market Ticker Bar** toggle on **Hypernova** (`.bottom-bar[data-testid="price-ticker"]`) and **Vest Markets** (scrolling marquee `footer`), letting the workspace and chart expand smoothly into the freed vertical space.
+- **TradingView Bottom Bar Toggle (`showTvBottomBar`) across Hypernova, My Funded Perps & Vest Markets (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Added **Show TradingView Bottom Bar (`5y / 1d / UTC / Auto`)** toggle across all three venues; hides `.chart-toolbar.chart-controls-bar` / `.layout__area--bottom` inside the TradingView chart iframe (both from top window and inside main-world `blob:` iframes), expands `.layout__area--center > .chart-container` to `100%`, and dispatches an iframe resize so candles cleanly reclaim all `39px`.
+- **Full Order Book Toggle + Order Entry Pull-Out Tab Rollout to My Funded Perps & Vest Markets**:
+  - Extended **Show Order Book & Trades Column** (`showOrderBookColumn`, including collapsing adjacent `react-resizable-panels` splitters cleanly) and **Order Entry Right-Edge Pull-Out Tab** (`orderEntryPulloutTab`, with per-venue `localStorage` persistence and dropdown-safe `z-index: 44/45`) to **My Funded Perps** (`#book` / `#rail-right`) and **Vest Markets** (`activity-tab-order-book` card / `order-form` + `#account-health` column + top-bar Account PnL).
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Expanded Section 17 VM tests to cover exact Assessment `Account PnL` / `Daily Floor` / `Profit Target Remaining` math, copied native `.symbol-toolbar-divider` injection, bottom ticker hiding, TradingView bottom bar iframe hiding, and multi-venue Order Book + Order Entry drawer behavior across Hypernova, My Funded Perps, and Vest Markets.
 
 ---
 
