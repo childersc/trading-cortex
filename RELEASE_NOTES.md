@@ -1,3 +1,8 @@
+Trading Cortex v1.1.183 — Mobile Top Bar Live Account PnL, Daily Floor & Target Left (Hypernova, MFP & Vest)
+
+- **Mobile Top Menu Account Stats Ribbon (`v1.1.183`)**: Brought the exact desktop Top Symbol Bar Account Stats (**Active Account PnL**, **Daily Loss Floor / Limit / Health**, and **Profit Target Remaining / Equity**) directly into the **Cortex Mobile Top Bar** at the very top of the screen across **Hypernova**, **My Funded Perps**, and **Vest Markets**—controlled by the same 3 per-firm switches, with automatic header push-down (zero overlap) and tap-to-view full breakdown toast.
+- **Hypernova Mobile Live Scraping & `Details` Bar (`v1.1.183`)**: Fixed Hypernova mobile where `[data-testid="portfolio-summary"]` is unmounted by scraping live Equity + Today's PnL from the mobile strip and passively capturing exact assessment rules (`startingBalance`, `dailyLossLimit`, `maxDrawdown`, `profitTarget`) from Hypernova's `EvaluationService` API (plus per-account caching & red-day daily floor math). Hypernova Mobile's expanded **`Details`** row also now shows the exact metrics right after **Funding / Countdown** with smooth horizontal swipe.
+
 Trading Cortex v1.1.182 — Hypernova Stats Strictly After Funding/Countdown + Full MFP & Vest Top-Bar Account Status
 
 - **Hypernova Top-Bar Placement Fixed (`v1.1.182`)**: Account PnL, Daily Floor, and Target Left now stay strictly **after Funding / Countdown** (with a matching native vertical divider) even when Hypernova's React app mounts Funding / Countdown asynchronously after page load.

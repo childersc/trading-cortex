@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.182`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.183`) are documented in this file.
+
+---
+
+## [v1.1.183] — 2026-12-01
+
+### 📱 Mobile Top Bar Live Account Stats (Account PnL, Daily Floor / Health & Target Left / Equity) + Hypernova Mobile Scraping
+- **Cortex Mobile Top Menu Live Stats Strip (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Added a sleek, compact live account stats ribbon (`#vest-mobile-dock-stats`) right inside the **Cortex Mobile Top Bar** (`#vest-cortex-mobile-dock`) across **Hypernova**, **My Funded Perps**, and **Vest Markets**, controlled by the exact same three per-firm toggles (**Active Account PnL**, **Daily Loss Floor / Limit / Health**, **Profit Target Remaining / Account Equity**).
+  - Automatically measures the updated mobile dock height (`36px` ↔ `66px`) and smoothly shifts top-pinned site headers via `syncMobileTopDockLayoutPush()` so nothing ever overlaps, and supports tapping any mobile stat cell to show the full breakdown toast (equity, starting balance, daily buffer, drawdown, and profit target progress).
+- **Hypernova Mobile Account Scraping & Passive Evaluation Rules Capture (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Because Hypernova unmounts `[data-testid="portfolio-summary"]` on mobile unless the sheet is manually opened, `scrapeHypernovaPortfolioSummaryRaw()` now scrapes live Equity (`portfolio-summary-strip-value`), Today's PnL (`portfolio-summary-strip-today` + `data-tone`), and meter progress (`account-meter-marker`) directly from `button[data-testid="portfolio-summary-strip"]`.
+  - Added passive `EvaluationService` / `TradingService` capture (`VEST_HN_EVAL_RULES_CAPTURED`) in `content/content-main.js` (`ListEvaluationProducts`, `ListTradingAccounts`, `ListNotifications`, and active `portfolioId`) plus per-account `localStorage` caching and geometric meter fallback—so **Daily Floor**, **Buffer Left**, and **Target Left** stay live automatically on mobile from the first second without opening the account sheet.
+  - Also fixed red-day `dailyFloor` calculation when `dailyLossAmount` is unmounted (`(accountValue - dailyPnl) - dailyLossLimit`), and populated Hypernova Mobile's expanded **`Details`** strip (`.quote-rail-details .symbol-toolbar-metrics`, strictly after `Funding / Countdown`) with horizontal touch scroll.
+- **Tests (`tests/hypernova-chart-visuals.test.js`, `tests/mobile-userscript-and-topdock.test.js`)**:
+  - Added Section 17f VM tests verifying Hypernova cold geometric fallback, passive `EvaluationService` rules capture, red-day daily floor math, mobile `Details` strip injection after `Funding / Countdown`, MFP & Vest mobile top-bar stats without desktop anchors, tap-to-toast breakdown, and clean `66px` → `36px` dock height collapse on toggle OFF.
 
 ---
 

@@ -1920,14 +1920,9 @@ function extractBlock(src, startMarker, endMarker) {
           querySelector: (sel) => {
             if (sel === '.vest-hn-od-chevron') return chevronNode;
             for (const c of children) {
-              if (sel.startsWith('[data-vest-hn-topbar-node="')) {
-                const want = sel.slice(27, -2);
-                if (c.getAttribute('data-vest-hn-topbar-node') === want) return c;
-              }
-              if (sel.startsWith('[data-testid="')) {
-                const want = sel.slice(14, -2);
-                if (c.getAttribute('data-testid') === want) return c;
-              }
+              if (sel.startsWith('#') && c.id === sel.slice(1)) return c;
+              const attrEqM = sel.match(/^\[([a-z0-9-]+)="([^"]*)"\]$/i);
+              if (attrEqM && c.getAttribute(attrEqM[1]) === attrEqM[2]) return c;
               if (sel.startsWith('.') && c.className && c.className.split(/\s+/).includes(sel.slice(1))) return c;
               const sub = c.querySelector ? c.querySelector(sel) : null;
               if (sub) return sub;
@@ -1936,8 +1931,9 @@ function extractBlock(src, startMarker, endMarker) {
           },
           querySelectorAll: (sel) => {
             const out = [];
+            const attrOnlyM = sel.match(/^\[([a-z0-9-]+)\]$/i);
             for (const c of children) {
-              if (sel === '[data-vest-hn-topbar-node]' && c.getAttribute('data-vest-hn-topbar-node')) out.push(c);
+              if (attrOnlyM && c.getAttribute(attrOnlyM[1])) out.push(c);
             }
             return out;
           },
@@ -2305,6 +2301,201 @@ function extractBlock(src, startMarker, endMarker) {
       wsCtx.window.dispatchEvent = origDispatch;
       wsCtx.document.querySelector = origQuerySel;
 
+      // 17f. Mobile Top Bar Account Stats (#vest-mobile-dock-stats) & Hypernova Mobile Strip Scraping (v1.1.183)
+      {
+        const mobileDockMock = makeMockNode('div');
+        mobileDockMock.id = 'vest-cortex-mobile-dock';
+        mobileDockMock.isConnected = true;
+        mobileDockMock.contains = (child) => {
+          let cur = child;
+          while (cur) {
+            if (cur === mobileDockMock) return true;
+            cur = cur.parentElement;
+          }
+          return false;
+        };
+        mobileDockMock.getBoundingClientRect = () => ({
+          top: 0,
+          left: 0,
+          width: 390,
+          height: mobileDockMock.children.some(c => c.id === 'vest-mobile-dock-stats') ? 66 : 36
+        });
+
+        let mobileStripEquity = '$5,003.68';
+        let mobileStripToday = 'Today +$3.68';
+        let mobileStripTone = 'positive';
+        let mobileMarkerLeft = 'left: 50.4089%;';
+        let useDesktopSummary = false;
+        let hideMfpDesktopBar = false;
+        let hideVestDesktopBar = false;
+        let lastPushedDockH = 0;
+        const toastedMessages = [];
+
+        const mockMobileStrip = {
+          querySelector: (sel) => {
+            if (sel === '[data-testid="portfolio-summary-strip-value"]') return { textContent: mobileStripEquity };
+            if (sel === '[data-testid="portfolio-summary-strip-today"]') {
+              return { textContent: mobileStripToday, getAttribute: (k) => (k === 'data-tone' ? mobileStripTone : null) };
+            }
+            if (sel === '[data-testid="account-meter-marker"]') {
+              return { getAttribute: (k) => (k === 'style' ? mobileMarkerLeft : null), style: {} };
+            }
+            return null;
+          }
+        };
+
+        const mobStorage = {};
+        const mobMetricsBar = makeMockNode('div');
+        const mobFundingChild = makeMockNode('div');
+        mobFundingChild.className = 'symbol-toolbar-metric';
+        mobFundingChild.textContent = 'Funding / Countdown -0.0031% / 52:22';
+        mobMetricsBar.appendChild(mobFundingChild);
+
+        const mobCtx = {
+          isTopWindow: true,
+          WORKSPACE_PANELS_SUPPORTED_FIRM_IDS: ['hypernova', 'myfundedperpetuals', 'vestmarkets'],
+          CORTEX_MOBILE_DOCK_ID: 'vest-cortex-mobile-dock',
+          CORTEX_MOBILE_DOCK_DEFAULT_HEIGHT: 36,
+          lastMobileTopDockHeight: 36,
+          syncMobileTopDockLayoutPush: (h) => { lastPushedDockH = h; mobCtx.lastMobileTopDockHeight = h; },
+          showToast: (msg) => toastedMessages.push(msg),
+          Event: function (t) { this.type = t; },
+          setTimeout: () => 1,
+          setInterval: () => 1,
+          requestAnimationFrame: (fn) => { fn(); return 1; },
+          getChartVisualsHostFirmId: () => currentFirmIdMock,
+          getActivePerpFirm: () => activeFirmMock,
+          window: {
+            innerHeight: 844,
+            innerWidth: 390,
+            localStorage: {
+              getItem: (k) => (k in mobStorage ? mobStorage[k] : null),
+              setItem: (k, v) => { mobStorage[k] = String(v); }
+            },
+            dispatchEvent: () => {},
+            addEventListener: () => {},
+            removeEventListener: () => {}
+          },
+          document: {
+            documentElement: {
+              classList: { toggle: () => {}, remove: () => {}, contains: () => false },
+              style: { setProperty: () => {}, removeProperty: () => {} }
+            },
+            body: { appendChild: (el) => el },
+            getElementById: (id) => {
+              if (id === 'vest-cortex-mobile-dock') return mobileDockMock;
+              if (id === 'vest-mobile-dock-stats') return mobileDockMock.children.find(c => c.id === 'vest-mobile-dock-stats') || null;
+              if (id === 'account-health' && currentFirmIdMock === 'vestmarkets') return vestAccountHealthMock;
+              return null;
+            },
+            createElement: (t) => makeMockNode(t),
+            querySelector: (sel) => {
+              if (sel === '[data-testid="account-selector-trigger"], button[data-testid*="account-selector"]') return { textContent: 'A16' };
+              if (sel === '.symbol-toolbar-metrics') return currentFirmIdMock === 'hypernova' ? mobMetricsBar : null;
+              if (sel === '[data-testid="portfolio-summary"], .portfolio-summary-root, .account-overview') {
+                return (currentFirmIdMock === 'hypernova' && useDesktopSummary) ? mockPortfolioSummary : null;
+              }
+              if (sel === '[data-testid="portfolio-summary-strip"], .portfolio-summary-strip') {
+                return currentFirmIdMock === 'hypernova' ? mockMobileStrip : null;
+              }
+              if (sel === 'header') return currentFirmIdMock === 'myfundedperpetuals' ? mfpHeaderMock : null;
+              if (sel === '[data-testid="positions"], #positions, [data-testid="market"], #market') {
+                return currentFirmIdMock === 'myfundedperpetuals' ? mfpPositionsMock : null;
+              }
+              if (sel === '[data-testid="market-volume24h"]') {
+                return (currentFirmIdMock === 'vestmarkets' && !hideVestDesktopBar) ? vestVolValMock : null;
+              }
+              return null;
+            },
+            querySelectorAll: (sel) => {
+              if (sel === '[data-vest-hn-topbar-node]') return mobMetricsBar.querySelectorAll(sel);
+              if (sel === 'main section, section') return (currentFirmIdMock === 'myfundedperpetuals' && !hideMfpDesktopBar) ? [mfpTopBarSectionMock] : [];
+              return [];
+            },
+            addEventListener: () => {}
+          }
+        };
+        vm.runInNewContext(
+          `${parseNumBlock}
+           ${wsBlock}
+           this.handleHypernovaEvalRulesCaptured = handleHypernovaEvalRulesCaptured;
+           this.applyHypernovaWorkspacePanelsLayout = applyHypernovaWorkspacePanelsLayout;
+           this.computeHypernovaAccountMetrics = computeHypernovaAccountMetrics;`,
+          mobCtx
+        );
+
+        // 17f-1. Cold start (zero cache, zero API yet): infers $5,000 start & $5,450 target from meter marker geometry
+        currentFirmIdMock = 'hypernova';
+        activeFirmMock = { id: 'hypernova', enabled: true, showTopBarAccountPnl: true, showTopBarDailyFloor: true, showTopBarProfitTargetRemaining: true };
+        mobileStripEquity = '$5,006.83';
+        mobileStripToday = 'Today +$6.83';
+        mobileStripTone = 'positive';
+        mobileMarkerLeft = 'left: 50.7589%;';
+        mobCtx.applyHypernovaWorkspacePanelsLayout();
+        let mobStatsEl = mobCtx.document.getElementById('vest-mobile-dock-stats');
+        assert.ok(mobStatsEl, 'Mobile dock stats ribbon must render on cold Hypernova mobile load');
+        assert.strictEqual(lastPushedDockH, 66, 'Mounting mobile dock stats must push top-pinned site headers down to 66px');
+        assert.strictEqual(mobStatsEl.children[0].querySelector('.vest-hn-topbar-val-main').textContent, '+$6.83', 'Cold geometric fallback must compute +$6.83 Account PnL');
+
+        // 17f-2. Passive EvaluationService API capture arrives -> exact Daily Floor ($4,850), Buffer ($153.68 left), and Target Left ($446.32)
+        mobileStripEquity = '$5,003.68';
+        mobileStripToday = 'Today +$3.68';
+        mobileStripTone = 'positive';
+        mobCtx.handleHypernovaEvalRulesCaptured({
+          activePortfolioId: '01a212a1-bd1b-719e-9b0d-84a8df57de88',
+          activeRules: { meterStart: 5000, meterBreach: 4850, meterTarget: 5450, dailyLossLimit: 150, profitTargetLimit: 450 },
+          rulesByAccountId: { '01a212a1-bd1b-719e-9b0d-84a8df57de88': { meterStart: 5000, meterBreach: 4850, meterTarget: 5450, dailyLossLimit: 150, profitTargetLimit: 450 } }
+        });
+        mobStatsEl = mobCtx.document.getElementById('vest-mobile-dock-stats');
+        const mobMetricBtns = mobStatsEl.children.filter(c => (c.getAttribute('data-vest-mobile-stat-node') || '').startsWith('metric-'));
+        assert.strictEqual(mobMetricBtns.length, 3, 'Mobile dock must render all 3 metrics (Account PnL, Daily Floor, Target Left)');
+        assert.strictEqual(mobMetricBtns[0].querySelector('.vest-hn-topbar-val-main').textContent, '+$3.68');
+        assert.strictEqual(mobMetricBtns[1].querySelector('.vest-hn-topbar-val-main').textContent, '$4,850');
+        assert.strictEqual(mobMetricBtns[1].querySelector('.vest-hn-topbar-val-sub').textContent, ' / $153.68 left');
+        assert.strictEqual(mobMetricBtns[2].querySelector('.vest-hn-topbar-val-main').textContent, '$446.32');
+        assert.strictEqual(mobMetricBtns[2].querySelector('.vest-hn-topbar-val-sub').textContent, ' / $5,450');
+        // Tapping a metric on mobile opens the full breakdown toast
+        mobMetricBtns[1]._listeners.click({ stopPropagation: () => {} });
+        assert.strictEqual(toastedMessages.length, 1);
+        assert.ok(toastedMessages[0].includes('$4,850.00'), 'Tapping mobile stat cell must toast full Daily Floor breakdown');
+        // Hypernova Mobile expanded Details strip ALSO gets the 3 desktop-identical metrics right after Funding / Countdown
+        assert.strictEqual(mobMetricsBar.children[0], mobFundingChild, 'Mobile Details Funding / Countdown must remain before injected metrics');
+        assert.strictEqual(mobMetricsBar.querySelectorAll('[data-vest-hn-topbar-node]').length, 6, 'Mobile Details strip must also inject 3 dividers + 3 metrics');
+
+        // 17f-3. Red day on mobile (dailyLossAmount unmounted): start-of-day floor stays $4,850 ($100 left, NOT $4,800!)
+        mobileStripEquity = '$4,950.00';
+        mobileStripToday = 'Today -$50.00';
+        mobileStripTone = 'negative';
+        mobCtx.applyHypernovaWorkspacePanelsLayout();
+        assert.strictEqual(mobMetricBtns[0].querySelector('.vest-hn-topbar-val-main').textContent, '-$50.00');
+        assert.strictEqual(mobMetricBtns[1].querySelector('.vest-hn-topbar-val-main').textContent, '$4,850');
+        assert.strictEqual(mobMetricBtns[1].querySelector('.vest-hn-topbar-val-sub').textContent, ' / $100 left');
+        assert.strictEqual(mobMetricBtns[2].querySelector('.vest-hn-topbar-val-main').textContent, '$500.00');
+
+        // 17f-4. MFP & Vest mobile dock stats render cleanly even when desktop symbol strips are absent
+        hideMfpDesktopBar = true;
+        currentFirmIdMock = 'myfundedperpetuals';
+        activeFirmMock = { id: 'myfundedperpetuals', enabled: true, showTopBarAccountPnl: true, showTopBarDailyFloor: true, showTopBarProfitTargetRemaining: true };
+        mobCtx.applyHypernovaWorkspacePanelsLayout();
+        const mfpMobMetrics = mobCtx.document.getElementById('vest-mobile-dock-stats').children.filter(c => (c.getAttribute('data-vest-mobile-stat-node') || '').startsWith('metric-'));
+        assert.strictEqual(mfpMobMetrics.length, 3, 'MFP mobile dock must render Account PnL, Daily Limit, and Account Equity even without desktop symbol bar');
+        assert.strictEqual(mfpMobMetrics[0].querySelector('.vest-hn-topbar-val-main').textContent, '-$290.44');
+
+        hideVestDesktopBar = true;
+        currentFirmIdMock = 'vestmarkets';
+        activeFirmMock = { id: 'vestmarkets', enabled: true, showTopBarAccountPnl: true, showTopBarDailyFloor: true, showTopBarProfitTargetRemaining: true };
+        mobCtx.applyHypernovaWorkspacePanelsLayout();
+        const vestMobMetrics = mobCtx.document.getElementById('vest-mobile-dock-stats').children.filter(c => (c.getAttribute('data-vest-mobile-stat-node') || '').startsWith('metric-'));
+        assert.strictEqual(vestMobMetrics.length, 3, 'Vest mobile dock must render Account PnL, Account Health, and Account Value even without desktop symbol bar');
+        assert.strictEqual(vestMobMetrics[0].querySelector('.vest-hn-topbar-val-main').textContent, '+$0.08');
+
+        // 17f-5. Turning all 3 toggles OFF removes mobile dock stats ribbon and shrinks top push-down back to 36px
+        activeFirmMock = { id: 'vestmarkets', enabled: true, showTopBarAccountPnl: false, showTopBarDailyFloor: false, showTopBarProfitTargetRemaining: false };
+        mobCtx.applyHypernovaWorkspacePanelsLayout();
+        assert.strictEqual(mobCtx.document.getElementById('vest-mobile-dock-stats'), null, 'Turning all 3 toggles OFF must remove #vest-mobile-dock-stats');
+        assert.strictEqual(lastPushedDockH, 36, 'Removing mobile dock stats must shrink dock push-down cleanly back to 36px');
+      }
+
       // Structural UI, main-world & CSS checks
       assert.strictEqual(isolatedSrc.includes("const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets']"), true);
       assert.strictEqual(isolatedSrc.includes('let isApplyingWorkspaceLayout = false;'), true, 'Workspace layout must have re-entrancy guard');
@@ -2316,11 +2507,13 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-topbar-account-pnl"'), true);
       assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-topbar-daily-floor"'), true);
       assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-topbar-target-left"'), true);
+      assert.strictEqual(mainSrc.includes('VEST_HN_EVAL_RULES_CAPTURED'), true, 'Main world must passively capture Hypernova EvaluationService rules for mobile');
+      assert.strictEqual(isolatedSrc.includes('function syncMobileTopDockAccountMetrics('), true, 'Isolated world must render live account stats in mobile top dock');
       assert.strictEqual(mainSrc.includes('function syncTradingViewBottomBarMainWorld()'), true, 'Main world must also support hiding TradingView bottom bar inside blob/chart iframes');
       assert.strictEqual(cssSrc.includes('html.vest-hn-hide-bottom-ticker .trade-page .bottom-bar'), true);
       assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled [data-testid="rail-right"]'), true);
       assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled .vest-cortex-oe-drawer'), true);
-      console.log('✓ Multi-Venue Workspace Panels (Hypernova, MFP, Vest: Order Book, Order Drawer, Ticker, TV Bottom Bar, Top-Bar Account Stats & Anti-Lockup Guards) verified');
+      console.log('✓ Multi-Venue Workspace Panels (Hypernova, MFP, Vest: Order Book, Order Drawer, Ticker, TV Bottom Bar, Desktop & Mobile Top-Bar Account Stats & Anti-Lockup Guards) verified');
       console.log('All Hypernova Chart Visuals tests passed!');
     });
   }).catch(err => {

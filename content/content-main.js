@@ -23386,6 +23386,188 @@
     const TRADE_URL_RE = /trade|fill|position|history|pnl|closed/i;
     const ACCOUNT_URL_RE = /account|subaccount|portfolio|balance|equity|wallet|user|prop|eval|funded|challenge|trading|position|me|profile|graphql|perp|blotter|summary|state/i;
 
+    // Passive Hypernova EvaluationService / TradingService rules capture (powers exact Daily Floor & Profit Target on mobile when portfolio-summary sheet is unmounted)
+    const hnEvalProductsById = Object.create(null);
+    const hnTradingAccountsById = Object.create(null);
+    const hnNotificationRulesByAcctId = Object.create(null);
+    let hnActivePortfolioId = '';
+    let lastHnEvalRulesSig = '';
+
+    const buildHnRulesFromNumbers = (startingBalance, profitTargetPct, dailyLossPct, maxDrawdownPct, meta = {}) => {
+      const start = Number(startingBalance);
+      if (!Number.isFinite(start) || start <= 0) return null;
+      const ptPct = Number(profitTargetPct);
+      const dllPct = Number(dailyLossPct);
+      const mddPct = Number(maxDrawdownPct);
+      const profitTargetLimit = Number.isFinite(ptPct) && ptPct > 0 ? Math.round(start * (ptPct / 100) * 100) / 100 : null;
+      const dailyLossLimit = Number.isFinite(dllPct) && dllPct > 0 ? Math.round(start * (dllPct / 100) * 100) / 100 : null;
+      const maxDrawdownUsd = Number.isFinite(mddPct) && mddPct > 0 ? Math.round(start * (mddPct / 100) * 100) / 100 : null;
+      return {
+        tradingAccountId: meta.tradingAccountId || '',
+        accountType: meta.accountType || '',
+        state: meta.state || '',
+        tier: meta.tier || '',
+        meterStart: start,
+        meterBreach: maxDrawdownUsd !== null ? Math.max(0, Math.round((start - maxDrawdownUsd) * 100) / 100) : null,
+        meterTarget: profitTargetLimit !== null ? Math.round((start + profitTargetLimit) * 100) / 100 : null,
+        dailyLossLimit,
+        profitTargetLimit
+      };
+    };
+
+    const emitHypernovaEvalRulesIfReady = () => {
+      if (!isHypernovaMainWorldHost()) return;
+      const rulesByAccountId = Object.create(null);
+      const acctIds = Object.keys(hnTradingAccountsById);
+      const notifIds = Object.keys(hnNotificationRulesByAcctId);
+      const allIds = Array.from(new Set([...acctIds, ...notifIds]));
+      if (!allIds.length) return;
+
+      for (let i = 0; i < allIds.length; i++) {
+        const id = allIds[i];
+        const acct = hnTradingAccountsById[id] || null;
+        const prod = acct && acct.evaluationProductId ? hnEvalProductsById[acct.evaluationProductId] : null;
+        const notif = hnNotificationRulesByAcctId[id] || null;
+        let rules = null;
+        if (prod) {
+          rules = buildHnRulesFromNumbers(
+            prod.startingBalance,
+            prod.profitTargetPct,
+            prod.dailyLossPct,
+            prod.maxDrawdownPct,
+            {
+              tradingAccountId: id,
+              accountType: acct ? acct.accountType : '',
+              state: acct ? acct.state : '',
+              tier: prod.tier || ''
+            }
+          );
+        } else if (notif) {
+          rules = buildHnRulesFromNumbers(
+            notif.startingBalance,
+            notif.profitTargetPct,
+            notif.dailyLossPct,
+            notif.maxDrawdownPct,
+            {
+              tradingAccountId: id,
+              accountType: acct ? acct.accountType : '',
+              state: acct ? acct.state : ''
+            }
+          );
+        }
+        if (rules) {
+          rulesByAccountId[id] = rules;
+        }
+      }
+
+      const ruleKeys = Object.keys(rulesByAccountId);
+      if (!ruleKeys.length) return;
+
+      let activeRules = (hnActivePortfolioId && rulesByAccountId[hnActivePortfolioId]) || null;
+      if (!activeRules) {
+        for (let i = 0; i < acctIds.length; i++) {
+          const a = hnTradingAccountsById[acctIds[i]];
+          if (a && a.state === 'TRADING_ACCOUNT_STATE_ACTIVE' &&
+              (a.accountType === 'TRADING_ACCOUNT_TYPE_EVALUATION' || a.accountType === 'TRADING_ACCOUNT_TYPE_FUNDED') &&
+              rulesByAccountId[a.tradingAccountId]) {
+            activeRules = rulesByAccountId[a.tradingAccountId];
+            break;
+          }
+        }
+      }
+      if (!activeRules) {
+        for (let i = 0; i < acctIds.length; i++) {
+          const a = hnTradingAccountsById[acctIds[i]];
+          if (a && a.state === 'TRADING_ACCOUNT_STATE_ACTIVE' && rulesByAccountId[a.tradingAccountId]) {
+            activeRules = rulesByAccountId[a.tradingAccountId];
+            break;
+          }
+        }
+      }
+      if (!activeRules) {
+        activeRules = rulesByAccountId[ruleKeys[0]] || null;
+      }
+
+      const sig = JSON.stringify({ id: hnActivePortfolioId, activeRules, count: ruleKeys.length });
+      if (sig === lastHnEvalRulesSig) return;
+      lastHnEvalRulesSig = sig;
+      postToIsolated({
+        type: 'VEST_HN_EVAL_RULES_CAPTURED',
+        activePortfolioId: hnActivePortfolioId,
+        activeRules,
+        rulesByAccountId
+      });
+    };
+
+    const captureHypernovaRequestPortfolioId = (url, rawBody) => {
+      if (!isHypernovaMainWorldHost() || !rawBody) return;
+      if (!/hypernova\.services\./i.test(String(url || ''))) return;
+      let bodyStr = '';
+      if (typeof rawBody === 'string') {
+        bodyStr = rawBody;
+      } else if (typeof TextDecoder === 'function' && (rawBody instanceof Uint8Array || rawBody instanceof ArrayBuffer)) {
+        try {
+          const bytes = rawBody instanceof Uint8Array ? rawBody : new Uint8Array(rawBody);
+          if (bytes.byteLength > 0 && bytes.byteLength <= 16384) {
+            bodyStr = new TextDecoder().decode(bytes);
+          }
+        } catch (e) {}
+      }
+      if (!bodyStr || (!bodyStr.includes('portfolioId') && !bodyStr.includes('tradingAccountId'))) return;
+      const m = bodyStr.match(/"(?:portfolioId|tradingAccountId)"\s*:\s*"([0-9a-f-]{8,64})"/i);
+      if (m && m[1] && m[1] !== hnActivePortfolioId) {
+        hnActivePortfolioId = m[1];
+        emitHypernovaEvalRulesIfReady();
+      }
+    };
+
+    const processHypernovaEvalPayload = (data, url) => {
+      if (!isHypernovaMainWorldHost() || !data || typeof data !== 'object') return;
+      let changed = false;
+      if (Array.isArray(data.products) && /ListEvaluationProducts/i.test(String(url || ''))) {
+        for (let i = 0; i < data.products.length; i++) {
+          const p = data.products[i];
+          if (!p || !p.evaluationProductId) continue;
+          hnEvalProductsById[p.evaluationProductId] = {
+            startingBalance: Number(p.startingBalance),
+            profitTargetPct: Number(p.profitTarget),
+            dailyLossPct: Number(p.dailyLossLimit),
+            maxDrawdownPct: Number(p.maxDrawdown),
+            tier: String(p.tier || '')
+          };
+          changed = true;
+        }
+      }
+      if (Array.isArray(data.tradingAccounts)) {
+        for (let i = 0; i < data.tradingAccounts.length; i++) {
+          const a = data.tradingAccounts[i];
+          if (!a || !a.tradingAccountId) continue;
+          hnTradingAccountsById[a.tradingAccountId] = {
+            tradingAccountId: a.tradingAccountId,
+            evaluationProductId: a.evaluationProductId || '',
+            state: String(a.state || ''),
+            accountType: String(a.accountType || ''),
+            createdAt: String(a.createdAt || '')
+          };
+          changed = true;
+        }
+      }
+      if (Array.isArray(data.notifications)) {
+        for (let i = 0; i < data.notifications.length; i++) {
+          const ap = data.notifications[i] && data.notifications[i].assessmentPurchased;
+          if (!ap || !ap.tradingAccountId) continue;
+          hnNotificationRulesByAcctId[ap.tradingAccountId] = {
+            startingBalance: Number(ap.startingBalance),
+            profitTargetPct: Number(ap.profitTargetPct),
+            dailyLossPct: Number(ap.dailyLossPct),
+            maxDrawdownPct: Number(ap.maxDrawdownPct)
+          };
+          changed = true;
+        }
+      }
+      if (changed) emitHypernovaEvalRulesIfReady();
+    };
+
     const processCapturedNetworkJson = (data, url, isTradeUrl, isAccountUrl) => {
       if (isTradeUrl) {
         const trades = extractTradesFromApiPayload(data, url);
@@ -23398,6 +23580,9 @@
         if (accounts.length > 0) {
           postToIsolated({ type: 'VEST_ACCOUNTS_CAPTURED', accounts });
         }
+      }
+      if (isHypernovaMainWorldHost()) {
+        processHypernovaEvalPayload(data, url);
       }
       if (isHypernovaMainWorldHost() && (isTradeUrl || isAccountUrl)) {
         const openPos = extractOpenPositionsFromApiPayload(data, url);
@@ -23418,12 +23603,18 @@
       const origFetch = window.fetch;
       if (typeof origFetch === 'function') {
         window.fetch = async function (...args) {
+          try {
+            const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url ? args[0].url : '');
+            const reqBody = args[1] && args[1].body ? args[1].body : '';
+            if (reqBody) captureHypernovaRequestPortfolioId(reqUrl, reqBody);
+          } catch (e) {}
           const response = await origFetch.apply(this, args);
           try {
             const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url ? args[0].url : '');
             const isTradeUrl = TRADE_URL_RE.test(url);
             const isAccountUrl = ACCOUNT_URL_RE.test(url);
-            if (isTradeUrl || isAccountUrl) {
+            const isHnNotifUrl = isHypernovaMainWorldHost() && /ListNotifications/i.test(url);
+            if (isTradeUrl || isAccountUrl || isHnNotifUrl) {
               const clone = response.clone();
               clone.json().then(data => {
                 processCapturedNetworkJson(data, url, isTradeUrl, isAccountUrl);
@@ -23444,12 +23635,18 @@
           return origOpen.call(this, method, url, ...rest);
         };
         XMLHttpRequest.prototype.send = function (...args) {
+          try {
+            if (typeof args[0] === 'string') {
+              captureHypernovaRequestPortfolioId(this.__tcUrl || '', args[0]);
+            }
+          } catch (e) {}
           this.addEventListener('load', function () {
             try {
               const url = this.__tcUrl || '';
               const isTradeUrl = TRADE_URL_RE.test(url);
               const isAccountUrl = ACCOUNT_URL_RE.test(url);
-              if ((isTradeUrl || isAccountUrl) && this.responseText) {
+              const isHnNotifUrl = isHypernovaMainWorldHost() && /ListNotifications/i.test(url);
+              if ((isTradeUrl || isAccountUrl || isHnNotifUrl) && this.responseText) {
                 const data = JSON.parse(this.responseText);
                 processCapturedNetworkJson(data, url, isTradeUrl, isAccountUrl);
               }

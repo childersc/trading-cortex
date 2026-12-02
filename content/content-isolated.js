@@ -4899,6 +4899,10 @@
       if (isTopWindow && Array.isArray(event.data.accounts) && event.data.accounts.length > 0 && typeof mergeCapturedFirmAccounts === 'function') {
         mergeCapturedFirmAccounts(event.data.accounts);
       }
+    } else if (type === 'VEST_HN_EVAL_RULES_CAPTURED') {
+      if (isTopWindow && typeof handleHypernovaEvalRulesCaptured === 'function') {
+        handleHypernovaEvalRulesCaptured(event.data);
+      }
     } else if (type === 'VEST_TV_ACCOUNTS_RISK_TOGGLE_COLLAPSE') {
       if (isTopWindow) {
         const arb = normalizeAccountsRiskBoxConfig(settings.accountsRiskBox);
@@ -7977,12 +7981,204 @@
     return `$${Math.abs(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
+  function formatTopBarUsdCompact(val) {
+    if (!Number.isFinite(val)) return '--';
+    const abs = Math.abs(val);
+    const isWhole = Math.abs(abs - Math.round(abs)) < 0.005;
+    return `$${abs.toLocaleString(undefined, {
+      minimumFractionDigits: isWhole ? 0 : 2,
+      maximumFractionDigits: isWhole ? 0 : 2
+    })}`;
+  }
+
+  const HN_ACCT_RULES_STORAGE_KEY = '__trading_cortex_hn_acct_rules__';
+  const HN_MOBILE_DOCK_STATS_ID = 'vest-mobile-dock-stats';
+  const HN_STANDARD_ACCOUNT_TIERS = [2500, 5000, 10000, 25000, 50000, 100000, 200000];
+  let hnCachedAccountRulesMap = null;
+  let hnApiEvalRulesPayload = null;
+  let lastMobileDockStatsVisible = false;
+
+  function loadHypernovaAccountRulesCache() {
+    if (hnCachedAccountRulesMap && typeof hnCachedAccountRulesMap === 'object') {
+      return hnCachedAccountRulesMap;
+    }
+    hnCachedAccountRulesMap = {};
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(HN_ACCT_RULES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          hnCachedAccountRulesMap = parsed;
+        }
+      }
+    } catch (e) {}
+    return hnCachedAccountRulesMap;
+  }
+
+  function readActiveHypernovaAccountBadgeKey() {
+    if (typeof document === 'undefined' || !document.querySelector) return '';
+    try {
+      const selEl = document.querySelector('[data-testid="account-selector-trigger"], button[data-testid*="account-selector"]');
+      if (selEl) {
+        const txt = String(selEl.textContent || '').trim();
+        const m = txt.match(/\b([AFD]\d+)\b/i);
+        if (m && m[1]) return m[1].toUpperCase();
+        if (txt && txt.length <= 24) return txt.toUpperCase();
+      }
+      const hdrBtns = document.querySelectorAll ? document.querySelectorAll('header button') : [];
+      for (let i = 0; i < hdrBtns.length && i < 12; i++) {
+        const txt = String(hdrBtns[i].textContent || '').trim();
+        const m = txt.match(/^([AFD]\d+)$/i);
+        if (m && m[1]) return m[1].toUpperCase();
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function persistHypernovaAccountRules(acctKey, rules) {
+    if (!rules || typeof rules !== 'object') return;
+    const pos = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+    };
+    const meterStart = pos(rules.meterStart);
+    if (meterStart === null) return;
+    const clean = {
+      meterStart,
+      meterBreach: pos(rules.meterBreach),
+      meterTarget: pos(rules.meterTarget),
+      dailyLossLimit: pos(rules.dailyLossLimit),
+      profitTargetLimit: pos(rules.profitTargetLimit)
+    };
+    const cache = loadHypernovaAccountRulesCache();
+    const keys = acctKey ? [acctKey, '__latest__'] : ['__latest__'];
+    let dirty = false;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const prev = cache[k];
+      if (!prev ||
+          prev.meterStart !== clean.meterStart ||
+          prev.meterBreach !== clean.meterBreach ||
+          prev.meterTarget !== clean.meterTarget ||
+          prev.dailyLossLimit !== clean.dailyLossLimit ||
+          prev.profitTargetLimit !== clean.profitTargetLimit) {
+        cache[k] = { ...clean, updatedAt: Date.now() };
+        dirty = true;
+      }
+    }
+    if (dirty) {
+      try {
+        if (window.localStorage) {
+          window.localStorage.setItem(HN_ACCT_RULES_STORAGE_KEY, JSON.stringify(cache));
+        }
+      } catch (e) {}
+    }
+  }
+
+  function handleHypernovaEvalRulesCaptured(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    hnApiEvalRulesPayload = payload;
+    const acctKey = readActiveHypernovaAccountBadgeKey();
+    if (payload.activeRules && Number.isFinite(Number(payload.activeRules.meterStart))) {
+      persistHypernovaAccountRules(acctKey, payload.activeRules);
+    }
+    if (!isApplyingWorkspaceLayout) {
+      try { applyHypernovaWorkspacePanelsLayout(); } catch (e) {}
+    }
+  }
+
+  function isRuleStartPlausibleForEquity(meterStart, equity) {
+    const start = Number(meterStart);
+    if (!Number.isFinite(start) || start <= 0) return false;
+    const eq = Number(equity);
+    if (!Number.isFinite(eq) || eq <= 0) return true;
+    return eq >= start * 0.45 && eq <= start * 2.2;
+  }
+
+  function resolveHypernovaMobileFallbackRules(acctKey, accountValue, dailyPnl, markerPct) {
+    const cache = loadHypernovaAccountRulesCache();
+
+    // 1. Exact cached DOM/sheet rules for this account badge (e.g. A16)
+    if (acctKey && cache[acctKey] && isRuleStartPlausibleForEquity(cache[acctKey].meterStart, accountValue)) {
+      return cache[acctKey];
+    }
+
+    // 2. Passive Hypernova EvaluationService API rules (exact startingBalance, profitTarget%, dailyLossLimit%, maxDrawdown%)
+    if (hnApiEvalRulesPayload && typeof hnApiEvalRulesPayload === 'object') {
+      const active = hnApiEvalRulesPayload.activeRules;
+      if (active && isRuleStartPlausibleForEquity(active.meterStart, accountValue)) {
+        return active;
+      }
+      const byId = hnApiEvalRulesPayload.rulesByAccountId;
+      if (byId && typeof byId === 'object') {
+        const candidates = Object.values(byId).filter(r => r && isRuleStartPlausibleForEquity(r.meterStart, accountValue));
+        if (candidates.length === 1) return candidates[0];
+        if (candidates.length > 1 && Number.isFinite(accountValue)) {
+          candidates.sort((a, b) => Math.abs(a.meterStart - accountValue) - Math.abs(b.meterStart - accountValue));
+          return candidates[0];
+        }
+      }
+    }
+
+    // 3. Most recently cached Hypernova rules (if equity matches same balance tier)
+    if (cache.__latest__ && isRuleStartPlausibleForEquity(cache.__latest__.meterStart, accountValue)) {
+      return cache.__latest__;
+    }
+
+    // 4. Smart geometric inference from mobile portfolio-summary-strip meter marker (0%=breach, 50%=start, 100%=target)
+    if (Number.isFinite(accountValue) && accountValue > 0 && Number.isFinite(markerPct)) {
+      const baseGuess = Number.isFinite(dailyPnl) ? (accountValue - dailyPnl) : accountValue;
+      let bestTier = null;
+      let bestRelDiff = Infinity;
+      for (let i = 0; i < HN_STANDARD_ACCOUNT_TIERS.length; i++) {
+        const tier = HN_STANDARD_ACCOUNT_TIERS[i];
+        const relDiff = Math.abs(baseGuess - tier) / tier;
+        if (relDiff <= 0.12 && relDiff < bestRelDiff) {
+          const dirAgrees =
+            (accountValue >= tier - 0.01 && markerPct >= 49.5) ||
+            (accountValue <= tier + 0.01 && markerPct <= 50.5);
+          if (dirAgrees) {
+            bestTier = tier;
+            bestRelDiff = relDiff;
+          }
+        }
+      }
+      if (bestTier !== null) {
+        const snap50 = (v) => Math.max(50, Math.round(v / 50) * 50);
+        let meterTarget = null;
+        let profitTargetLimit = null;
+        let meterBreach = null;
+        if (markerPct > 50.25 && accountValue > bestTier + 0.05) {
+          const span = (accountValue - bestTier) / ((markerPct - 50) / 50);
+          if (Number.isFinite(span) && span >= bestTier * 0.02 && span <= bestTier * 0.3) {
+            profitTargetLimit = snap50(span);
+            meterTarget = bestTier + profitTargetLimit;
+          }
+        } else if (markerPct < 49.75 && accountValue < bestTier - 0.05) {
+          const span = (bestTier - accountValue) / ((50 - markerPct) / 50);
+          if (Number.isFinite(span) && span >= bestTier * 0.01 && span <= bestTier * 0.25) {
+            meterBreach = Math.max(0, bestTier - snap50(span));
+          }
+        }
+        return {
+          meterStart: bestTier,
+          meterBreach,
+          meterTarget,
+          dailyLossLimit: null,
+          profitTargetLimit
+        };
+      }
+    }
+
+    return null;
+  }
+
   function computeHypernovaAccountMetrics(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
-    const numOrNull = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+    const numOrNull = (v) => (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
     const posOrNull = (v) => {
-      const n = Number(v);
-      return Number.isFinite(n) && n > 0 ? n : null;
+      const n = numOrNull(v);
+      return n !== null && n > 0 ? n : null;
     };
     const accountValue = posOrNull(src.accountValue);
     const dailyPnl = numOrNull(src.dailyPnl);
@@ -8013,7 +8209,7 @@
       if (dailyLossLimit !== null) {
         if (dailyLossAmount !== null && dailyLossAmount > 0.005) {
           floorFromDaily = accountValue - Math.max(0, dailyLossLimit - dailyLossAmount);
-        } else if (dailyPnl !== null && dailyPnl > 0) {
+        } else if (dailyPnl !== null) {
           floorFromDaily = (accountValue - dailyPnl) - dailyLossLimit;
         } else {
           floorFromDaily = accountValue - dailyLossLimit;
@@ -8031,6 +8227,9 @@
     } else if (meterBreach !== null) {
       dailyFloor = meterBreach;
     }
+    const effectiveDailyLossAmount = dailyLossAmount !== null
+      ? dailyLossAmount
+      : (dailyPnl !== null && dailyPnl < -0.005 ? Math.abs(dailyPnl) : null);
     const isDailyTight = Boolean(
       dailyBuffer !== null &&
       dailyLossLimit !== null &&
@@ -8059,7 +8258,7 @@
       meterBreach,
       dailyFloor,
       dailyBuffer,
-      dailyLossAmount,
+      dailyLossAmount: effectiveDailyLossAmount,
       dailyLossLimit,
       isDailyTight,
       profitTargetRemaining,
@@ -8071,51 +8270,128 @@
 
   function scrapeHypernovaPortfolioSummaryRaw() {
     if (typeof document === 'undefined' || !document.querySelector) return null;
+    const acctKey = readActiveHypernovaAccountBadgeKey();
     const summary = document.querySelector('[data-testid="portfolio-summary"], .portfolio-summary-root, .account-overview');
-    if (!summary) return null;
-    const readSignedByTestId = (tid) => {
-      const el = summary.querySelector(`[data-testid="${tid}"]`);
-      if (!el) return null;
-      const txt = (el.textContent || '').trim();
-      if (!txt) return null;
-      let val = parseHypernovaNumber(txt);
-      if (!Number.isFinite(val)) return null;
-      const tone = String(el.getAttribute('data-tone') || '').toLowerCase();
-      if (tone === 'negative' && val > 0) val = -val;
-      else if (tone === 'positive' && val < 0) val = Math.abs(val);
-      return val;
-    };
-    const readAbsByTestId = (tid) => {
-      const el = summary.querySelector(`[data-testid="${tid}"]`);
-      if (!el) return null;
-      const txt = (el.textContent || '').trim();
-      if (!txt) return null;
-      const val = Math.abs(parseHypernovaNumber(txt));
-      return Number.isFinite(val) ? val : null;
-    };
-    const accountValue = readAbsByTestId('account-value');
-    const dailyPnl = readSignedByTestId('daily-pnl');
-    const meterBreach = readAbsByTestId('meter-breach');
-    const meterStart = readAbsByTestId('meter-start');
-    const meterTarget = readAbsByTestId('meter-target');
-    const profitTargetAmount = readAbsByTestId('profit-target-amount');
-    const profitTargetLimit = readAbsByTestId('profit-target-limit');
-    const dailyLossAmount = readAbsByTestId('daily-loss-amount');
-    const dailyLossLimit = readAbsByTestId('daily-loss-limit');
-    const unrealizedPnl = readSignedByTestId('unrealized-pnl');
-    if (accountValue === null && dailyPnl === null && unrealizedPnl === null && meterBreach === null && meterTarget === null) {
-      return null;
+    if (summary) {
+      const readSignedByTestId = (tid) => {
+        const el = summary.querySelector(`[data-testid="${tid}"]`);
+        if (!el) return null;
+        const txt = (el.textContent || '').trim();
+        if (!txt) return null;
+        let val = parseHypernovaNumber(txt);
+        if (!Number.isFinite(val)) return null;
+        const tone = String(el.getAttribute('data-tone') || '').toLowerCase();
+        if (tone === 'negative' && val > 0) val = -val;
+        else if (tone === 'positive' && val < 0) val = Math.abs(val);
+        return val;
+      };
+      const readAbsByTestId = (tid) => {
+        const el = summary.querySelector(`[data-testid="${tid}"]`);
+        if (!el) return null;
+        const txt = (el.textContent || '').trim();
+        if (!txt) return null;
+        const val = Math.abs(parseHypernovaNumber(txt));
+        return Number.isFinite(val) ? val : null;
+      };
+      const accountValue = readAbsByTestId('account-value');
+      const dailyPnl = readSignedByTestId('daily-pnl');
+      const meterBreach = readAbsByTestId('meter-breach');
+      const meterStart = readAbsByTestId('meter-start');
+      const meterTarget = readAbsByTestId('meter-target');
+      const profitTargetAmount = readAbsByTestId('profit-target-amount');
+      const profitTargetLimit = readAbsByTestId('profit-target-limit');
+      const dailyLossAmount = readAbsByTestId('daily-loss-amount');
+      const dailyLossLimit = readAbsByTestId('daily-loss-limit');
+      const unrealizedPnl = readSignedByTestId('unrealized-pnl');
+      if (meterStart !== null) {
+        persistHypernovaAccountRules(acctKey, {
+          meterStart,
+          meterBreach,
+          meterTarget,
+          dailyLossLimit,
+          profitTargetLimit
+        });
+      }
+      if (accountValue !== null || dailyPnl !== null || unrealizedPnl !== null || meterBreach !== null || meterTarget !== null) {
+        return {
+          accountValue,
+          dailyPnl,
+          meterBreach,
+          meterStart,
+          meterTarget,
+          profitTargetAmount,
+          profitTargetLimit,
+          dailyLossAmount,
+          dailyLossLimit,
+          unrealizedPnl
+        };
+      }
     }
+
+    // Mobile default view: [data-testid="portfolio-summary"] is unmounted unless user taps the strip sheet.
+    // Scrape live Equity, Today's PnL, and Account Meter Marker from [data-testid="portfolio-summary-strip"]
+    // and merge with cached / API-captured evaluation rules!
+    const mobileStrip = document.querySelector('[data-testid="portfolio-summary-strip"], .portfolio-summary-strip');
+    if (!mobileStrip) return null;
+
+    let accountValue = null;
+    let dailyPnl = null;
+    let markerPct = null;
+
+    const valEl = mobileStrip.querySelector('[data-testid="portfolio-summary-strip-value"]');
+    if (valEl) {
+      const v = Math.abs(parseHypernovaNumber(valEl.textContent || ''));
+      if (Number.isFinite(v) && v > 0) accountValue = v;
+    }
+    const todayEl = mobileStrip.querySelector('[data-testid="portfolio-summary-strip-today"]');
+    if (todayEl) {
+      let d = parseHypernovaNumber(todayEl.textContent || '');
+      if (Number.isFinite(d)) {
+        const tone = String(todayEl.getAttribute('data-tone') || '').toLowerCase();
+        if (tone === 'negative' && d > 0) d = -d;
+        else if (tone === 'positive' && d < 0) d = Math.abs(d);
+        dailyPnl = d;
+      }
+    }
+    const markerEl = mobileStrip.querySelector('[data-testid="account-meter-marker"]');
+    if (markerEl) {
+      const styleStr = String((markerEl.getAttribute && markerEl.getAttribute('style')) || (markerEl.style && markerEl.style.left) || '');
+      const m = styleStr.match(/([0-9]+(?:\.[0-9]+)?)\s*%/);
+      if (m && m[1]) {
+        const pct = parseFloat(m[1]);
+        if (Number.isFinite(pct) && pct >= 0 && pct <= 100) markerPct = pct;
+      }
+    }
+
+    if (accountValue === null && dailyPnl === null) return null;
+
+    const rules = resolveHypernovaMobileFallbackRules(acctKey, accountValue, dailyPnl, markerPct) || {};
+    let unrealizedPnl = null;
+    try {
+      if (typeof lastScrapedPositions !== 'undefined' && Array.isArray(lastScrapedPositions) && lastScrapedPositions.length > 0) {
+        let sum = 0;
+        let hasAny = false;
+        for (let i = 0; i < lastScrapedPositions.length; i++) {
+          const u = Number(lastScrapedPositions[i] && lastScrapedPositions[i].unrealizedPnl);
+          if (Number.isFinite(u)) {
+            sum += u;
+            hasAny = true;
+          }
+        }
+        if (hasAny) unrealizedPnl = sum;
+      }
+    } catch (e) {}
+
     return {
       accountValue,
       dailyPnl,
-      meterBreach,
-      meterStart,
-      meterTarget,
-      profitTargetAmount,
-      profitTargetLimit,
-      dailyLossAmount,
-      dailyLossLimit,
+      meterBreach: rules.meterBreach ?? null,
+      meterStart: rules.meterStart ?? null,
+      meterTarget: rules.meterTarget ?? null,
+      profitTargetAmount: null,
+      profitTargetLimit: rules.profitTargetLimit ?? null,
+      dailyLossAmount: null,
+      dailyLossLimit: rules.dailyLossLimit ?? null,
       unrealizedPnl
     };
   }
@@ -8127,23 +8403,14 @@
     } catch (e) {}
   }
 
-  function syncHypernovaTopBarAccountMetrics(activeFirm) {
-    if (typeof document === 'undefined') return;
+  function buildHypernovaTopBarItems(activeFirm) {
     const showPnl = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarAccountPnl !== false);
     const showFloor = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarDailyFloor !== false);
     const showTarget = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarProfitTargetRemaining !== false);
-    if (!showPnl && !showFloor && !showTarget) {
-      removeInjectedTopBarAccountMetrics();
-      return;
-    }
-    const metricsBar = document.querySelector('.symbol-toolbar-metrics');
-    if (!metricsBar) return;
+    if (!showPnl && !showFloor && !showTarget) return [];
 
     const raw = scrapeHypernovaPortfolioSummaryRaw();
-    if (!raw) {
-      removeInjectedTopBarAccountMetrics();
-      return;
-    }
+    if (!raw) return [];
     const m = computeHypernovaAccountMetrics(raw);
 
     const items = [];
@@ -8155,6 +8422,7 @@
       const subText = showTodaySub
         ? ` / Today ${formatTopBarUsdSigned(m.todayPnl)}`
         : (m.unrealizedPnl !== null && Math.abs(m.unrealizedPnl) >= 0.01 ? ` / Open ${formatTopBarUsdSigned(m.unrealizedPnl)}` : '');
+      const mobileSub = showTodaySub ? ` (${formatTopBarUsdSigned(m.todayPnl)})` : '';
       const tipParts = [];
       if (m.accountValue !== null) tipParts.push(`Equity: ${formatTopBarUsdAbs(m.accountValue)}`);
       if (m.meterStart !== null) tipParts.push(`Start: ${formatTopBarUsdAbs(m.meterStart)}`);
@@ -8166,6 +8434,7 @@
         label: 'Account PnL',
         main: formatTopBarUsdSigned(m.overallPnl),
         sub: subText,
+        mobileSub,
         toneCls,
         title: tipParts.join(' · ')
       });
@@ -8173,17 +8442,22 @@
     if (showFloor && m.dailyFloor !== null) {
       const toneCls = m.isDailyTight ? 'vest-hn-topbar-tone-neg' : 'vest-hn-topbar-tone-warn';
       const subText = m.dailyBuffer !== null ? ` / ${formatTopBarUsdAbs(m.dailyBuffer)} left` : '';
+      const mobileSub = m.dailyBuffer !== null ? ` / ${formatTopBarUsdCompact(m.dailyBuffer)} left` : '';
       const tipParts = [`Daily Loss Floor (Do Not Hit): ${formatTopBarUsdAbs(m.dailyFloor)}`];
       if (m.dailyBuffer !== null) tipParts.push(`Buffer Left: ${formatTopBarUsdAbs(m.dailyBuffer)}`);
       if (m.dailyLossAmount !== null && m.dailyLossLimit !== null) {
         tipParts.push(`Daily DD: ${formatTopBarUsdAbs(m.dailyLossAmount)} / ${formatTopBarUsdAbs(m.dailyLossLimit)}`);
+      } else if (m.dailyLossLimit !== null) {
+        tipParts.push(`Daily Limit: ${formatTopBarUsdAbs(m.dailyLossLimit)}`);
       }
       if (m.meterBreach !== null) tipParts.push(`Max Loss Floor: ${formatTopBarUsdAbs(m.meterBreach)}`);
       items.push({
         key: 'daily-floor',
         label: 'Daily Floor',
         main: formatTopBarUsdAbs(m.dailyFloor),
+        mobileMain: formatTopBarUsdCompact(m.dailyFloor),
         sub: subText,
+        mobileSub,
         toneCls,
         title: tipParts.join(' · ')
       });
@@ -8193,6 +8467,7 @@
       const toneCls = isHit ? 'vest-hn-topbar-tone-pos' : 'vest-hn-topbar-tone-neutral';
       const mainText = isHit ? 'TARGET HIT!' : formatTopBarUsdAbs(m.profitTargetRemaining);
       const subText = (!isHit && m.profitTargetGoal !== null) ? ` / ${formatTopBarUsdAbs(m.profitTargetGoal)}` : '';
+      const mobileSub = (!isHit && m.profitTargetGoal !== null) ? ` / ${formatTopBarUsdCompact(m.profitTargetGoal)}` : '';
       const tipParts = [isHit ? 'Assessment Profit Target Hit!' : `Remaining to Profit Target: ${formatTopBarUsdAbs(m.profitTargetRemaining)}`];
       if (m.profitTargetGoal !== null) tipParts.push(`Target Balance: ${formatTopBarUsdAbs(m.profitTargetGoal)}`);
       if (m.accountValue !== null) tipParts.push(`Equity: ${formatTopBarUsdAbs(m.accountValue)}`);
@@ -8204,15 +8479,23 @@
         label: 'Target Left',
         main: mainText,
         sub: subText,
+        mobileSub,
         toneCls,
         title: tipParts.join(' · ')
       });
     }
+    return items;
+  }
 
+  function syncHypernovaTopBarAccountMetrics(activeFirm, prebuiltItems = null) {
+    if (typeof document === 'undefined') return;
+    const items = Array.isArray(prebuiltItems) ? prebuiltItems : buildHypernovaTopBarItems(activeFirm);
     if (!items.length) {
       removeInjectedTopBarAccountMetrics();
       return;
     }
+    const metricsBar = document.querySelector('.symbol-toolbar-metrics');
+    if (!metricsBar) return;
 
     // Build / reconcile exact native Hypernova `.symbol-toolbar-divider` + `.symbol-toolbar-metric` nodes strictly AFTER Funding / Countdown
     const desiredKeys = [];
@@ -8549,23 +8832,14 @@
     return null;
   }
 
-  function syncMfpTopBarAccountMetrics(activeFirm) {
-    if (typeof document === 'undefined') return;
+  function buildMfpTopBarItems(activeFirm) {
     const showPnl = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarAccountPnl !== false);
     const showFloor = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarDailyFloor !== false);
     const showTarget = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarProfitTargetRemaining !== false);
-    if (!showPnl && !showFloor && !showTarget) {
-      removeInjectedTopBarAccountMetrics();
-      return;
-    }
-    const anchorInfo = findMfpTopBarAnchor();
-    if (!anchorInfo) return;
+    if (!showPnl && !showFloor && !showTarget) return [];
 
     const raw = scrapeMfpAccountSummaryRaw();
-    if (!raw) {
-      removeInjectedTopBarAccountMetrics();
-      return;
-    }
+    if (!raw) return [];
     const m = computeMfpAccountMetrics(raw);
 
     const items = [];
@@ -8578,6 +8852,7 @@
       const subText = showOpenSub
         ? ` / Open ${formatTopBarUsdSigned(m.openPnl)}`
         : (m.accountSize !== null ? ` / $${Math.round(m.accountSize / 1000)}K` : '');
+      const mobileSub = showOpenSub ? ` (${formatTopBarUsdSigned(m.openPnl)})` : '';
       const tipParts = [];
       if (m.equity !== null) tipParts.push(`Equity: ${formatTopBarUsdAbs(m.equity)}`);
       if (m.accountSize !== null) tipParts.push(`Account Size: ${formatTopBarUsdAbs(m.accountSize)}`);
@@ -8589,6 +8864,7 @@
         label: 'Account PnL',
         main: m.overallPnl !== null ? formatTopBarUsdSigned(m.overallPnl) : formatTopBarUsdAbs(m.equity),
         sub: subText,
+        mobileSub,
         toneCls,
         title: tipParts.join(' · ')
       });
@@ -8597,9 +8873,13 @@
     if (showFloor && (m.dailyFloor !== null || m.dailyLossLimit !== null)) {
       const hasFloor = m.dailyFloor !== null;
       const mainText = hasFloor ? formatTopBarUsdAbs(m.dailyFloor) : formatTopBarUsdAbs(m.dailyLossLimit);
+      const mobileMain = hasFloor ? formatTopBarUsdCompact(m.dailyFloor) : formatTopBarUsdCompact(m.dailyLossLimit);
       const subText = hasFloor
         ? (m.dailyBuffer !== null ? ` / ${formatTopBarUsdAbs(m.dailyBuffer)} left` : '')
         : (m.dllPercent !== null ? ` / ${m.dllPercent}% DLL` : '');
+      const mobileSub = hasFloor
+        ? (m.dailyBuffer !== null ? ` / ${formatTopBarUsdCompact(m.dailyBuffer)} left` : '')
+        : (m.dllPercent !== null ? ` (${m.dllPercent}%)` : '');
       const tipParts = [];
       if (hasFloor) tipParts.push(`Daily Loss Floor: ${formatTopBarUsdAbs(m.dailyFloor)}`);
       if (m.dailyLossLimit !== null) tipParts.push(`Daily Loss Limit (${m.dllPercent}% DLL): ${formatTopBarUsdAbs(m.dailyLossLimit)}/day`);
@@ -8608,7 +8888,9 @@
         key: 'daily-floor',
         label: hasFloor ? 'Daily Floor' : 'Daily Limit',
         main: mainText,
+        mobileMain,
         sub: subText,
+        mobileSub,
         toneCls: 'vest-hn-topbar-tone-warn',
         title: tipParts.join(' · ')
       });
@@ -8622,6 +8904,7 @@
           label: 'Target Left',
           main: isHit ? 'TARGET HIT!' : formatTopBarUsdAbs(m.profitTargetRemaining),
           sub: (!isHit && m.profitTargetGoal !== null) ? ` / ${formatTopBarUsdAbs(m.profitTargetGoal)}` : '',
+          mobileSub: (!isHit && m.profitTargetGoal !== null) ? ` / ${formatTopBarUsdCompact(m.profitTargetGoal)}` : '',
           toneCls: isHit ? 'vest-hn-topbar-tone-pos' : 'vest-hn-topbar-tone-neutral',
           title: `Profit Target Remaining: ${formatTopBarUsdAbs(m.profitTargetRemaining)}`
         });
@@ -8636,28 +8919,33 @@
           label: 'Account Equity',
           main: formatTopBarUsdAbs(m.equity),
           sub: phaseTag,
+          mobileSub: m.phase ? ` · ${m.phase}` : '',
           toneCls: 'vest-hn-topbar-tone-neutral',
           title: tipParts.join(' · ')
         });
       }
     }
-
-    reconcileAnchoredTopBarMetrics(anchorInfo.statsStrip, anchorInfo.anchorNode, items, 'mfp');
+    return items;
   }
 
-  function syncVestTopBarAccountMetrics(activeFirm) {
+  function syncMfpTopBarAccountMetrics(activeFirm, prebuiltItems = null) {
     if (typeof document === 'undefined') return;
-    const showPnl = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarAccountPnl !== false);
-    const showHealth = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarDailyFloor !== false);
-    const showEquity = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarProfitTargetRemaining !== false);
-    if (!showPnl && !showHealth && !showEquity) {
+    const items = Array.isArray(prebuiltItems) ? prebuiltItems : buildMfpTopBarItems(activeFirm);
+    if (!items.length) {
       removeInjectedTopBarAccountMetrics();
       return;
     }
-    const volEl = document.querySelector('[data-testid="market-volume24h"]');
-    const volCol = volEl ? volEl.parentElement : null;
-    const statsStrip = (volCol && volCol.parentElement) || volCol;
-    if (!statsStrip || !volCol) return;
+    const anchorInfo = findMfpTopBarAnchor();
+    if (!anchorInfo) return;
+    reconcileAnchoredTopBarMetrics(anchorInfo.statsStrip, anchorInfo.anchorNode, items, 'mfp');
+  }
+
+  function buildVestTopBarItems(activeFirm) {
+    if (typeof document === 'undefined') return [];
+    const showPnl = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarAccountPnl !== false);
+    const showHealth = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarDailyFloor !== false);
+    const showEquity = Boolean(activeFirm && activeFirm.enabled && activeFirm.showTopBarProfitTargetRemaining !== false);
+    if (!showPnl && !showHealth && !showEquity) return [];
 
     // Scrape exact data-testid values from Vest's #account-health card (plus compact header fallback — never document.body.innerText!)
     let unrPnl = null;
@@ -8727,10 +9015,7 @@
       }
     }
 
-    if (unrPnl === null && eqVal === null && healthPct === null) {
-      removeInjectedTopBarAccountMetrics();
-      return;
-    }
+    if (unrPnl === null && eqVal === null && healthPct === null) return [];
 
     const items = [];
     if (showPnl && (unrPnl !== null || eqVal !== null)) {
@@ -8746,6 +9031,7 @@
         label: 'Account PnL',
         main: unrPnl !== null ? formatTopBarUsdSigned(unrPnl) : formatTopBarUsdAbs(eqVal),
         sub: (!showEquity && unrPnl !== null && eqVal !== null) ? ` / Eq ${formatTopBarUsdAbs(eqVal)}` : '',
+        mobileSub: (!showEquity && unrPnl !== null && eqVal !== null) ? ` / ${formatTopBarUsdCompact(eqVal)}` : '',
         toneCls,
         title: tipParts.join(' · ')
       });
@@ -8764,6 +9050,7 @@
         label: 'Account Health',
         main: `${healthPct}%`,
         sub: leverageText ? ` / ${leverageText}` : '',
+        mobileSub: leverageText ? ` · ${leverageText}` : '',
         toneCls,
         title: tipParts.join(' · ')
       });
@@ -8777,13 +9064,166 @@
         label: 'Account Value',
         main: formatTopBarUsdAbs(eqVal),
         sub: availMargin !== null ? ` / Avail ${formatTopBarUsdAbs(availMargin)}` : '',
+        mobileSub: availMargin !== null ? ` / ${formatTopBarUsdCompact(availMargin)}` : '',
         toneCls: 'vest-hn-topbar-tone-neutral',
         title: tipParts.join(' · ')
       });
     }
+    return items;
+  }
+
+  function syncVestTopBarAccountMetrics(activeFirm, prebuiltItems = null) {
+    if (typeof document === 'undefined') return;
+    const items = Array.isArray(prebuiltItems) ? prebuiltItems : buildVestTopBarItems(activeFirm);
+    if (!items.length) {
+      removeInjectedTopBarAccountMetrics();
+      return;
+    }
+    const volEl = document.querySelector('[data-testid="market-volume24h"]');
+    const volCol = volEl ? volEl.parentElement : null;
+    const statsStrip = (volCol && volCol.parentElement) || volCol;
+    if (!statsStrip || !volCol) return;
 
     const anchorNode = volCol.parentElement === statsStrip ? volCol : volEl;
     reconcileAnchoredTopBarMetrics(statsStrip, anchorNode, items, 'vest');
+  }
+
+  function buildActiveFirmTopBarMetricItems(firmIdArg = null, activeFirmArg = null) {
+    const activeFirm = activeFirmArg || (typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null);
+    const hostFirmId = typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null;
+    const firmId = firmIdArg || (activeFirm && activeFirm.id) || hostFirmId || '';
+    if (!activeFirm || !activeFirm.enabled) return [];
+    if (firmId === 'hypernova') return buildHypernovaTopBarItems(activeFirm);
+    if (firmId === 'myfundedperpetuals') return buildMfpTopBarItems(activeFirm);
+    if (firmId === 'vestmarkets') return buildVestTopBarItems(activeFirm);
+    return [];
+  }
+
+  function syncMobileTopDockAccountMetrics(itemsArg = null, firmIdArg = null) {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    const dockId = typeof CORTEX_MOBILE_DOCK_ID !== 'undefined' ? CORTEX_MOBILE_DOCK_ID : 'vest-cortex-mobile-dock';
+    const dock = document.getElementById(dockId);
+    if (!dock || dock.isConnected === false) {
+      lastMobileDockStatsVisible = false;
+      return;
+    }
+
+    const items = Array.isArray(itemsArg) ? itemsArg : buildActiveFirmTopBarMetricItems(firmIdArg);
+    let strip = dock.querySelector ? dock.querySelector(`#${HN_MOBILE_DOCK_STATS_ID}`) : null;
+    if (!strip && document.getElementById) {
+      const byId = document.getElementById(HN_MOBILE_DOCK_STATS_ID);
+      if (byId && (!dock.contains || dock.contains(byId))) strip = byId;
+    }
+
+    const syncDockHeightAfterStatsChange = (isNowVisible) => {
+      const defH = typeof CORTEX_MOBILE_DOCK_DEFAULT_HEIGHT !== 'undefined' ? CORTEX_MOBILE_DOCK_DEFAULT_HEIGHT : 36;
+      const measuredRectH = (dock.getBoundingClientRect && dock.getBoundingClientRect().height) || dock.offsetHeight || defH;
+      const measuredH = Math.max(defH, Math.round(measuredRectH));
+      if (typeof syncMobileTopDockLayoutPush === 'function') {
+        const prevH = typeof lastMobileTopDockHeight !== 'undefined' ? lastMobileTopDockHeight : 0;
+        if (lastMobileDockStatsVisible !== isNowVisible || prevH !== measuredH) {
+          syncMobileTopDockLayoutPush(measuredH, true);
+        }
+      }
+      if (lastMobileDockStatsVisible !== isNowVisible &&
+          typeof studioMenuOpen !== 'undefined' && studioMenuOpen &&
+          typeof updateStudioDropdownPosition === 'function') {
+        try {
+          const pill = (typeof studioPillEl !== 'undefined' && studioPillEl) || document.getElementById('vest-studio-header-pill');
+          if (pill) updateStudioDropdownPosition(pill);
+        } catch (e) {}
+      }
+      lastMobileDockStatsVisible = isNowVisible;
+    };
+
+    if (!items || !items.length) {
+      if (strip && strip.remove) strip.remove();
+      if (dock.classList && dock.classList.remove) dock.classList.remove('has-account-stats');
+      syncDockHeightAfterStatsChange(false);
+      return;
+    }
+
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.id = HN_MOBILE_DOCK_STATS_ID;
+      strip.className = 'vest-mobile-dock-stats';
+      strip.setAttribute('role', 'status');
+      strip.setAttribute('aria-label', 'Account stats');
+      dock.appendChild(strip);
+    }
+    if (dock.classList && dock.classList.add) dock.classList.add('has-account-stats');
+
+    const desiredKeys = [];
+    items.forEach((it, idx) => {
+      if (idx > 0) desiredKeys.push(`div-${it.key}`);
+      desiredKeys.push(`metric-${it.key}`);
+    });
+    const existingNodes = strip.querySelectorAll ? Array.from(strip.querySelectorAll('[data-vest-mobile-stat-node]')) : [];
+    const existingSig = existingNodes.map(n => n.getAttribute('data-vest-mobile-stat-node')).join('|');
+    const desiredSig = desiredKeys.join('|');
+
+    if (existingSig !== desiredSig) {
+      existingNodes.forEach(n => n.remove());
+      items.forEach((it, idx) => {
+        if (idx > 0) {
+          const div = document.createElement('div');
+          div.className = 'vest-mobile-dock-stat-div';
+          div.setAttribute('data-vest-mobile-stat-node', `div-${it.key}`);
+          strip.appendChild(div);
+        }
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'vest-mobile-dock-stat';
+        cell.setAttribute('data-vest-mobile-stat-node', `metric-${it.key}`);
+        cell.title = it.title || '';
+        cell.addEventListener('click', (ev) => {
+          if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          if (typeof showToast === 'function' && cell.title) {
+            showToast(cell.title);
+          }
+        });
+        const lbl = document.createElement('span');
+        lbl.className = 'vest-mobile-dock-stat-label';
+        lbl.textContent = it.label;
+        const val = document.createElement('span');
+        val.className = `vest-mobile-dock-stat-val ${it.toneCls || 'vest-hn-topbar-tone-neutral'}`;
+        const mainSpan = document.createElement('span');
+        mainSpan.className = 'vest-hn-topbar-val-main';
+        mainSpan.textContent = it.mobileMain || it.main;
+        val.appendChild(mainSpan);
+        const subText = it.mobileSub !== undefined ? it.mobileSub : (it.sub || '');
+        const subSpan = document.createElement('span');
+        subSpan.className = 'vest-hn-topbar-val-sub';
+        subSpan.textContent = subText;
+        subSpan.style.display = subText ? '' : 'none';
+        val.appendChild(subSpan);
+        cell.appendChild(lbl);
+        cell.appendChild(val);
+        strip.appendChild(cell);
+      });
+    } else {
+      for (const it of items) {
+        const cell = strip.querySelector(`[data-vest-mobile-stat-node="metric-${it.key}"]`);
+        if (!cell) continue;
+        const nextTitle = it.title || '';
+        if (cell.title !== nextTitle) cell.title = nextTitle;
+        const val = cell.querySelector('.vest-mobile-dock-stat-val');
+        const nextValCls = `vest-mobile-dock-stat-val ${it.toneCls || 'vest-hn-topbar-tone-neutral'}`;
+        if (val && val.className !== nextValCls) val.className = nextValCls;
+        const mainSpan = cell.querySelector('.vest-hn-topbar-val-main');
+        const nextMain = it.mobileMain || it.main;
+        if (mainSpan && mainSpan.textContent !== nextMain) mainSpan.textContent = nextMain;
+        const subSpan = cell.querySelector('.vest-hn-topbar-val-sub');
+        if (subSpan) {
+          const nextSub = it.mobileSub !== undefined ? it.mobileSub : (it.sub || '');
+          if (subSpan.textContent !== nextSub) subSpan.textContent = nextSub;
+          const nextDisp = nextSub ? '' : 'none';
+          if (subSpan.style.display !== nextDisp) subSpan.style.display = nextDisp;
+        }
+      }
+    }
+
+    syncDockHeightAfterStatsChange(true);
   }
 
   function installHypernovaWorkspaceLayoutHooks() {
@@ -8841,6 +9281,7 @@
         lastWorkspaceCssVars = { top: '', bottom: '', width: '', bg: '', tabTop: '' };
         clearVenueWorkspaceDomTags();
         removeInjectedTopBarAccountMetrics();
+        syncMobileTopDockAccountMetrics([], firmId);
         syncTradingViewBottomBarFromTop(false);
         const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
         if (existingTab) existingTab.remove();
@@ -8884,13 +9325,20 @@
       syncTradingViewBottomBarFromTop(hideTvBottomBar);
 
       if (firmId === 'hypernova') {
-        syncHypernovaTopBarAccountMetrics(activeFirm);
+        const hnItems = buildHypernovaTopBarItems(activeFirm);
+        syncHypernovaTopBarAccountMetrics(activeFirm, hnItems);
+        syncMobileTopDockAccountMetrics(hnItems, firmId);
       } else if (firmId === 'myfundedperpetuals') {
-        syncMfpTopBarAccountMetrics(activeFirm);
+        const mfpItems = buildMfpTopBarItems(activeFirm);
+        syncMfpTopBarAccountMetrics(activeFirm, mfpItems);
+        syncMobileTopDockAccountMetrics(mfpItems, firmId);
       } else if (firmId === 'vestmarkets') {
-        syncVestTopBarAccountMetrics(activeFirm);
+        const vestItems = buildVestTopBarItems(activeFirm);
+        syncVestTopBarAccountMetrics(activeFirm, vestItems);
+        syncMobileTopDockAccountMetrics(vestItems, firmId);
       } else {
         removeInjectedTopBarAccountMetrics();
+        syncMobileTopDockAccountMetrics([], firmId);
       }
 
       const hideChanged = lastHypernovaHideOrderBookState !== null && lastHypernovaHideOrderBookState !== hideOrderBook;
@@ -10045,6 +10493,10 @@
     }
     if (leftSlot && pill.parentElement !== leftSlot) {
       leftSlot.appendChild(pill);
+    }
+
+    if (typeof syncMobileTopDockAccountMetrics === 'function') {
+      syncMobileTopDockAccountMetrics();
     }
 
     const measuredH = Math.max(
@@ -11486,10 +11938,10 @@
         const showTickerOpt = firm.id === 'hypernova' || firm.id === 'vestmarkets';
         const showTopBarPnlOpt = supportsWorkspacePanels;
         const topBarCardDesc = firm.id === 'hypernova'
-          ? 'Injects live account stats right after <strong>Funding / Countdown</strong> with matching vertical dividers—stays live even while Order Entry is collapsed.'
+          ? 'Injects live account stats right after <strong>Funding / Countdown</strong> on desktop &amp; mobile Details AND inside the <strong>Cortex Mobile Top Bar</strong>—stays live even while Order Entry is collapsed.'
           : firm.id === 'myfundedperpetuals'
-            ? 'Injects live Account PnL, Daily Loss Limit (DLL), and Equity status right after <strong>24h Volume</strong> in the top symbol bar.'
-            : 'Injects live Account PnL, Account Health, and Account Value right after <strong>24h Volume</strong> in the top symbol bar.';
+            ? 'Injects live Account PnL, Daily Loss Limit (DLL), and Equity status right after <strong>24h Volume</strong> on desktop AND inside the <strong>Cortex Mobile Top Bar</strong>.'
+            : 'Injects live Account PnL, Account Health, and Account Value right after <strong>24h Volume</strong> on desktop AND inside the <strong>Cortex Mobile Top Bar</strong>.';
         const topBarFloorTitle = firm.id === 'hypernova'
           ? 'Daily Loss Floor (Do Not Hit)'
           : firm.id === 'myfundedperpetuals'

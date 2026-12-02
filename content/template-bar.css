@@ -5379,6 +5379,105 @@ body.vest-mobile-top-dock-active {
   color: #f8fafc;
 }
 
+/* Mobile Top Bar Live Account Stats Ribbon (Hypernova, MFP & Vest Markets) */
+#vest-cortex-mobile-dock .vest-mobile-dock-stats {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 0 !important;
+  width: 100% !important;
+  min-height: 30px !important;
+  padding: 3px 10px 4px !important;
+  border-top: 1px solid rgba(148, 163, 184, 0.16) !important;
+  background: rgba(6, 9, 16, 0.55) !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none !important;
+}
+
+#vest-cortex-mobile-dock .vest-mobile-dock-stats::-webkit-scrollbar {
+  display: none !important;
+}
+
+#vest-cortex-mobile-dock .vest-mobile-dock-stat {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: center !important;
+  flex: 1 0 auto !important;
+  min-width: fit-content !important;
+  padding: 0 6px !important;
+  margin: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  color: inherit !important;
+  text-align: left !important;
+  line-height: 1.15 !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+}
+
+#vest-cortex-mobile-dock .vest-mobile-dock-stat:first-child {
+  padding-left: 0 !important;
+}
+
+#vest-cortex-mobile-dock .vest-mobile-dock-stat:last-child {
+  padding-right: 0 !important;
+}
+
+#vest-cortex-mobile-dock .vest-mobile-dock-stat-div {
+  width: 1px !important;
+  height: 22px !important;
+  background: rgba(148, 163, 184, 0.22) !important;
+  flex-shrink: 0 !important;
+  margin: 0 4px !important;
+}
+
+#vest-cortex-mobile-dock .vest-mobile-dock-stat-label {
+  font-size: 8.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.4px !important;
+  text-transform: uppercase !important;
+  color: #94a3b8 !important;
+  line-height: 1.1 !important;
+}
+
+#vest-cortex-mobile-dock .vest-mobile-dock-stat-val {
+  display: inline-flex !important;
+  align-items: baseline !important;
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums !important;
+  line-height: 1.2 !important;
+}
+
+#vest-cortex-mobile-dock .vest-mobile-dock-stat-val .vest-hn-topbar-val-sub {
+  font-size: 9.5px !important;
+  font-weight: 500 !important;
+  color: #94a3b8 !important;
+  margin-left: 3px !important;
+}
+
+/* Hypernova Mobile Details strip horizontal scroll for injected metrics after Funding / Countdown */
+.quote-rail-details .symbol-toolbar-metrics {
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.quote-rail-details .symbol-toolbar-metrics::-webkit-scrollbar {
+  display: none;
+}
+
+.quote-rail-details .symbol-toolbar-metrics [data-vest-hn-topbar-node] {
+  flex-shrink: 0 !important;
+}
+
 #vest-studio-header-pill.vest-studio-pill-mobile-docked {
   position: relative !important;
   left: auto !important;
