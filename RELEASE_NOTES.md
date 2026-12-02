@@ -1,3 +1,7 @@
+Trading Cortex v1.1.188 — Floor Protection Guard (Pre-Trade Rapid Breach Warning & Blocking Popup on Desktop & Mobile)
+
+- **Pre-Trade Floor Protection Guard (`v1.1.188`)**: Added **Floor Protection Guard** across **Hypernova**, **Vest Markets**, and **My Funded Perps** on **Desktop & Mobile**. Warns you **live inside the order ticket** as you size up AND intercepts `Buy/Long` / `Sell/Short` / `Place Order` right **before the trade executes** with a bold **Floor Protection Warning** popup (`Cancel Order` vs `Proceed Anyway`, plus optional Cortex Voice warning) whenever your Breach/Fail Price is within `<= 0.5%` (or `<= 1.5×` avg candle), your Stop Loss + fees risk `>= 80%` of remaining Daily Floor, or your Daily Floor cushion is critically low (`<= $25`). Customize anytime under **Cortex → Floor Protection Guard...**.
+
 Trading Cortex v1.1.187 — Fixed Market Structure (BOS/MSS/CHoCH) Lines + Mobile Cortex Bar Account Selector
 
 - **Fixed Market Structure (`BOS` / `MSS` / `CHoCH`) Lines (`v1.1.187`)**: Fixed the bug preventing Market Structure lines from rendering on the chart (`renderMarketStructureOnCanvas` was passing timestamps into `barToX`'s `barIndex` parameter, projecting every line off-screen), added double-top/equal-high & equal-low swing support, fixed `BOS Only` / `CHoCH Only` label filtering, clamped badges cleanly onto visible line segments, and wired the chart boot gate & live slider readouts.

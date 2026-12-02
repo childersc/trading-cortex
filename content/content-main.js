@@ -21959,6 +21959,11 @@
     const hypernovaVisualsEnabled = isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled;
     const autoTrailEnabled = isAutoTrailActiveMainWorldHost();
     const spikeGuardEnabled = isSpikeGuardActiveMainWorldHost();
+    const floorGuardEnabled = Boolean(
+      typeof isAutoTrailSupportedMainWorldHost === 'function' &&
+      isAutoTrailSupportedMainWorldHost() &&
+      (!currentSettings || !currentSettings.floorGuard || currentSettings.floorGuard.enabled !== false)
+    );
     if (!failLinesEnabled) removeFailPriceLineButtons();
     if (!cortexIndicatorEnabled) syncCortexManualBuyButton(false, '', null);
     if (!spikeGuardEnabled) {
@@ -22008,7 +22013,7 @@
       syncCortexManualBuyButton(false, '', null);
     };
 
-    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !autoTrailEnabled && !spikeGuardEnabled) {
+    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled) {
       clearAllChartOverlays();
       return;
     }
@@ -22039,6 +22044,25 @@
       : 300;
     const symbolKey = getCurrentChartSymbolKey();
     syncCortexManualBuyButton(cortexIndicatorEnabled, symbolKey, latestChartMarketPrice);
+    if (floorGuardEnabled && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0) {
+      const nowTel = Date.now();
+      if (!window.__vestLastLiveTelAt || (nowTel - window.__vestLastLiveTelAt) >= 900) {
+        const avgBarRange = typeof computeRecentAverageBarRange === 'function' ? computeRecentAverageBarRange(bars, 14) : null;
+        const telPayload = {
+          symbol: symbolKey,
+          livePrice: latestChartMarketPrice,
+          avgBarRange: Number.isFinite(avgBarRange) && avgBarRange > 0 ? avgBarRange : null,
+          resolution: formatCurrentResolutionLabel(),
+          updatedAt: nowTel
+        };
+        const telSig = `${telPayload.symbol}|${telPayload.livePrice.toFixed(6)}|${telPayload.avgBarRange ? telPayload.avgBarRange.toFixed(6) : ''}|${telPayload.resolution}`;
+        if (telSig !== window.__vestLastLiveTelSig) {
+          window.__vestLastLiveTelSig = telSig;
+          window.__vestLastLiveTelAt = nowTel;
+          try { window.top.postMessage({ type: 'VEST_TV_LIVE_MARKET_TELEMETRY', payload: telPayload }, '*'); } catch (e) {}
+        }
+      }
+    }
     const barsSig = `${symbolKey}_${bars.length}_${bars[0].timeSec}_${bars[0].close}_${prevBar.high}_${prevBar.low}_${lastBar.timeSec}_${lastBar.high}_${lastBar.low}_${lastBar.close}`;
 
     if (sessionsEnabled) {
@@ -25114,7 +25138,8 @@
         (currentSettings.marketStructure && currentSettings.marketStructure.enabled) ||
         (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
         isAutoTrailActiveMainWorldHost() ||
-        isSpikeGuardActiveMainWorldHost())
+        isSpikeGuardActiveMainWorldHost() ||
+        (typeof isAutoTrailSupportedMainWorldHost === 'function' && isAutoTrailSupportedMainWorldHost() && (!currentSettings.floorGuard || currentSettings.floorGuard.enabled !== false)))
     ) {
       setupIctSessionIndicators();
     }

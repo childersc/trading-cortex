@@ -5659,6 +5659,248 @@ body.vest-mobile-top-dock-active {
   color: #ffffff !important;
 }
 
+/* Cortex Floor Protection Guard — Live Order Ticket Banner & Pre-Submit Blocking Modal */
+#vest-floor-guard-ticket-banner {
+  margin: 6px 0 8px !important;
+  padding: 8px 10px !important;
+  border-radius: 8px !important;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(120, 53, 15, 0.34)) !important;
+  border: 1px solid rgba(251, 191, 36, 0.72) !important;
+  color: #fef3c7 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif !important;
+  line-height: 1.35 !important;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.22) !important;
+}
+
+#vest-floor-guard-ticket-banner.is-critical {
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.3), rgba(127, 29, 29, 0.45)) !important;
+  border-color: rgba(248, 113, 113, 0.92) !important;
+  color: #fee2e2 !important;
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.42) !important;
+  animation: vestFloorGuardPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes vestFloorGuardPulse {
+  0%, 100% { box-shadow: 0 0 8px rgba(239, 68, 68, 0.32); }
+  50% { box-shadow: 0 0 18px rgba(239, 68, 68, 0.72); }
+}
+
+.vest-fg-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vest-fg-banner-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.45px;
+  text-transform: uppercase;
+}
+
+.vest-fg-banner-detail {
+  font-size: 11px;
+  font-weight: 600;
+  margin-top: 2px;
+  opacity: 0.96;
+}
+
+#vest-floor-guard-modal.vest-fg-modal-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483620 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 16px !important;
+  background: rgba(2, 6, 23, 0.78) !important;
+  backdrop-filter: blur(4px) !important;
+  -webkit-backdrop-filter: blur(4px) !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif !important;
+  color-scheme: dark !important;
+}
+
+#vest-floor-guard-modal .vest-fg-modal-card {
+  width: min(440px, 100%) !important;
+  background: #0d121d !important;
+  background-color: #0d121d !important;
+  border: 1.5px solid rgba(251, 191, 36, 0.72) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.86), 0 0 28px rgba(245, 158, 11, 0.24) !important;
+  padding: 18px !important;
+  color: #f1f5f9 !important;
+  box-sizing: border-box !important;
+}
+
+#vest-floor-guard-modal.is-critical .vest-fg-modal-card {
+  border-color: rgba(248, 113, 113, 0.92) !important;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.88), 0 0 32px rgba(239, 68, 68, 0.36) !important;
+}
+
+.vest-fg-modal-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.vest-fg-modal-badge {
+  align-self: flex-start;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+}
+
+#vest-floor-guard-modal.is-critical .vest-fg-modal-badge {
+  background: rgba(239, 68, 68, 0.26);
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fecaca;
+}
+
+.vest-fg-modal-headline {
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.3;
+}
+
+.vest-fg-modal-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vest-fg-side-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+
+.vest-fg-side-pill.is-long {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.5);
+}
+
+.vest-fg-side-pill.is-short {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+}
+
+.vest-fg-sym-pill,
+.vest-fg-px-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.vest-fg-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.vest-fg-metric {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vest-fg-metric-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: #94a3b8;
+}
+
+.vest-fg-metric-val {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.vest-fg-metric-val.is-danger {
+  color: #fca5a5;
+}
+
+.vest-fg-metric-val.is-warn {
+  color: #fde68a;
+}
+
+.vest-fg-reasons {
+  margin: 0 0 14px !important;
+  padding: 10px 12px 10px 26px !important;
+  border-radius: 8px !important;
+  background: rgba(239, 68, 68, 0.12) !important;
+  border: 1px solid rgba(248, 113, 113, 0.36) !important;
+  color: #fecaca !important;
+  font-size: 12px !important;
+  line-height: 1.48 !important;
+}
+
+.vest-fg-reasons li + li {
+  margin-top: 5px;
+}
+
+.vest-fg-modal-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.vest-fg-btn-cancel {
+  flex: 1.35 !important;
+  min-height: 40px !important;
+  padding: 0 12px !important;
+  border-radius: 9px !important;
+  border: 1px solid rgba(52, 211, 153, 0.65) !important;
+  background: linear-gradient(135deg, #059669, #10b981) !important;
+  color: #ffffff !important;
+  font-size: 12.5px !important;
+  font-weight: 800 !important;
+  cursor: pointer !important;
+  touch-action: manipulation;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+}
+
+.vest-fg-btn-proceed {
+  flex: 1 !important;
+  min-height: 40px !important;
+  padding: 0 12px !important;
+  border-radius: 9px !important;
+  border: 1px solid rgba(248, 113, 113, 0.65) !important;
+  background: rgba(127, 29, 29, 0.42) !important;
+  color: #fecaca !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  touch-action: manipulation;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+}
+
+.vest-fg-btn-proceed:active {
+  background: rgba(220, 38, 38, 0.65) !important;
+  color: #ffffff !important;
+}
+
 /* Mobile Top Bar Live Account Stats Ribbon (Hypernova, MFP & Vest Markets) */
 #vest-cortex-mobile-dock .vest-mobile-dock-stats {
   display: flex !important;

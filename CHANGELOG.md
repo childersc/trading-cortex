@@ -1,6 +1,26 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.187`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.188`) are documented in this file.
+
+---
+
+## [v1.1.188] — 2026-12-02
+
+### 🛡️ Floor Protection Guard — Pre-Trade Rapid Breach Notification & Blocking Popup (Desktop & Mobile)
+- **Live Order Ticket Warning Banner + Pre-Submit Blocking Popup (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Automatically monitors your order ticket across **Hypernova**, **Vest Markets**, **My Funded Perps**, and **Kalshi Pro** (**Desktop & Mobile**) before an order executes.
+  - Injects a live pulsing amber/red warning banner (`#vest-floor-guard-ticket-banner`) inside the order ticket as you adjust size, leverage, or Stop Loss, AND intercepts `Buy/Long` / `Sell/Short` / `Place Order` clicks in capture phase right before the exchange receives the order, popping up a high-contrast **Floor Protection Warning** modal (`#vest-floor-guard-modal`) showing exact **Breach/Fail Price**, **distance in % & avg candles**, **Daily Floor cushion**, and **Order Value** with **`Cancel Order (Stay Safe)`** vs **`Proceed Anyway`** (one-shot replay) plus optional Cortex Voice alert.
+- **4-Way Rapid Breach Evaluator + Live Chart Candle Volatility Telemetry (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Evaluates the closer of the exchange's reported **Breach / Fail Price** and the **Daily Floor implied breach price**, warning when:
+    1. Breach/Fail Price is within `<= 0.5%` adverse price move (escalates to `CRITICAL` at `<= 0.2%` or instant breach),
+    2. Breach/Fail Price is within `<= 1.5×` recent 14-bar average candle range (powered by throttled `VEST_TV_LIVE_MARKET_TELEMETRY` from the active chart),
+    3. Entered Stop Loss + estimated opening fees/slippage risk `>= 80%` of remaining Daily Floor cushion, or
+    4. Remaining Daily Floor buffer is critically low (`<= $25`).
+  - Automatically bypasses `Reduce Only` orders, Close/Cancel/Flatten buttons, leverage/preset/tab buttons, and mobile drawer-openers so exits are never delayed.
+- **Settings UI & Cortex Dropdown (`content/content-isolated.js`)**:
+  - Added **Floor Protection Guard...** shortcut in the Cortex dropdown menu (`#vest-sdm-open-floorguard-btn`) and a dedicated **Floor Protection** tab in Settings with full customization for every threshold, banner/popup toggles, voice warning, and live rule summary.
+- **Tests (`tests/floor-protection-guard.test.js`)**:
+  - Added VM test suite verifying defaults/clamping, all 4 breach rules, `null` daily-buffer safety (Vest Markets), Reduce-Only bypass, live order ticket banner, capture-phase submit interception, Cancel vs Proceed Anyway one-shot replay, and structural UI checks.
 
 ---
 

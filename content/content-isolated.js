@@ -1012,6 +1012,54 @@
     return `${arm} · Watches for an ${dir} ≥ ${cfg.sizeMultiplier}× the ${cfg.lookbackBars}-bar average${spd} · Immediately Market-Closes (no confirmation prompt) on a ${cfg.pullbackPct}% pullback from its peak${profit}.`;
   }
 
+  const DEFAULT_FLOOR_GUARD = {
+    enabled: true,
+    showTicketBanner: true,
+    blockBeforeSubmit: true,
+    minBreachDistancePct: 0.5,
+    maxBreachCandles: 1.5,
+    maxDailyFloorRiskPct: 80,
+    minDailyBufferUsd: 25,
+    voiceAlert: true
+  };
+
+  function normalizeFloorGuardConfig(rawCfg) {
+    const src = rawCfg && typeof rawCfg === 'object' ? rawCfg : {};
+    const clamp = (v, min, max, fallback) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+    return {
+      enabled: src.enabled !== false,
+      showTicketBanner: src.showTicketBanner !== false,
+      blockBeforeSubmit: src.blockBeforeSubmit !== false,
+      minBreachDistancePct: Math.round(clamp(src.minBreachDistancePct, 0, 20, DEFAULT_FLOOR_GUARD.minBreachDistancePct) * 100) / 100,
+      maxBreachCandles: Math.round(clamp(src.maxBreachCandles, 0, 20, DEFAULT_FLOOR_GUARD.maxBreachCandles) * 10) / 10,
+      maxDailyFloorRiskPct: Math.round(clamp(src.maxDailyFloorRiskPct, 0, 200, DEFAULT_FLOOR_GUARD.maxDailyFloorRiskPct)),
+      minDailyBufferUsd: Math.round(clamp(src.minDailyBufferUsd, 0, 10000, DEFAULT_FLOOR_GUARD.minDailyBufferUsd)),
+      voiceAlert: src.voiceAlert !== false
+    };
+  }
+
+  function formatFloorGuardBadge(rawCfg) {
+    const cfg = normalizeFloorGuardConfig(rawCfg);
+    if (!cfg.enabled) return 'OFF';
+    return `${cfg.minBreachDistancePct}% · ${cfg.maxDailyFloorRiskPct}%`;
+  }
+
+  function formatFloorGuardSummary(rawCfg) {
+    const cfg = normalizeFloorGuardConfig(rawCfg);
+    const modeStr = cfg.blockBeforeSubmit
+      ? (cfg.showTicketBanner ? 'Live ticket banner + pre-submit blocking popup' : 'Pre-submit blocking popup')
+      : (cfg.showTicketBanner ? 'Live order-ticket warning banner only' : 'Passive telemetry');
+    const triggers = [];
+    if (cfg.minBreachDistancePct > 0) triggers.push(`Breach/Fail Price ≤ ${cfg.minBreachDistancePct}% away`);
+    if (cfg.maxBreachCandles > 0) triggers.push(`≤ ${cfg.maxBreachCandles}× avg candle to breach`);
+    if (cfg.maxDailyFloorRiskPct > 0) triggers.push(`SL + fees ≥ ${cfg.maxDailyFloorRiskPct}% of remaining Daily Floor`);
+    if (cfg.minDailyBufferUsd > 0) triggers.push(`Daily Floor buffer ≤ $${cfg.minDailyBufferUsd}`);
+    return `${modeStr} · Warns before execution when ${triggers.length ? triggers.join(', OR ') : 'any rapid-breach rule is configured'}.`;
+  }
+
   const DEFAULT_ORDER_BLOCKS = {
     enabled: false,
     swingLookback: 5,
@@ -2441,6 +2489,7 @@
     autoTrail: JSON.parse(JSON.stringify(DEFAULT_AUTO_TRAIL)),
     autoTrailRecords: {},
     spikeGuard: JSON.parse(JSON.stringify(DEFAULT_SPIKE_GUARD)),
+    floorGuard: JSON.parse(JSON.stringify(DEFAULT_FLOOR_GUARD)),
     chartPriceAlerts: [],
     debugMode: false,
     dialogGlassEffect: false,
@@ -3077,6 +3126,9 @@
       }
       if (typeof syncMobileDockSpikeGuardChip === 'function') {
         syncMobileDockSpikeGuardChip();
+      }
+      if (typeof syncFloorGuardTicketBanner === 'function') {
+        syncFloorGuardTicketBanner();
       }
     } catch (e) {}
 
@@ -4670,6 +4722,10 @@
     } else if (type === 'VEST_TV_SPIKE_GUARD_STATUS') {
       if (isTopWindow && typeof handleSpikeGuardStatusUpdate === 'function') {
         handleSpikeGuardStatusUpdate(event.data.payload || {});
+      }
+    } else if (type === 'VEST_TV_LIVE_MARKET_TELEMETRY') {
+      if (isTopWindow && typeof handleLiveMarketTelemetryForFloorGuard === 'function') {
+        handleLiveMarketTelemetryForFloorGuard(event.data.payload || {});
       }
     } else if (type === 'VEST_TV_CHART_PRICE_ALERT_UPSERT') {
       if (isTopWindow && isExtensionValid() && event.data.payload && typeof event.data.payload === 'object') {
@@ -8325,6 +8381,856 @@
     if (btn.classList) btn.classList.toggle('is-open', mobileAcctMenuOpen);
   }
   // === END CORTEX MOBILE TOP BAR QUICK ACCOUNT SELECTOR ===
+
+  // === CORTEX FLOOR PROTECTION GUARD ENGINE ===
+  const FLOOR_GUARD_BANNER_ID = 'vest-floor-guard-ticket-banner';
+  const FLOOR_GUARD_MODAL_ID = 'vest-floor-guard-modal';
+  let latestChartMarketTelemetry = { symbol: '', livePrice: null, avgBarRange: null, resolution: '', updatedAt: 0 };
+  let floorGuardListenersInstalled = false;
+  let floorGuardBypassTarget = null;
+  let floorGuardBypassUntil = 0;
+  let floorGuardInputDebounce = null;
+  let floorGuardBannerInterval = null;
+  let lastFloorGuardVoiceAt = 0;
+
+  function handleLiveMarketTelemetryForFloorGuard(payload = {}) {
+    if (!payload || typeof payload !== 'object') return;
+    const lp = Number(payload.livePrice);
+    const abr = Number(payload.avgBarRange);
+    latestChartMarketTelemetry = {
+      symbol: String(payload.symbol || latestChartMarketTelemetry.symbol || '').trim(),
+      livePrice: Number.isFinite(lp) && lp > 0 ? lp : latestChartMarketTelemetry.livePrice,
+      avgBarRange: Number.isFinite(abr) && abr > 0 ? abr : latestChartMarketTelemetry.avgBarRange,
+      resolution: String(payload.resolution || latestChartMarketTelemetry.resolution || '').trim(),
+      updatedAt: Number(payload.updatedAt) || Date.now()
+    };
+    if (typeof syncFloorGuardTicketBanner === 'function') {
+      syncFloorGuardTicketBanner();
+    }
+  }
+
+  function formatFloorGuardMoney(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return '—';
+    return `$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function formatFloorGuardPrice(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    if (typeof formatHypernovaOrderPrice === 'function') {
+      return `$${formatHypernovaOrderPrice(n)}`;
+    }
+    return `$${n >= 100 ? n.toFixed(2) : (n >= 1 ? n.toFixed(4) : n.toFixed(6))}`;
+  }
+
+  function evaluateFloorProtectionRisk({ cfg, ticket = {}, floor = {}, market = {} }) {
+    const normCfg = normalizeFloorGuardConfig(cfg);
+    const nonNegNum = (v) => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    };
+    const posNum = (v) => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    const baseOut = {
+      shouldWarn: false,
+      severity: 'none',
+      headline: '',
+      summaryLine: '',
+      reasons: [],
+      side: ticket.side === 'short' ? 'short' : 'long',
+      symbol: String(ticket.symbol || market.symbol || '').trim(),
+      entryPrice: null,
+      effectiveBreachPrice: null,
+      breachSource: null,
+      breachDistPrice: null,
+      breachDistPct: null,
+      candlesToBreach: null,
+      dailyFloor: posNum(floor.dailyFloor),
+      dailyBuffer: nonNegNum(floor.dailyBuffer),
+      dailyLossLimit: posNum(floor.dailyLossLimit),
+      orderNotionalUsd: null,
+      orderQty: null,
+      slLossUsd: null,
+      feesAndSlippageUsd: 0,
+      dailyFloorRiskPct: null,
+      resolution: String(market.resolution || '').trim()
+    };
+
+    if (!normCfg.enabled || ticket.reduceOnly) {
+      return baseOut;
+    }
+
+    const side = ticket.side === 'short' ? 'short' : 'long';
+    const entryPrice = posNum(ticket.entryPrice) ?? posNum(market.livePrice);
+    const avgBarRange = posNum(market.avgBarRange);
+    const venueBreachPrice = posNum(ticket.breachPrice);
+    const stopLossPrice = posNum(ticket.stopLossPrice);
+    const feesUsd = Math.max(0, Number.isFinite(Number(ticket.feesAndSlippageUsd)) ? Number(ticket.feesAndSlippageUsd) : 0);
+
+    let qty = posNum(ticket.orderQty);
+    let notionalUsd = posNum(ticket.orderNotionalUsd);
+    if (!qty && notionalUsd && entryPrice) qty = notionalUsd / entryPrice;
+    if (!notionalUsd && qty && entryPrice) notionalUsd = qty * entryPrice;
+
+    const dailyBuffer = baseOut.dailyBuffer;
+
+    baseOut.entryPrice = entryPrice;
+    baseOut.orderQty = qty;
+    baseOut.orderNotionalUsd = notionalUsd;
+    baseOut.feesAndSlippageUsd = feesUsd;
+
+    // Determine effective breach price (closer of explicit venue Fail/Breach Price vs Daily-Floor implied breach price)
+    let venueDist = null;
+    if (venueBreachPrice && entryPrice) {
+      const rawAdverse = side === 'short' ? (venueBreachPrice - entryPrice) : (entryPrice - venueBreachPrice);
+      venueDist = Math.max(0, rawAdverse);
+    }
+
+    let impliedBreachPrice = null;
+    let impliedDist = null;
+    if (dailyBuffer !== null && qty && entryPrice) {
+      const usableBuf = Math.max(0, dailyBuffer - feesUsd);
+      impliedDist = usableBuf / qty;
+      impliedBreachPrice = side === 'short' ? (entryPrice + impliedDist) : Math.max(0, entryPrice - impliedDist);
+    }
+
+    let effectiveBreachPrice = null;
+    let breachDistPrice = null;
+    let breachSource = null;
+    if (venueDist !== null && impliedDist !== null) {
+      if (impliedDist < venueDist) {
+        effectiveBreachPrice = impliedBreachPrice;
+        breachDistPrice = impliedDist;
+        breachSource = 'daily_floor';
+      } else {
+        effectiveBreachPrice = venueBreachPrice;
+        breachDistPrice = venueDist;
+        breachSource = 'venue_breach';
+      }
+    } else if (venueDist !== null) {
+      effectiveBreachPrice = venueBreachPrice;
+      breachDistPrice = venueDist;
+      breachSource = 'venue_breach';
+    } else if (impliedDist !== null) {
+      effectiveBreachPrice = impliedBreachPrice;
+      breachDistPrice = impliedDist;
+      breachSource = 'daily_floor';
+    }
+
+    const breachDistPct = (breachDistPrice !== null && entryPrice)
+      ? Math.round((breachDistPrice / entryPrice) * 10000) / 100
+      : null;
+    const candlesToBreach = (breachDistPrice !== null && avgBarRange)
+      ? Math.round((breachDistPrice / avgBarRange) * 10) / 10
+      : null;
+
+    let slLossUsd = null;
+    if (stopLossPrice && qty && entryPrice) {
+      const slDist = side === 'short' ? Math.max(0, stopLossPrice - entryPrice) : Math.max(0, entryPrice - stopLossPrice);
+      if (slDist > 0) slLossUsd = Math.round(slDist * qty * 100) / 100;
+    }
+    const totalDownsideUsd = (slLossUsd || 0) + feesUsd;
+    let dailyFloorRiskPct = null;
+    if (dailyBuffer !== null && totalDownsideUsd > 0) {
+      dailyFloorRiskPct = dailyBuffer > 0
+        ? Math.round((totalDownsideUsd / dailyBuffer) * 1000) / 10
+        : 100;
+    }
+
+    baseOut.effectiveBreachPrice = effectiveBreachPrice;
+    baseOut.breachSource = breachSource;
+    baseOut.breachDistPrice = breachDistPrice;
+    baseOut.breachDistPct = breachDistPct;
+    baseOut.candlesToBreach = candlesToBreach;
+    baseOut.slLossUsd = slLossUsd;
+    baseOut.dailyFloorRiskPct = dailyFloorRiskPct;
+
+    const reasons = [];
+    let critical = false;
+
+    // 1. Tight Breach / Fail Price % distance
+    if (breachDistPct !== null && normCfg.minBreachDistancePct > 0 && breachDistPct <= normCfg.minBreachDistancePct) {
+      const lbl = breachSource === 'daily_floor' ? 'Daily Floor breach price' : 'Breach/Fail Price';
+      if (breachDistPct <= Math.min(0.2, normCfg.minBreachDistancePct * 0.4)) critical = true;
+      reasons.push(
+        breachDistPct === 0
+          ? `${lbl} (${formatFloorGuardPrice(effectiveBreachPrice)}) is AT or PAST current price — submitting can breach immediately!`
+          : `${lbl} (${formatFloorGuardPrice(effectiveBreachPrice)}) is only ${breachDistPct.toFixed(2)}% away (under your ${normCfg.minBreachDistancePct}% limit).`
+      );
+    }
+
+    // 2. Candle volatility proximity (<= maxBreachCandles avg candles)
+    if (candlesToBreach !== null && normCfg.maxBreachCandles > 0 && candlesToBreach <= normCfg.maxBreachCandles) {
+      if (candlesToBreach <= 0.75) critical = true;
+      const tfTxt = baseOut.resolution ? `${baseOut.resolution} ` : '';
+      reasons.push(
+        `Only ~${candlesToBreach.toFixed(1)} average ${tfTxt}candles to breach — one routine spike can blow your floor.`
+      );
+    }
+
+    // 3. Planned Stop Loss + Fees/Slippage vs Remaining Daily Floor
+    if (dailyFloorRiskPct !== null && normCfg.maxDailyFloorRiskPct > 0 && dailyFloorRiskPct >= normCfg.maxDailyFloorRiskPct) {
+      if (dailyFloorRiskPct >= 100) critical = true;
+      const costLbl = slLossUsd ? `Stop Loss + est. fees (${formatFloorGuardMoney(totalDownsideUsd)})` : `Opening fees & slippage (${formatFloorGuardMoney(feesUsd)})`;
+      reasons.push(
+        `${costLbl} uses ${dailyFloorRiskPct.toFixed(0)}% of your remaining ${formatFloorGuardMoney(dailyBuffer)} Daily Floor buffer.`
+      );
+    }
+
+    // 4. Critically low remaining Daily Floor buffer
+    const hasActiveTradeSize = Boolean(notionalUsd || qty || venueBreachPrice);
+    if (dailyBuffer !== null && normCfg.minDailyBufferUsd > 0 && dailyBuffer <= normCfg.minDailyBufferUsd && hasActiveTradeSize) {
+      if (dailyBuffer <= Math.max(5, normCfg.minDailyBufferUsd * 0.4)) critical = true;
+      reasons.push(
+        `Remaining Daily Floor cushion is critically low (${formatFloorGuardMoney(dailyBuffer)} left${baseOut.dailyFloor ? ` above ${formatFloorGuardMoney(baseOut.dailyFloor)}` : ''}).`
+      );
+    }
+
+    if (reasons.length === 0) {
+      return baseOut;
+    }
+
+    baseOut.shouldWarn = true;
+    baseOut.severity = critical ? 'critical' : 'warning';
+    baseOut.reasons = reasons;
+    baseOut.headline = critical
+      ? 'CRITICAL: Trade Can Breach Your Account Almost Immediately'
+      : 'WARNING: Trade Risks Breaching Your Floor Quickly';
+
+    const compactParts = [];
+    if (effectiveBreachPrice && breachDistPct !== null) {
+      compactParts.push(`Breach ${formatFloorGuardPrice(effectiveBreachPrice)} (${breachDistPct.toFixed(2)}%${candlesToBreach !== null ? ` · ${candlesToBreach.toFixed(1)} bars` : ''})`);
+    }
+    if (dailyBuffer !== null) {
+      compactParts.push(`${formatFloorGuardMoney(dailyBuffer)} floor left`);
+    }
+    if (dailyFloorRiskPct !== null && dailyFloorRiskPct >= normCfg.maxDailyFloorRiskPct) {
+      compactParts.push(`SL/fees ${dailyFloorRiskPct.toFixed(0)}% of floor`);
+    }
+    baseOut.summaryLine = compactParts.join(' · ') || reasons[0];
+    return baseOut;
+  }
+
+  function getActiveVenueFloorMetrics() {
+    const activeFirm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
+    const firmId = (typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null) ||
+      (typeof getAutoTrailHostFirmId === 'function' ? getAutoTrailHostFirmId() : null) ||
+      (activeFirm && activeFirm.id) ||
+      'default';
+    const firmName = (activeFirm && activeFirm.name) ||
+      (firmId === 'hypernova' ? 'Hypernova' : (firmId === 'myfundedperpetuals' ? 'My Funded Perps' : (firmId === 'vest' ? 'Vest Markets' : 'Exchange')));
+
+    try {
+      if (firmId === 'hypernova' && typeof scrapeHypernovaPortfolioSummaryRaw === 'function' && typeof computeHypernovaAccountMetrics === 'function') {
+        const raw = scrapeHypernovaPortfolioSummaryRaw();
+        if (raw) {
+          const m = computeHypernovaAccountMetrics(raw);
+          return {
+            firmId,
+            firmName,
+            equity: m.accountValue,
+            dailyFloor: m.dailyFloor,
+            dailyBuffer: m.dailyBuffer,
+            dailyLossLimit: m.dailyLossLimit,
+            meterBreach: m.meterBreach
+          };
+        }
+      }
+      if (firmId === 'myfundedperpetuals' && typeof scrapeMfpAccountSummaryRaw === 'function' && typeof computeMfpAccountMetrics === 'function') {
+        const raw = scrapeMfpAccountSummaryRaw();
+        if (raw) {
+          const m = computeMfpAccountMetrics(raw);
+          return {
+            firmId,
+            firmName,
+            equity: m.equity,
+            dailyFloor: m.dailyFloor,
+            dailyBuffer: m.dailyBuffer,
+            dailyLossLimit: m.dailyLossLimit,
+            meterBreach: null
+          };
+        }
+      }
+      if (firmId === 'vest' && typeof document !== 'undefined') {
+        const healthCard = document.getElementById('account-health');
+        let equity = null;
+        if (healthCard) {
+          const valNode = healthCard.querySelector ? healthCard.querySelector('[data-testid="account-value"]') : null;
+          const valTxt = valNode ? String(valNode.textContent || '') : String(healthCard.textContent || '');
+          const mEq = valTxt.match(/(?:Account\s*Value)?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+          if (mEq && mEq[1]) {
+            const v = Number(mEq[1].replace(/,/g, ''));
+            if (Number.isFinite(v) && v > 0) equity = v;
+          }
+        }
+        return { firmId, firmName, equity, dailyFloor: null, dailyBuffer: null, dailyLossLimit: null, meterBreach: null };
+      }
+    } catch (e) {}
+    return { firmId, firmName, equity: null, dailyFloor: null, dailyBuffer: null, dailyLossLimit: null, meterBreach: null };
+  }
+
+  function findActiveOrderTicketPanel(fromEl = null) {
+    if (typeof document === 'undefined') return null;
+    const isVisibleEl = (el) => {
+      if (!el || isElementInsideCortexMobileUi(el)) return false;
+      const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      return !r || (r.width >= 150 && r.height >= 140);
+    };
+    const hasTicketSignals = (el) => {
+      if (!el || !el.querySelectorAll) return false;
+      const inputs = Array.from(el.querySelectorAll('input')).filter(inp => !['checkbox', 'radio', 'range', 'hidden'].includes(inp.type));
+      if (inputs.length === 0) return false;
+      const txt = String(el.textContent || '').toLowerCase();
+      return /order value|breach price|fail price|est\.?\s*liq|amount|size|margin|buy\/long|sell\/short|place\s*(long|short|order|buy|sell)/i.test(txt);
+    };
+
+    if (fromEl && fromEl.parentElement) {
+      let cur = fromEl.parentElement;
+      for (let d = 0; cur && d < 10 && cur !== document.body; d++, cur = cur.parentElement) {
+        if (isElementInsideCortexMobileUi(cur)) return null;
+        if (hasTicketSignals(cur) && isVisibleEl(cur)) return cur;
+      }
+    }
+
+    const candidates = [
+      document.querySelector('[data-testid="order-details-breach-price"]')?.closest('#rail-right, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside, div'),
+      document.querySelector('#rail-right'),
+      document.querySelector('.trade-right-column'),
+      document.querySelector('[data-testid="order-form"]'),
+      document.querySelector('[data-testid="trade-panel"]'),
+      typeof getOrderTicketPanel === 'function' ? getOrderTicketPanel() : null,
+      ...Array.from(document.querySelectorAll('[role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"]'))
+    ].filter(Boolean);
+
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (isVisibleEl(c) && hasTicketSignals(c)) return c;
+    }
+    return null;
+  }
+
+  function isFloorGuardOrderSubmitButton(btn, panelArg = null) {
+    if (!btn || btn.disabled) return { isSubmit: false, side: null };
+    if (isElementInsideCortexMobileUi(btn)) return { isSubmit: false, side: null };
+    try {
+      if (btn.closest && btn.closest('table, [role="table"], [data-perps-blotter="true"], #vest-floor-guard-modal, #vest-floor-guard-ticket-banner')) {
+        return { isSubmit: false, side: null };
+      }
+    } catch (e) {}
+
+    const rawText = String(btn.innerText || btn.textContent || '').replace(/\s+/g, ' ').trim();
+    const testId = String((btn.getAttribute && btn.getAttribute('data-testid')) || '').toLowerCase();
+    const aria = String((btn.getAttribute && btn.getAttribute('aria-label')) || '').toLowerCase();
+    const combined = `${rawText} ${testId} ${aria}`.trim();
+
+    if (!rawText || rawText.length > 46) return { isSubmit: false, side: null };
+    // Never intercept close / cancel / flatten / reduce / leverage / preset / tab buttons
+    if (/\b(close|cancel|flatten|flat|reverse|edit|tp\/sl|market|limit|scale|twap|deposit|withdraw|connect|login|approve|max|25%|50%|75%|100%|leverage|margin|settings|details|expand|positions|orders|history|confirm\s*close)\b/i.test(rawText)) {
+      return { isSubmit: false, side: null };
+    }
+    if (btn.getAttribute && (btn.getAttribute('role') === 'tab' || btn.getAttribute('aria-selected') !== null)) {
+      return { isSubmit: false, side: null };
+    }
+
+    const panel = panelArg || findActiveOrderTicketPanel(btn);
+
+    // Explicitly check for companion quick-trade bar LONG / SHORT buttons (e.g. TV Copier bar: "NVDA-USD ... [LONG] [SHORT] [FLAT]")
+    if (!panel) {
+      if (/^(long|short)$/i.test(rawText)) {
+        const parentTxt = String((btn.closest && btn.closest('div, section')?.textContent) || '');
+        if (/\bFLAT\b/i.test(parentTxt) && /\bLONG\b/i.test(parentTxt) && /\bSHORT\b/i.test(parentTxt)) {
+          return { isSubmit: true, side: /^short$/i.test(rawText) ? 'short' : 'long', panel: null, isCompanionBar: true };
+        }
+      }
+      return { isSubmit: false, side: null };
+    }
+
+    // Must match real order submission copy (or explicit submit testid) inside an active order ticket!
+    const isBuyLongText = /^(buy\s*\/\s*long|place\s*(buy|long)|open\s*long|confirm\s*(buy|long)|buy\b|long\b)/i.test(rawText);
+    const isSellShortText = /^(sell\s*\/\s*short|place\s*(sell|short)|open\s*short|confirm\s*(sell|short)|sell\b|short\b)/i.test(rawText);
+    const isGenericSubmitText = /^(place\s*order|submit\s*order|confirm\s*order|trade\s*now)$/i.test(rawText) ||
+      /order[-_ ]?submit|place[-_ ]?order|submit[-_ ]?order/i.test(testId);
+
+    if (!isBuyLongText && !isSellShortText && !isGenericSubmitText) {
+      return { isSubmit: false, side: null };
+    }
+
+    // Avoid hijacking small side-selector toggle pills at the top of an order form when a dedicated submit button exists below
+    if (/^(buy|sell|long|short)$/i.test(rawText) && !/submit|place/i.test(testId) && btn.type !== 'submit') {
+      const panelBtns = Array.from(panel.querySelectorAll('button')).filter(b => b !== btn && !b.disabled);
+      const hasDedicatedSubmit = panelBtns.some(b => {
+        const t = String(b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+        const tid = String((b.getAttribute && b.getAttribute('data-testid')) || '');
+        return /^(place\s*(long|short|buy|sell|order)|submit\s*order|confirm\s*(order|long|short|buy|sell)|buy\s+\S+|sell\s+\S+|long\s+\S+|short\s+\S+)$/i.test(t) ||
+          /submit|place[-_ ]?order/i.test(tid) || b.type === 'submit';
+      });
+      if (hasDedicatedSubmit) {
+        return { isSubmit: false, side: null };
+      }
+    }
+
+    let side = null;
+    if (isBuyLongText) side = 'long';
+    else if (isSellShortText) side = 'short';
+    else {
+      // Infer active side from selected Long/Short tab inside panel
+      const panelTxt = String(panel.textContent || '');
+      const activeTabBtn = Array.from(panel.querySelectorAll('button[aria-selected="true"], button[data-state="active"], [role="tab"][aria-selected="true"]'))
+        .find(b => /\b(buy|long|sell|short)\b/i.test(b.textContent || ''));
+      if (activeTabBtn) {
+        side = /\b(sell|short)\b/i.test(activeTabBtn.textContent || '') ? 'short' : 'long';
+      } else if (/short/i.test(combined) && !/long/i.test(combined)) {
+        side = 'short';
+      } else {
+        side = /\bsell\b/i.test(panelTxt) && !/\bbuy\b/i.test(panelTxt) ? 'short' : 'long';
+      }
+    }
+
+    return { isSubmit: true, side, panel };
+  }
+
+  function scrapeOrderTicketSnapshot(panel, explicitSide = null) {
+    const firmId = (typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null) ||
+      (typeof getAutoTrailHostFirmId === 'function' ? getAutoTrailHostFirmId() : null) ||
+      'default';
+    const panelText = panel ? String(panel.innerText || panel.textContent || '').replace(/\s+/g, ' ') : '';
+
+    // Check Reduce-Only toggle inside ticket
+    let reduceOnly = false;
+    if (panel && panel.querySelectorAll) {
+      const checks = Array.from(panel.querySelectorAll('input[type="checkbox"], button[role="switch"], button[role="checkbox"]'));
+      for (let i = 0; i < checks.length; i++) {
+        const ch = checks[i];
+        const nearTxt = String((ch.parentElement && ch.parentElement.textContent) || ch.getAttribute('aria-label') || '');
+        if (/reduce\s*only/i.test(nearTxt)) {
+          const isOn = Boolean(ch.checked || ch.getAttribute('aria-checked') === 'true' || ch.getAttribute('data-state') === 'checked');
+          if (isOn) { reduceOnly = true; break; }
+        }
+      }
+    }
+
+    // Determine active side
+    let side = explicitSide === 'short' ? 'short' : (explicitSide === 'long' ? 'long' : null);
+    if (!side && panel && panel.querySelectorAll) {
+      const activeSideTab = Array.from(panel.querySelectorAll('button[aria-selected="true"], button[data-state="active"], [role="tab"][aria-selected="true"]'))
+        .find(b => /^(buy|sell|long|short|buy\s*\/\s*long|sell\s*\/\s*short)$/i.test((b.textContent || '').trim()));
+      if (activeSideTab) {
+        side = /\b(sell|short)\b/i.test(activeSideTab.textContent || '') ? 'short' : 'long';
+      }
+    }
+    if (!side) side = 'long';
+
+    // Determine entry price (live chart price -> DOM Mid/Mark price)
+    let entryPrice = Number.isFinite(Number(latestChartMarketTelemetry.livePrice)) && Number(latestChartMarketTelemetry.livePrice) > 0
+      ? Number(latestChartMarketTelemetry.livePrice)
+      : null;
+    if (!entryPrice && typeof getCurrentMarketPrice === 'function') {
+      entryPrice = getCurrentMarketPrice();
+    }
+    if (!entryPrice && typeof document !== 'undefined') {
+      const markMatch = String(document.querySelector('header, [class*="ticker" i], [class*="market" i]')?.textContent || '').match(/(?:Mark|Mid\s*Price|Index\s*Price)\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (markMatch && markMatch[1]) {
+        const v = Number(markMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v > 0) entryPrice = v;
+      }
+    }
+
+    // Parse Order Value / Notional, Est. Slippage, Fee
+    let orderNotionalUsd = null;
+    const ovMatch = panelText.match(/(?:Order\s*Value|Notional|Position\s*Value|Est\.?\s*Value)\s*:?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+    if (ovMatch && ovMatch[1]) {
+      const v = Number(ovMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(v) && v > 0) orderNotionalUsd = v;
+    }
+
+    let feesAndSlippageUsd = 0;
+    const slipMatch = panelText.match(/Est\.?\s*Slippage\s*:?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+    if (slipMatch && slipMatch[1]) {
+      const v = Number(slipMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(v) && v > 0) feesAndSlippageUsd += v;
+    }
+    const feeMatch = panelText.match(/(?:Est\.?\s*)?Fee(?:s)?\s*:?\s*\$\s*([\d,]+(?:\.\d+)?)/i);
+    if (feeMatch && feeMatch[1]) {
+      const v = Number(feeMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(v) && v > 0) feesAndSlippageUsd += v;
+    }
+
+    // Parse Amount/Size input & Stop Loss input
+    let orderQty = null;
+    let stopLossPrice = null;
+    if (panel && panel.querySelectorAll) {
+      const slInput = typeof findStopLossInput === 'function' ? findStopLossInput(panel) : null;
+      if (slInput && slInput.value) {
+        const slv = Math.abs(parseHypernovaNumber(slInput.value));
+        if (Number.isFinite(slv) && slv > 0) stopLossPrice = slv;
+      }
+      const amtInput = Array.from(panel.querySelectorAll('input')).find(inp => {
+        if (inp === slInput || ['checkbox', 'radio', 'range', 'hidden'].includes(inp.type)) return false;
+        const meta = `${inp.getAttribute('aria-label') || ''} ${inp.placeholder || ''} ${inp.name || ''} ${inp.getAttribute('data-testid') || ''}`;
+        if (/take\s*profit|stop\s*loss|tp\b|sl\b|limit\s*price|trigger/i.test(meta)) return false;
+        const near = String((inp.parentElement && inp.parentElement.parentElement && inp.parentElement.parentElement.textContent) || '').slice(0, 80);
+        return /amount|size|qty|quantity|margin|usd/i.test(`${meta} ${near}`);
+      });
+      if (amtInput && amtInput.value) {
+        const rawAmt = Math.abs(parseHypernovaNumber(amtInput.value));
+        if (Number.isFinite(rawAmt) && rawAmt > 0) {
+          const nearUnit = String((amtInput.parentElement && amtInput.parentElement.textContent) || '');
+          const isUsdUnit = /\b(usd|usdc|usdt)\b|\$/i.test(nearUnit) && !orderNotionalUsd;
+          if (isUsdUnit) {
+            orderNotionalUsd = rawAmt;
+          } else {
+            orderQty = rawAmt;
+          }
+        }
+      }
+    }
+
+    // Parse Venue Breach / Fail / Liquidation Price
+    let breachPrice = null;
+    if (firmId === 'hypernova' && typeof scrapeHypernovaOrderTicketBreachPrice === 'function') {
+      const hnBreach = scrapeHypernovaOrderTicketBreachPrice();
+      if (hnBreach && Number.isFinite(hnBreach.price) && hnBreach.price > 0) {
+        breachPrice = hnBreach.price;
+      }
+    }
+    if (!breachPrice && panelText) {
+      const failSideRe = side === 'short'
+        ? /Fail\s*Price[\s\S]{0,80}Short\s*\$?\s*([\d,]+(?:\.\d+)?)/i
+        : /Fail\s*Price[\s\S]{0,80}Long\s*\$?\s*([\d,]+(?:\.\d+)?)/i;
+      const fm = panelText.match(failSideRe);
+      if (fm && fm[1]) {
+        const v = Number(fm[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v > 0) breachPrice = v;
+      }
+    }
+    if (!breachPrice && latestFailPrices && (latestFailPrices.long || latestFailPrices.short)) {
+      const fp = side === 'short' ? latestFailPrices.short : latestFailPrices.long;
+      if (Number.isFinite(Number(fp)) && Number(fp) > 0) breachPrice = Number(fp);
+    }
+    if (!breachPrice && panelText) {
+      const liqM = panelText.match(/(?:Breach\s*Price|Est\.?\s*Liq\.?\s*Price|Liquidation\s*Price)\s*:?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (liqM && liqM[1]) {
+        const v = Number(liqM[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v > 0) breachPrice = v;
+      }
+    }
+
+    const sym = (typeof getCurrentTopChartSymbolForFlatCheck === 'function' ? getCurrentTopChartSymbolForFlatCheck() : '') ||
+      latestChartMarketTelemetry.symbol ||
+      (typeof currentInstrument !== 'undefined' ? currentInstrument : '') ||
+      '';
+
+    return {
+      symbol: sym,
+      side,
+      entryPrice,
+      breachPrice,
+      orderNotionalUsd,
+      orderQty,
+      stopLossPrice,
+      feesAndSlippageUsd,
+      reduceOnly
+    };
+  }
+
+  function removeFloorGuardTicketBanner() {
+    if (typeof document === 'undefined') return;
+    const old = document.getElementById(FLOOR_GUARD_BANNER_ID);
+    if (old && old.remove) old.remove();
+  }
+
+  function syncFloorGuardTicketBanner() {
+    if (typeof document === 'undefined' || !isTopWindow) return;
+    if (typeof isAutoTrailSupportedHost === 'function' && !isAutoTrailSupportedHost()) {
+      removeFloorGuardTicketBanner();
+      return;
+    }
+    const cfg = normalizeFloorGuardConfig(settings && settings.floorGuard);
+    if (!cfg.enabled || !cfg.showTicketBanner) {
+      removeFloorGuardTicketBanner();
+      return;
+    }
+    const panel = findActiveOrderTicketPanel();
+    if (!panel) {
+      removeFloorGuardTicketBanner();
+      return;
+    }
+
+    const floor = getActiveVenueFloorMetrics();
+    const market = latestChartMarketTelemetry || {};
+
+    // Check if panel has BOTH Buy/Long and Sell/Short side-by-side (e.g. Vest Markets); evaluate both and pick riskier
+    const panelBtns = Array.from(panel.querySelectorAll('button'));
+    const buyLongBtn = panelBtns.find(b => /^(buy\s*\/\s*long)$/i.test((b.innerText || b.textContent || '').trim()));
+    const sellShortBtn = panelBtns.find(b => /^(sell\s*\/\s*short)$/i.test((b.innerText || b.textContent || '').trim()));
+
+    let evalRes;
+    if (buyLongBtn && sellShortBtn) {
+      const evalLong = evaluateFloorProtectionRisk({ cfg, ticket: scrapeOrderTicketSnapshot(panel, 'long'), floor, market });
+      const evalShort = evaluateFloorProtectionRisk({ cfg, ticket: scrapeOrderTicketSnapshot(panel, 'short'), floor, market });
+      if (evalLong.shouldWarn && evalShort.shouldWarn) {
+        evalRes = (evalShort.severity === 'critical' && evalLong.severity !== 'critical')
+          ? evalShort
+          : ((evalShort.breachDistPct ?? 999) < (evalLong.breachDistPct ?? 999) ? evalShort : evalLong);
+      } else if (evalLong.shouldWarn) {
+        evalRes = evalLong;
+      } else if (evalShort.shouldWarn) {
+        evalRes = evalShort;
+      } else {
+        evalRes = evalLong;
+      }
+    } else {
+      evalRes = evaluateFloorProtectionRisk({ cfg, ticket: scrapeOrderTicketSnapshot(panel, null), floor, market });
+    }
+
+    if (!evalRes.shouldWarn) {
+      removeFloorGuardTicketBanner();
+      return;
+    }
+
+    let banner = document.getElementById(FLOOR_GUARD_BANNER_ID);
+    if (!banner || !panel.contains(banner)) {
+      removeFloorGuardTicketBanner();
+      banner = document.createElement('div');
+      banner.id = FLOOR_GUARD_BANNER_ID;
+      banner.className = 'vest-floor-guard-banner';
+      banner.setAttribute('role', 'alert');
+      const submitRow = (buyLongBtn && buyLongBtn.parentElement) ||
+        panelBtns.find(b => isFloorGuardOrderSubmitButton(b, panel).isSubmit)?.parentElement ||
+        null;
+      if (submitRow && submitRow.parentElement && panel.contains(submitRow.parentElement)) {
+        submitRow.parentElement.insertBefore(banner, submitRow);
+      } else {
+        panel.appendChild(banner);
+      }
+    }
+
+    banner.classList.toggle('is-critical', evalRes.severity === 'critical');
+    const titleStr = evalRes.severity === 'critical' ? 'FLOOR BREACH DANGER' : 'FLOOR BREACH WARNING';
+    const sideBadge = evalRes.side ? evalRes.side.toUpperCase() : '';
+    const nextHtml = `
+      <div class="vest-fg-banner-top">
+        <span class="vest-fg-banner-title">🛡️ ${titleStr}${sideBadge ? ` (${sideBadge})` : ''}</span>
+      </div>
+      <div class="vest-fg-banner-detail">${escapeHtml(evalRes.summaryLine)}</div>
+    `;
+    if (banner._lastHtml !== nextHtml) {
+      banner._lastHtml = nextHtml;
+      banner.innerHTML = nextHtml;
+    }
+  }
+
+  function closeFloorGuardConfirmModal() {
+    if (typeof document === 'undefined') return;
+    const modal = document.getElementById(FLOOR_GUARD_MODAL_ID);
+    if (modal && modal.remove) modal.remove();
+  }
+
+  function showFloorGuardConfirmModal(evalRes, onProceed, onCancel) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    closeFloorGuardConfirmModal();
+
+    const cfg = normalizeFloorGuardConfig(settings && settings.floorGuard);
+    if (cfg.voiceAlert && typeof speakCortexVoicePhrase === 'function') {
+      const now = Date.now();
+      if (now - lastFloorGuardVoiceAt >= 3000) {
+        lastFloorGuardVoiceAt = now;
+        try {
+          speakCortexVoicePhrase(
+            evalRes.severity === 'critical'
+              ? 'Warning! Submitting this trade can breach your account almost immediately.'
+              : 'Floor protection warning. Submitting this trade risks breaching your account quickly.'
+          );
+        } catch (e) {}
+      }
+    }
+
+    const overlay = document.createElement('div');
+    overlay.id = FLOOR_GUARD_MODAL_ID;
+    overlay.className = `vest-fg-modal-overlay${evalRes.severity === 'critical' ? ' is-critical' : ''}`;
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Floor Protection Warning');
+
+    const sideLabel = evalRes.side === 'short' ? 'SELL / SHORT' : 'BUY / LONG';
+    const sideCls = evalRes.side === 'short' ? 'is-short' : 'is-long';
+    const breachCell = evalRes.effectiveBreachPrice
+      ? `${formatFloorGuardPrice(evalRes.effectiveBreachPrice)}${evalRes.breachDistPct !== null ? ` (${evalRes.breachDistPct.toFixed(2)}%)` : ''}`
+      : '—';
+    const candlesCell = evalRes.candlesToBreach !== null
+      ? `~${evalRes.candlesToBreach.toFixed(1)} ${evalRes.resolution || ''} bars`
+      : '—';
+    const floorCell = evalRes.dailyBuffer !== null
+      ? `${formatFloorGuardMoney(evalRes.dailyBuffer)} left`
+      : (evalRes.dailyFloor !== null ? formatFloorGuardMoney(evalRes.dailyFloor) : '—');
+    const sizeCell = evalRes.orderNotionalUsd
+      ? formatFloorGuardMoney(evalRes.orderNotionalUsd)
+      : (evalRes.orderQty ? `${evalRes.orderQty}` : '—');
+
+    overlay.innerHTML = `
+      <div class="vest-fg-modal-card">
+        <div class="vest-fg-modal-header">
+          <div class="vest-fg-modal-badge">${evalRes.severity === 'critical' ? 'CRITICAL BREACH RISK' : 'FLOOR PROTECTION WARNING'}</div>
+          <div class="vest-fg-modal-headline">🛡️ ${escapeHtml(evalRes.headline)}</div>
+          <div class="vest-fg-modal-sub">
+            <span class="vest-fg-side-pill ${sideCls}">${sideLabel}</span>
+            ${evalRes.symbol ? `<span class="vest-fg-sym-pill">${escapeHtml(evalRes.symbol)}</span>` : ''}
+            ${evalRes.entryPrice ? `<span class="vest-fg-px-pill">@ ${escapeHtml(formatFloorGuardPrice(evalRes.entryPrice))}</span>` : ''}
+          </div>
+        </div>
+
+        <div class="vest-fg-metrics-grid">
+          <div class="vest-fg-metric">
+            <span class="vest-fg-metric-lbl">Breach / Fail Price</span>
+            <span class="vest-fg-metric-val is-danger">${escapeHtml(breachCell)}</span>
+          </div>
+          <div class="vest-fg-metric">
+            <span class="vest-fg-metric-lbl">Distance in Candles</span>
+            <span class="vest-fg-metric-val is-warn">${escapeHtml(candlesCell)}</span>
+          </div>
+          <div class="vest-fg-metric">
+            <span class="vest-fg-metric-lbl">Daily Floor Cushion</span>
+            <span class="vest-fg-metric-val">${escapeHtml(floorCell)}</span>
+          </div>
+          <div class="vest-fg-metric">
+            <span class="vest-fg-metric-lbl">Order Value / Size</span>
+            <span class="vest-fg-metric-val">${escapeHtml(sizeCell)}</span>
+          </div>
+        </div>
+
+        <ul class="vest-fg-reasons">
+          ${(evalRes.reasons || []).map(r => `<li>${escapeHtml(r)}</li>`).join('')}
+        </ul>
+
+        <div class="vest-fg-modal-actions">
+          <button type="button" class="vest-fg-btn-cancel" id="vest-fg-modal-cancel-btn">Cancel Order (Stay Safe)</button>
+          <button type="button" class="vest-fg-btn-proceed" id="vest-fg-modal-proceed-btn">Proceed Anyway</button>
+        </div>
+      </div>
+    `;
+
+    const cleanupAnd = (fn) => {
+      document.removeEventListener('keydown', onEsc, true);
+      closeFloorGuardConfirmModal();
+      if (typeof fn === 'function') fn();
+    };
+    const onEsc = (ev) => {
+      if (ev && ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cleanupAnd(onCancel);
+      }
+    };
+
+    overlay.addEventListener('click', (ev) => {
+      if (ev.target === overlay) cleanupAnd(onCancel);
+    });
+    const cancelBtn = overlay.querySelector('#vest-fg-modal-cancel-btn');
+    const proceedBtn = overlay.querySelector('#vest-fg-modal-proceed-btn');
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        cleanupAnd(onCancel);
+      });
+    }
+    if (proceedBtn) {
+      proceedBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        cleanupAnd(onProceed);
+      });
+    }
+
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', onEsc, true);
+    try { if (cancelBtn && cancelBtn.focus) cancelBtn.focus(); } catch (e) {}
+    return overlay;
+  }
+
+  function handleFloorGuardCaptureClick(ev) {
+    if (!ev || !ev.target) return;
+    if (typeof isAutoTrailSupportedHost === 'function' && !isAutoTrailSupportedHost()) return;
+    const cfg = normalizeFloorGuardConfig(settings && settings.floorGuard);
+    if (!cfg.enabled || !cfg.blockBeforeSubmit) return;
+
+    const btn = ev.target.closest ? ev.target.closest('button, [role="button"]') : null;
+    if (!btn) return;
+
+    // Allow our own one-shot "Proceed Anyway" replay through without re-intercepting!
+    if (floorGuardBypassTarget === btn && Date.now() < floorGuardBypassUntil) {
+      floorGuardBypassTarget = null;
+      floorGuardBypassUntil = 0;
+      return;
+    }
+
+    const check = isFloorGuardOrderSubmitButton(btn);
+    if (!check.isSubmit) return;
+
+    const ticket = scrapeOrderTicketSnapshot(check.panel, check.side);
+    const floor = getActiveVenueFloorMetrics();
+    const evalRes = evaluateFloorProtectionRisk({
+      cfg,
+      ticket,
+      floor,
+      market: latestChartMarketTelemetry || {}
+    });
+
+    if (!evalRes.shouldWarn) return;
+
+    // BLOCK submission before the exchange sees it and pop up Floor Protection Warning!
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (typeof ev.stopImmediatePropagation === 'function') {
+      ev.stopImmediatePropagation();
+    }
+
+    showFloorGuardConfirmModal(
+      evalRes,
+      () => {
+        // User explicitly chose "Proceed Anyway" — bypass once and replay native click cleanly
+        floorGuardBypassTarget = btn;
+        floorGuardBypassUntil = Date.now() + 2500;
+        if (typeof btn.click === 'function') {
+          btn.click();
+        } else if (typeof dispatchHypernovaClick === 'function') {
+          dispatchHypernovaClick(btn);
+        }
+      },
+      () => {
+        showToast('🛡️ Order cancelled by Floor Protection Guard');
+      }
+    );
+  }
+
+  function installFloorGuardListeners() {
+    if (floorGuardListenersInstalled || !isTopWindow) return;
+    floorGuardListenersInstalled = true;
+    document.addEventListener('click', handleFloorGuardCaptureClick, true);
+    const scheduleBannerRefresh = () => {
+      if (floorGuardInputDebounce) clearTimeout(floorGuardInputDebounce);
+      floorGuardInputDebounce = setTimeout(() => {
+        floorGuardInputDebounce = null;
+        syncFloorGuardTicketBanner();
+      }, 120);
+    };
+    document.addEventListener('input', scheduleBannerRefresh, true);
+    document.addEventListener('change', scheduleBannerRefresh, true);
+    if (!floorGuardBannerInterval) {
+      floorGuardBannerInterval = setInterval(() => {
+        if (!isExtensionValid()) {
+          clearInterval(floorGuardBannerInterval);
+          floorGuardBannerInterval = null;
+          return;
+        }
+        syncFloorGuardTicketBanner();
+      }, 650);
+    }
+  }
+  // === END CORTEX FLOOR PROTECTION GUARD ENGINE ===
 
   async function executeHypernovaReversePositionAction(payload) {
     const symbol = payload.symbol || '';
@@ -12265,6 +13171,17 @@
           </div>
           <span class="vest-sdm-badge-pill ${settings.spikeGuard && settings.spikeGuard.enabled ? 'on' : ''}">${escapeHtml(formatSpikeGuardBadge(settings.spikeGuard))}</span>
         </div>
+        <div class="vest-sdm-menu-item" id="vest-sdm-open-floorguard-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(239,68,68,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(248,113,113,0.42);">
+          <div class="vest-sdm-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#f87171;">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            <span style="font-weight:700; color:#fee2e2;">Floor Protection Guard...</span>
+          </div>
+          <span class="vest-sdm-badge-pill ${normalizeFloorGuardConfig(settings.floorGuard).enabled ? 'on' : ''}">${escapeHtml(formatFloorGuardBadge(settings.floorGuard))}</span>
+        </div>
         ` : ''}
         ${isChartVisualsHost() ? `
         <div class="vest-sdm-menu-item" id="vest-sdm-open-hypernova-visuals-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(14,165,233,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(56,189,248,0.35);">
@@ -12580,6 +13497,12 @@
       openStudioSettingsModal('spikeguard');
     });
 
+    // Floor Protection Guard Button -> opens Settings Dialog directly on Floor Protection tab
+    menuEl.querySelector('#vest-sdm-open-floorguard-btn')?.addEventListener('click', () => {
+      closeStudioDropdown();
+      openStudioSettingsModal('floorguard');
+    });
+
     // Hypernova Chart Visuals Button -> opens Perp Firm Settings on Hypernova
     menuEl.querySelector('#vest-sdm-open-hypernova-visuals-btn')?.addEventListener('click', () => {
       closeStudioDropdown();
@@ -12767,7 +13690,7 @@
       initialTab = 'chartingindicators';
     }
 
-    let activeTab = ['about', 'chartingindicators', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'spikeguard', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
+    let activeTab = ['about', 'chartingindicators', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'spikeguard', 'floorguard', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
     let voicesChangedHandler = null;
 
     // Working draft so "Cancel" discards or "Save Settings" commits
@@ -12796,6 +13719,7 @@
     draftSettings.perpFirms = normalizePerpFirmsConfig(draftSettings.perpFirms);
     draftSettings.autoTrail = normalizeAutoTrailConfig(draftSettings.autoTrail);
     draftSettings.spikeGuard = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
+    draftSettings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
     const activeFirmInitial = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
     let selectedFirmId = activeFirmInitial ? activeFirmInitial.id : (draftSettings.perpFirms[0]?.id || 'myfundedperpetuals');
     let selectedFirmSubTab = 'workspace';
@@ -12917,6 +13841,11 @@
         icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
       },
       {
+        id: 'floorguard',
+        label: 'Floor Protection',
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`
+      },
+      {
         id: 'diagnostics',
         label: 'Diagnostics & Debug',
         icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`
@@ -12976,6 +13905,9 @@
       if (draftSettings.spikeGuard) {
         settings.spikeGuard = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
       }
+      if (draftSettings.floorGuard) {
+        settings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
+      }
       queueSettingsSave({
         sessionIndicators: settings.sessionIndicators,
         autoFvg: settings.autoFvg,
@@ -12990,6 +13922,7 @@
         rangeDetector: settings.rangeDetector,
         autoTrail: settings.autoTrail,
         spikeGuard: settings.spikeGuard,
+        floorGuard: settings.floorGuard,
         diagnosticsBox: settings.diagnosticsBox,
         accountsRiskBox: settings.accountsRiskBox,
         debugMode: settings.debugMode,
@@ -12999,6 +13932,9 @@
       renderStudioHeaderPill();
       if (typeof syncMobileDockSpikeGuardChip === 'function') {
         syncMobileDockSpikeGuardChip();
+      }
+      if (typeof syncFloorGuardTicketBanner === 'function') {
+        syncFloorGuardTicketBanner();
       }
       if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
         applyHypernovaWorkspacePanelsLayout();
@@ -14461,6 +15397,112 @@
               ${escapeHtml(formatSpikeGuardSummary(sg))}
             </div>
             <button type="button" class="vest-tvs-action-btn" id="vest-sg-reset-btn" style="height:28px; padding:0 10px; font-size:11px; flex-shrink:0;">Reset Defaults</button>
+          </div>
+        `;
+      }
+
+      if (activeTab === 'floorguard') {
+        const fg = normalizeFloorGuardConfig(draftSettings.floorGuard);
+        draftSettings.floorGuard = fg;
+        const dimStyle = fg.enabled ? '' : 'opacity:0.45; pointer-events:none;';
+
+        return `
+          <div class="vest-tvs-section-title">FLOOR PROTECTION GUARD (PRE-TRADE BREACH WARNING)</div>
+          <p style="font-size:12px;color:#a1a1aa;line-height:1.55;margin:0 0 14px;">
+            Protects your funded or evaluation account on <strong style="color:#e2e8f0;">Desktop &amp; Mobile</strong> before an oversized trade gets executed. Warns live inside the order ticket and pops up a pre-submit confirmation dialog if submitting the trade could breach your Daily Floor or Fail/Breach Price quickly.
+          </p>
+
+          <!-- Master Enable & Intervention Modes -->
+          <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(248,113,113,0.42); border-radius:10px; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+              <div>
+                <div style="font-size:13px; font-weight:700; color:#f8fafc;">Enable Floor Protection Guard</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Monitors your order ticket Breach/Fail Price, candle volatility, Stop Loss, fees, and remaining Daily Floor across Hypernova, Vest Markets, and My Funded Perps.</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-fg-enabled" ${fg.enabled ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07); margin-bottom:10px; ${dimStyle}" id="vest-fg-banner-row">
+              <div>
+                <div style="font-size:12px; font-weight:600; color:#f1f5f9;">Show Live Warning Banner Inside Order Ticket</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Warns immediately as you adjust order size, leverage, or Stop Loss before you even tap Buy/Sell.</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-fg-ticket-banner" ${fg.showTicketBanner ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07); ${dimStyle}" id="vest-fg-block-row">
+              <div>
+                <div style="font-size:12px; font-weight:600; color:#f1f5f9;">Pre-Submit Blocking Confirmation Popup (Cancel vs Proceed)</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Intercepts Buy/Long &amp; Sell/Short clicks before execution when breach risk is triggered, letting you cancel safely or explicitly proceed anyway.</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-fg-block-submit" ${fg.blockBeforeSubmit ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div id="vest-fg-config-body" style="${dimStyle}">
+            <!-- Section 1: Rapid Breach Thresholds -->
+            <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:10px; margin-bottom:12px;">
+              <div style="font-size:11px; font-weight:700; color:#f87171; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
+                1. Rapid Breach Trigger Thresholds
+              </div>
+
+              <div class="vest-ed-grid-2" style="margin-bottom:10px;">
+                <div class="vest-ed-field">
+                  <label class="vest-ed-label">Min Distance to Breach/Fail Price (%)</label>
+                  <input type="number" class="vest-ed-input" id="vest-fg-breach-pct" min="0" max="20" step="0.05" value="${fg.minBreachDistancePct}" />
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Default <strong style="color:#fecaca;">0.5%</strong> — warns if adverse move to Breach/Fail Price is ≤ this % (0 = off).</div>
+                </div>
+                <div class="vest-ed-field">
+                  <label class="vest-ed-label">Min Average Candles to Breach</label>
+                  <input type="number" class="vest-ed-input" id="vest-fg-breach-candles" min="0" max="20" step="0.1" value="${fg.maxBreachCandles}" />
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Default <strong style="color:#fecaca;">1.5×</strong> — warns if Breach Price is within this many recent average candles (0 = off).</div>
+                </div>
+              </div>
+
+              <div class="vest-ed-grid-2">
+                <div class="vest-ed-field">
+                  <label class="vest-ed-label">Max Daily Floor Risk (% of Remaining Buffer)</label>
+                  <input type="number" class="vest-ed-input" id="vest-fg-floor-risk-pct" min="0" max="200" step="5" value="${fg.maxDailyFloorRiskPct}" />
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Default <strong style="color:#fecaca;">80%</strong> — warns when Stop Loss + est. fees risk ≥ this % of your remaining Daily Floor.</div>
+                </div>
+                <div class="vest-ed-field">
+                  <label class="vest-ed-label">Critical Low Daily Buffer ($ USD)</label>
+                  <input type="number" class="vest-ed-input" id="vest-fg-min-buffer" min="0" max="10000" step="5" value="${fg.minDailyBufferUsd}" />
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Default <strong style="color:#fecaca;">$25</strong> — warns on any new entry when remaining Daily Floor cushion is ≤ this $ amount.</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 2: Voice Alert -->
+            <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:10px; margin-bottom:12px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <div>
+                  <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Spoken Voice Warning When Breach Popup Triggers</div>
+                  <div style="font-size:10.5px; color:#94a3b8;">Announces the rapid breach risk immediately via your configured Cortex Voice.</div>
+                </div>
+                <label class="vest-tvs-switch">
+                  <input type="checkbox" id="vest-fg-voice-alert" ${fg.voiceAlert ? 'checked' : ''} />
+                  <span class="vest-tvs-switch-slider"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Plain-English Rule Summary -->
+          <div style="padding:10px 12px; border-radius:8px; background:rgba(239,68,68,0.12); border:1px solid rgba(248,113,113,0.38); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div id="vest-fg-summary-text" style="font-size:11.5px; color:#fecaca; line-height:1.45; flex:1; min-width:200px;">
+              ${escapeHtml(formatFloorGuardSummary(fg))}
+            </div>
+            <button type="button" class="vest-tvs-action-btn" id="vest-fg-reset-btn" style="height:28px; padding:0 10px; font-size:11px; flex-shrink:0;">Reset Defaults</button>
           </div>
         `;
       }
@@ -17773,6 +18815,34 @@
         if (q('#vest-sg-voice-alert')) sg.voiceAlert = Boolean(q('#vest-sg-voice-alert').checked);
         draftSettings.spikeGuard = normalizeSpikeGuardConfig(sg);
       }
+
+      // Sync Floor Protection Guard
+      const fgEnabledEl = overlay.querySelector('#vest-fg-enabled');
+      if (fgEnabledEl || overlay.querySelector('#vest-fg-breach-pct')) {
+        const fg = normalizeFloorGuardConfig(draftSettings.floorGuard);
+        const q = (sel) => overlay.querySelector(sel);
+        if (fgEnabledEl) fg.enabled = Boolean(fgEnabledEl.checked);
+        if (q('#vest-fg-ticket-banner')) fg.showTicketBanner = Boolean(q('#vest-fg-ticket-banner').checked);
+        if (q('#vest-fg-block-submit')) fg.blockBeforeSubmit = Boolean(q('#vest-fg-block-submit').checked);
+        if (q('#vest-fg-breach-pct')) {
+          const v = q('#vest-fg-breach-pct').value;
+          fg.minBreachDistancePct = v === '' ? 0 : Number(v);
+        }
+        if (q('#vest-fg-breach-candles')) {
+          const v = q('#vest-fg-breach-candles').value;
+          fg.maxBreachCandles = v === '' ? 0 : Number(v);
+        }
+        if (q('#vest-fg-floor-risk-pct')) {
+          const v = q('#vest-fg-floor-risk-pct').value;
+          fg.maxDailyFloorRiskPct = v === '' ? 0 : Number(v);
+        }
+        if (q('#vest-fg-min-buffer')) {
+          const v = q('#vest-fg-min-buffer').value;
+          fg.minDailyBufferUsd = v === '' ? 0 : Number(v);
+        }
+        if (q('#vest-fg-voice-alert')) fg.voiceAlert = Boolean(q('#vest-fg-voice-alert').checked);
+        draftSettings.floorGuard = normalizeFloorGuardConfig(fg);
+      }
     }
 
     function commitDraftAndClose() {
@@ -17807,6 +18877,7 @@
       }
       renderStudioHeaderPill();
       if (typeof syncMobileDockSpikeGuardChip === 'function') syncMobileDockSpikeGuardChip();
+      if (typeof syncFloorGuardTicketBanner === 'function') syncFloorGuardTicketBanner();
       if (typeof renderChartNewsBox === 'function') renderChartNewsBox();
       if (typeof renderChartTradesBox === 'function') renderChartTradesBox();
       if (typeof renderChartRangeBox === 'function') renderChartRangeBox();
@@ -19559,6 +20630,43 @@
           renderDialog();
           broadcastLiveSessionDraft();
           showToast('Reset Spike Flatten Guard settings to defaults');
+        });
+      }
+      if (activeTab === 'floorguard') {
+        const updateFgSummary = () => {
+          syncCurrentPaneToDraft();
+          const summaryEl = overlay.querySelector('#vest-fg-summary-text');
+          if (summaryEl) summaryEl.textContent = formatFloorGuardSummary(draftSettings.floorGuard);
+          broadcastLiveSessionDraft();
+        };
+
+        const syncFgDimState = () => {
+          const on = Boolean(overlay.querySelector('#vest-fg-enabled')?.checked);
+          ['#vest-fg-config-body', '#vest-fg-banner-row', '#vest-fg-block-row'].forEach(sel => {
+            const el = overlay.querySelector(sel);
+            if (el) {
+              el.style.opacity = on ? '1' : '0.45';
+              el.style.pointerEvents = on ? 'auto' : 'none';
+            }
+          });
+          updateFgSummary();
+        };
+
+        overlay.querySelector('#vest-fg-enabled')?.addEventListener('change', syncFgDimState);
+
+        overlay.querySelectorAll('[id^="vest-fg-"]').forEach(el => {
+          if (['vest-fg-enabled', 'vest-fg-reset-btn'].includes(el.id)) return;
+          const evtName = (el.tagName === 'INPUT' && (el.type === 'number' || el.type === 'range' || el.type === 'text')) ? 'input' : 'change';
+          el.addEventListener(evtName, updateFgSummary);
+          if (evtName === 'input') el.addEventListener('change', updateFgSummary);
+        });
+
+        overlay.querySelector('#vest-fg-reset-btn')?.addEventListener('click', () => {
+          const keepEnabled = Boolean(draftSettings.floorGuard && draftSettings.floorGuard.enabled);
+          draftSettings.floorGuard = { ...JSON.parse(JSON.stringify(DEFAULT_FLOOR_GUARD)), enabled: keepEnabled };
+          renderDialog();
+          broadcastLiveSessionDraft();
+          showToast('Reset Floor Protection Guard settings to defaults');
         });
       }
 if (activeTab === 'diagnostics') {
@@ -27363,6 +28471,7 @@ if (activeTab === 'diagnostics') {
           autoTrail: normalizeAutoTrailConfig(data.settings.autoTrail),
           autoTrailRecords: normalizeAutoTrailRecords(data.settings.autoTrailRecords),
           spikeGuard: normalizeSpikeGuardConfig(data.settings.spikeGuard),
+          floorGuard: normalizeFloorGuardConfig(data.settings.floorGuard),
           chartPriceAlerts: normalizeChartPriceAlerts(data.settings.chartPriceAlerts),
           diagnosticsBox: normalizeDiagnosticsBoxConfig(data.settings.diagnosticsBox),
           accountsRiskBox: normalizeAccountsRiskBoxConfig(data.settings.accountsRiskBox),
@@ -27393,6 +28502,7 @@ if (activeTab === 'diagnostics') {
         settings.autoTrail = normalizeAutoTrailConfig(settings.autoTrail);
         settings.autoTrailRecords = normalizeAutoTrailRecords(settings.autoTrailRecords);
         settings.spikeGuard = normalizeSpikeGuardConfig(settings.spikeGuard);
+        settings.floorGuard = normalizeFloorGuardConfig(settings.floorGuard);
         settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);
         settings.diagnosticsBox = normalizeDiagnosticsBoxConfig(settings.diagnosticsBox);
         settings.accountsRiskBox = normalizeAccountsRiskBoxConfig(settings.accountsRiskBox);
@@ -27444,6 +28554,9 @@ if (activeTab === 'diagnostics') {
         }, 1200);
         setupIsolatedActionTracking();
         initVestAccountTracker();
+        if (typeof installFloorGuardListeners === 'function') {
+          installFloorGuardListeners();
+        }
         // Run background update check on page refresh / load, then poll every 5 seconds while tab is visible
         triggerQuickUpdateCheck(false);
         if (!autoUpdatePollTimer) {
