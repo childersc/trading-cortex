@@ -1,3 +1,7 @@
+Trading Cortex v1.1.189 — Fixed Mobile Account Selector Names, Duplicates & Switching (Vest 2.0 / Hypernova / MFP)
+
+- **Fixed Mobile Account Selector (`v1.1.189`)**: Fixed garbled Vest 2.0 concatenated names (e.g. `110Account 110Instant` → clean **`Acc 110`** / **`Account 110`**), eliminated duplicate active rows and stale closed ghost accounts, and fixed Radix/iOS Safari toggle-bounce & outside-dismiss timing so tapping any account in the Cortex Mobile Top Bar switcher swaps cleanly on the first tap.
+
 Trading Cortex v1.1.188 — Floor Protection Guard (Pre-Trade Rapid Breach Warning & Blocking Popup on Desktop & Mobile)
 
 - **Pre-Trade Floor Protection Guard (`v1.1.188`)**: Added **Floor Protection Guard** across **Hypernova**, **Vest Markets**, and **My Funded Perps** on **Desktop & Mobile**. Warns you **live inside the order ticket** as you size up AND intercepts `Buy/Long` / `Sell/Short` / `Place Order` right **before the trade executes** with a bold **Floor Protection Warning** popup (`Cancel Order` vs `Proceed Anyway`, plus optional Cortex Voice warning) whenever your Breach/Fail Price is within `<= 0.5%` (or `<= 1.5×` avg candle), your Stop Loss + fees risk `>= 80%` of remaining Daily Floor, or your Daily Floor cushion is critically low (`<= $25`). Customize anytime under **Cortex → Floor Protection Guard...**.

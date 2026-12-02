@@ -892,8 +892,9 @@ function makeElement(tagName, opts = {}) {
 
       const acctCtx = {
         Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Promise, console,
-        setTimeout: () => 0,
+        setTimeout: (fn, ms) => (ms <= 100 ? (fn(), 0) : 0),
         KeyboardEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+        PointerEvent: function (type, opts) { return { type, ...(opts || {}) }; },
         CORTEX_MOBILE_DOCK_ID: 'vest-cortex-mobile-dock',
         document: docMock,
         window: {
@@ -962,6 +963,125 @@ function makeElement(tagName, opts = {}) {
 
       assert.ok(cssSrc.includes('.vest-mobile-dock-acct-btn') && cssSrc.includes('#vest-mobile-acct-menu'), 'CSS must style mobile account selector pill and dropdown menu');
       console.log('✓ Mobile Cortex Bar Quick Account Selector (probe, dangerous-action filter, 1-tap swap & pill sync) verified');
+
+      // 5B. Vest 2.0 (next.vestmarkets.com) regression: garbled "110Account 110Instant" active name,
+      // strict deduplication against "Account 110", ghost-account filtering, and non-bouncing single .click() Radix swap!
+      {
+        const vestRight = makeAcctNode('div', { classes: ['vest-mobile-dock-right'] });
+        const vestGear = makeAcctNode('button', { id: 'vest-mobile-dock-settings-btn' });
+        vestRight.appendChild(vestGear);
+        const vestDock = makeAcctNode('div', { id: 'vest-cortex-mobile-dock', rect: { top: 0, bottom: 36, width: 390, height: 36 } });
+        vestDock._rightSlot = vestRight;
+        vestDock.appendChild(vestRight);
+        const vestBody = makeAcctNode('body');
+        vestBody.appendChild(vestDock);
+
+        let vestMenuOpen = false;
+        let vestActiveRawName = '110Account 110Instant';
+        let triggerClickCalls = 0;
+        let triggerPointerCalls = 0;
+        let item108ClickCalls = 0;
+
+        const vestTrigger = makeAcctNode('button', { text: vestActiveRawName, attrs: { 'data-testid': 'account-selector-trigger' } });
+        vestTrigger.click = () => { triggerClickCalls++; vestMenuOpen = !vestMenuOpen; };
+        vestTrigger.dispatchEvent = (ev) => {
+          if (ev && ev.type === 'pointerdown') { triggerPointerCalls++; vestMenuOpen = !vestMenuOpen; }
+          return true;
+        };
+
+        const row108 = makeAcctNode('div', { text: '108\nAccount 108\nINSTANT\nOPEN · Vest Capital Instant', attrs: { 'data-testid': 'account-item-108', 'role': 'menuitem' } });
+        row108.click = () => { item108ClickCalls++; vestActiveRawName = '108Account 108Instant'; vestTrigger.innerText = vestActiveRawName; vestTrigger.textContent = vestActiveRawName; vestMenuOpen = false; };
+        const row110 = makeAcctNode('div', { text: '110\nAccount 110\nINSTANT\nOPEN · Vest Capital Instant', attrs: { 'data-testid': 'account-item-110', 'role': 'menuitem', 'aria-selected': 'true' } });
+        const row111 = makeAcctNode('div', { text: '111\nAccount 111\nINSTANT\nOPEN · Vest Capital Instant', attrs: { 'data-testid': 'account-item-111', 'role': 'menuitem' } });
+
+        const vestDoc = {
+          body: vestBody,
+          createElement: (tag) => makeAcctNode(tag),
+          getElementById: (id) => {
+            if (id === 'vest-cortex-mobile-dock') return vestDock;
+            if (id === 'vest-mobile-dock-acct-btn') return vestRight.children.find(c => c.id === 'vest-mobile-dock-acct-btn') || null;
+            if (id === 'vest-mobile-acct-menu') return vestBody.children.find(c => c.id === 'vest-mobile-acct-menu') || null;
+            return null;
+          },
+          querySelector: (sel) => (sel.includes('account-selector-trigger') ? vestTrigger : null),
+          querySelectorAll: (sel) => {
+            if (sel.includes('account-selector-trigger')) return [vestTrigger];
+            if (sel.includes('account-item-')) return vestMenuOpen ? [row108, row110, row111] : [];
+            return [];
+          },
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: (ev) => { if (ev && ev.key === 'Escape') vestMenuOpen = false; return true; }
+        };
+
+        const vestLs = {};
+        const vestToasts = [];
+        const vestCtx = {
+          Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Promise, console,
+          setTimeout: (fn, ms) => (ms <= 100 ? (fn(), 0) : 0),
+          KeyboardEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+          PointerEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+          CORTEX_MOBILE_DOCK_ID: 'vest-cortex-mobile-dock',
+          document: vestDoc,
+          window: { localStorage: { getItem: (k) => (k in vestLs ? vestLs[k] : null), setItem: (k, v) => { vestLs[k] = String(v); } } },
+          escapeHtml: (s) => String(s || ''),
+          getActivePerpFirm: () => ({ id: 'vest', name: 'Vest Markets' }),
+          getChartVisualsHostFirmId: () => 'vest',
+          getAutoTrailHostFirmId: () => 'vest',
+          readCurrentSelectedAccount: () => ({ name: vestActiveRawName, id: vestActiveRawName }),
+          // Stale ghost accounts (Account 93 & Funded 3) in snapshots registry should NOT pollute authoritative live Vest switcher list!
+          getMergedAccountSnapshotsList: () => [
+            { key: 'vest::Account 93', id: 'Account 93', name: 'Account 93', firmId: 'vest', balance: 0 },
+            { key: 'vest::Funded 3', id: 'Funded 3', name: 'Funded 3', firmId: 'vest', balance: 500 },
+            { key: 'vest::Account 108', id: 'Account 108', name: 'Account 108', firmId: 'vest', balance: 487.52 }
+          ],
+          closeStudioDropdown: () => {},
+          dispatchHypernovaClick: (el) => {
+            // Simulate toggle-bounce if both pointerdown & click fire together!
+            if (el === vestTrigger) { vestMenuOpen = !vestMenuOpen; vestMenuOpen = !vestMenuOpen; }
+          },
+          waitForHypernovaCondition: async (fn) => fn(),
+          showToast: (m) => vestToasts.push(m),
+          syncMobileTopDockAccountMetrics: () => {},
+          syncHypernovaPositionsToMainWorld: () => {},
+          applyHypernovaWorkspacePanelsLayout: () => {}
+        };
+
+        vm.runInNewContext(
+          `${acctBlock}
+           this.cleanMobileAccountLabelInfo = cleanMobileAccountLabelInfo;
+           this.syncMobileDockAccountSelector = syncMobileDockAccountSelector;
+           this.openMobileDockAccountMenu = openMobileDockAccountMenu;
+           this.switchMobileVenueAccount = switchMobileVenueAccount;`,
+          vestCtx
+        );
+
+        const c110 = vestCtx.cleanMobileAccountLabelInfo('110Account 110Instant');
+        assert.strictEqual(c110.name, 'Account 110', 'Must clean "110Account 110Instant" -> "Account 110"');
+        assert.strictEqual(c110.shortLabel, 'Acc 110', 'Compact pill label must be "Acc 110"');
+        assert.strictEqual(c110.normKey, 'account110');
+
+        vestCtx.syncMobileDockAccountSelector();
+        const vestPill = vestRight.children.find(c => c.id === 'vest-mobile-dock-acct-btn');
+        assert.strictEqual(vestPill._labelSpan.textContent, 'Acc 110', 'Top bar pill must show "Acc 110" (never "110Account ...")');
+
+        await vestCtx.openMobileDockAccountMenu(false);
+        const vMenu = vestBody.children.find(c => c.id === 'vest-mobile-acct-menu');
+        const vRows = vMenu.children[1].children;
+        assert.strictEqual(vRows.length, 3, 'Must show exactly the 3 live accounts (Account 110 deduplicated, stale Account 93 & Funded 3 excluded)');
+        assert.ok(vRows[0]._html.includes('Account 110') && vRows[0]._html.includes('ACTIVE'), 'Account 110 must appear once as ACTIVE');
+        assert.ok(!vRows.some(r => r._html.includes('110Account')), 'Must NEVER render garbled "110Account 110Instant"');
+        assert.ok(vRows.some(r => r._html.includes('$487.52')), 'Authoritative live Account 108 should still be enriched with $487.52 balance from snapshots');
+
+        // Switch to Account 108 -> must open via single .click() (0 pointerdown bounce!), click Account 108, and update pill to Acc 108!
+        const okSwap = await vestCtx.switchMobileVenueAccount({ key: 'account-item-108', normKey: 'account108', testId: 'account-item-108', name: 'Account 108', shortLabel: 'Acc 108', isActive: false });
+        assert.strictEqual(okSwap, true, 'Vest 2.0 account switch must succeed cleanly');
+        assert.strictEqual(triggerPointerCalls, 0, 'Must NOT double-fire pointerdown when single .click() opens switcher');
+        assert.strictEqual(item108ClickCalls, 1, 'Must click Account 108 row once');
+        vestCtx.syncMobileDockAccountSelector();
+        assert.strictEqual(vestPill._labelSpan.textContent, 'Acc 108', 'Pill must update immediately to Acc 108');
+        console.log('✓ Vest 2.0 (next.vestmarkets.com) mobile account naming, deduplication, ghost filtering & non-bouncing Radix swap verified');
+      }
     }
 
     console.log('ALL MOBILE USERSCRIPT & TOP DOCK TESTS PASSED');

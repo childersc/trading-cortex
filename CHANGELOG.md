@@ -1,6 +1,20 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.188`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.189`) are documented in this file.
+
+---
+
+## [v1.1.189] — 2026-12-02
+
+### 🔧 Fixed Mobile Account Selector Garbled Names, Duplicate Entries & Switching (`next.vestmarkets.com` & Mobile)
+- **Clean Canonical Account Names & Deduplication (`content/content-isolated.js`)**:
+  - Added `cleanMobileAccountLabelInfo()` and wired it through `readCurrentSelectedAccount()`, `getMobileDockActiveAccountInfo()`, `scrapeNativeAccountMenuItems()`, `loadMobileAccountsCache()` (`v2` cache reset), and `collectMobileDockAccountsList()` so concatenated Vest 2.0 DOM spans like `"110Account 110Instant"` cleanly render as **`Acc 110`** in the Cortex top bar and **`Account 110`** (`✓ ACTIVE`) once in the switcher (no more garbled `"110Account ..."` pill or duplicate active row!).
+  - Treated live-scraped exchange switcher rows as authoritative (enriching matching accounts with `$balance` / open PnL without mixing in stale/closed ghost accounts from older sessions).
+- **Fixed Mobile Account Switching on Radix / React Dropdowns (`content/content-isolated.js`)**:
+  - Replaced simultaneous `pointerdown + click` trigger firing (which toggled Radix/React dropdowns open then immediately back closed!) with progressive single-method `openNativeAccountSwitcherTrigger()` (already-open check → clean `.click()` → single `pointerdown`/`pointerup` fallback).
+  - Added a 45ms event-settle delay after closing Cortex's popover so Radix's `DismissableLayer` on iOS Safari never swallows the newly opened native switcher, skipped tiny copy-address utility buttons inside rows, resolved interactive row elements (`resolveClickableAccountRowElement()`), and verified actual account change / menu close before reporting success.
+- **Tests (`tests/mobile-userscript-and-topdock.test.js`)**:
+  - Added Section 5B Vest 2.0 (`next.vestmarkets.com`) regression test verifying `"110Account 110Instant"` cleaning, strict deduplication, ghost-account filtering, balance enrichment, and non-bouncing single-click Radix account switching.
 
 ---
 

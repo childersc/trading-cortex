@@ -7697,13 +7697,58 @@
   // === CORTEX MOBILE TOP BAR QUICK ACCOUNT SELECTOR ===
   const CORTEX_MOBILE_ACCT_BTN_ID = 'vest-mobile-dock-acct-btn';
   const CORTEX_MOBILE_ACCT_MENU_ID = 'vest-mobile-acct-menu';
-  const CORTEX_MOBILE_ACCT_CACHE_KEY = 'cortex:mobile-dock-accounts:v1';
+  const CORTEX_MOBILE_ACCT_CACHE_KEY = 'cortex:mobile-dock-accounts:v2';
   const DANGEROUS_MOBILE_ACCT_ACTION_RE = /disconnect|logout|log out|sign out|exit|leave|unlink|switch wallet|revoke|remove|delete|deposit|withdraw|buy\b|purchase|new assessment|get funded|add funded|add account|create account|settings|notification|profile|support|docs|terms|help|close\b|claim/i;
   let mobileDiscoveredAccountsByFirm = null;
   let mobileAcctMenuOpen = false;
   let mobileAcctMenuDismissHandler = null;
   let mobileAcctMenuKeyHandler = null;
   let mobileAcctSwitchingInProgress = false;
+
+  function cleanMobileAccountLabelInfo(rawInput) {
+    let s = String(rawInput || '').split(/\r?\n/)[0].replace(/[↕▼⌄▾]/g, '').replace(/\s+/g, ' ').trim();
+    if (!s) return { name: '', shortLabel: '', badge: '', tier: '', normKey: '' };
+
+    // 1. Hypernova compact badge (e.g. "A16", "A16 · Active Assessment", "F1 Funded")
+    const hnMatch = s.match(/^([AFD]\d+)(?:\s*[·•-]\s*(.+)|\s+(.+))?$/i);
+    if (hnMatch && hnMatch[1]) {
+      const badge = hnMatch[1].toUpperCase();
+      const tier = String(hnMatch[2] || hnMatch[3] || '').trim();
+      const name = tier ? `${badge} · ${tier}` : badge;
+      return { name, shortLabel: badge, badge, tier, normKey: badge.toLowerCase() };
+    }
+
+    // 2. Vest 2.0 concatenated span text: "110Account 110Instant", "108Account 108Evaluati...", "Account 110Instant"
+    const vestAccMatch = s.match(/^(?:\d+\s*)?account\s*#?\s*(\d+)(?:\s*(instant|evaluat\w*|funded|live|demo|standard|pro|open|active))?/i);
+    if (vestAccMatch && vestAccMatch[1]) {
+      const num = vestAccMatch[1];
+      const tier = vestAccMatch[2] ? vestAccMatch[2].replace(/^evaluat\w*/i, 'Evaluation') : '';
+      const name = `Account ${num}`;
+      return { name, shortLabel: `Acc ${num}`, badge: '', tier, normKey: `account${num}` };
+    }
+
+    // 3. Vest / MFP concatenated Funded / Evaluation / Subaccount patterns: "3Funded 3Funded", "Funded 3", "1Evaluation 1"
+    const namedNumMatch = s.match(/^(?:\d+\s*)?(funded|evaluation|eval|subaccount|challenge|assessment)\s*#?\s*(\d+)(?:\s*(instant|evaluat\w*|funded|live|demo|standard|pro|open|active))?/i);
+    if (namedNumMatch && namedNumMatch[1] && namedNumMatch[2]) {
+      const kindRaw = namedNumMatch[1].toLowerCase();
+      const kindTitle = kindRaw === 'eval' ? 'Evaluation' : (kindRaw.charAt(0).toUpperCase() + kindRaw.slice(1));
+      const num = namedNumMatch[2];
+      const tier = namedNumMatch[3] ? namedNumMatch[3].replace(/^evaluat\w*/i, 'Evaluation') : '';
+      const name = `${kindTitle} ${num}`;
+      const shortKind = kindTitle === 'Evaluation' ? 'Eval' : (kindTitle === 'Subaccount' ? 'Sub' : kindTitle);
+      return { name, shortLabel: `${shortKind} ${num}`, badge: '', tier, normKey: `${kindTitle.toLowerCase()}${num}` };
+    }
+
+    // 4. Pure numeric badge like "110" -> "Account 110"
+    if (/^\d{1,6}$/.test(s)) {
+      return { name: `Account ${s}`, shortLabel: `Acc ${s}`, badge: '', tier: '', normKey: `account${s}` };
+    }
+
+    // 5. Fallback general label
+    const shortLabel = formatMobileCompactAccountLabel(s);
+    const normKey = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return { name: s, shortLabel, badge: '', tier: '', normKey };
+  }
 
   function loadMobileAccountsCache() {
     if (mobileDiscoveredAccountsByFirm && typeof mobileDiscoveredAccountsByFirm === 'object') {
@@ -7715,7 +7760,26 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          mobileDiscoveredAccountsByFirm = parsed;
+          Object.keys(parsed).forEach(fId => {
+            if (!Array.isArray(parsed[fId])) return;
+            mobileDiscoveredAccountsByFirm[fId] = parsed[fId]
+              .map(a => {
+                const cleaned = cleanMobileAccountLabelInfo(a && (a.name || a.shortLabel));
+                if (!cleaned.name) return null;
+                return {
+                  key: String((a && a.key) || cleaned.normKey),
+                  normKey: cleaned.normKey,
+                  id: String((a && a.id) || cleaned.name),
+                  name: cleaned.name,
+                  shortLabel: cleaned.shortLabel,
+                  meta: String((a && a.meta) || ''),
+                  testId: String((a && a.testId) || ''),
+                  badge: String((a && a.badge) || cleaned.badge || ''),
+                  updatedAt: Number(a && a.updatedAt) || Date.now()
+                };
+              })
+              .filter(Boolean);
+          });
         }
       }
     } catch (e) {}
@@ -7725,16 +7789,20 @@
   function saveMobileAccountsCache(firmId, list) {
     if (!firmId || !Array.isArray(list)) return;
     const cache = loadMobileAccountsCache();
-    cache[firmId] = list.slice(0, 24).map(a => ({
-      key: String(a.key || ''),
-      id: String(a.id || ''),
-      name: String(a.name || ''),
-      shortLabel: String(a.shortLabel || ''),
-      meta: String(a.meta || ''),
-      testId: String(a.testId || ''),
-      badge: String(a.badge || ''),
-      updatedAt: Number(a.updatedAt) || Date.now()
-    }));
+    cache[firmId] = list.slice(0, 24).map(a => {
+      const cleaned = cleanMobileAccountLabelInfo(a.name || a.shortLabel);
+      return {
+        key: String(a.key || cleaned.normKey),
+        normKey: String(a.normKey || cleaned.normKey),
+        id: String(a.id || cleaned.name),
+        name: cleaned.name || String(a.name || ''),
+        shortLabel: cleaned.shortLabel || String(a.shortLabel || ''),
+        meta: String(a.meta || ''),
+        testId: String(a.testId || ''),
+        badge: String(a.badge || cleaned.badge || ''),
+        updatedAt: Number(a.updatedAt) || Date.now()
+      };
+    });
     try {
       if (window.localStorage) {
         window.localStorage.setItem(CORTEX_MOBILE_ACCT_CACHE_KEY, JSON.stringify(cache));
@@ -7747,8 +7815,8 @@
     if (!clean) return 'Account';
     const hnBadge = clean.match(/^([AFD]\d+)\b/i);
     if (hnBadge && hnBadge[1]) return hnBadge[1].toUpperCase();
-    const accNum = clean.match(/^Account\s*#?\s*(\d+)$/i);
-    if (accNum && accNum[1]) return `Acc ${accNum[1]}`;
+    const vestConcat = clean.match(/^(?:\d+\s*)?account\s*#?\s*(\d+)/i);
+    if (vestConcat && vestConcat[1]) return `Acc ${vestConcat[1]}`;
     const shortEval = clean.replace(/\bEvaluation\b/gi, 'Eval').replace(/\bAssessment\b/gi, 'Eval').replace(/\bSubaccount\b/gi, 'Sub');
     if (shortEval.length <= 14) return shortEval;
     return `${shortEval.slice(0, 13)}…`;
@@ -7877,30 +7945,71 @@
       }
     } catch (e) {}
 
-    const shortLabel = badge || (name ? formatMobileCompactAccountLabel(name) : '');
+    const cleaned = cleanMobileAccountLabelInfo(name || badge);
+    const finalName = cleaned.name || name || badge || '';
+    const finalShort = badge || cleaned.shortLabel || (finalName ? formatMobileCompactAccountLabel(finalName) : '');
+    const finalStatus = statusLabel || cleaned.tier || '';
     return {
       firmId,
       firmName,
-      id: id || shortLabel || '',
-      name: name || shortLabel || '',
-      shortLabel,
-      badge,
-      statusLabel,
+      id: id || finalName || finalShort || '',
+      normKey: cleaned.normKey || String(finalShort || finalName).toLowerCase().replace(/[^a-z0-9]/g, ''),
+      name: finalName,
+      shortLabel: finalShort,
+      badge: badge || cleaned.badge || '',
+      statusLabel: finalStatus,
       hasTrigger: Boolean(triggerEl),
       triggerEl
     };
+  }
+
+  function isCopyOrUtilityButton(el) {
+    if (!el) return false;
+    try {
+      if (el.getAttribute && (el.getAttribute('text') !== null || /copy|clipboard|info|help/i.test(el.getAttribute('aria-label') || ''))) {
+        return true;
+      }
+      const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      if (r && r.width > 0 && r.width < 44 && r.height > 0 && r.height < 44) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function resolveClickableAccountRowElement(el) {
+    if (!el) return el;
+    const tag = String(el.tagName || '').toUpperCase();
+    const role = String((el.getAttribute && el.getAttribute('role')) || '').toLowerCase();
+    const testId = String((el.getAttribute && el.getAttribute('data-testid')) || '');
+    if (testId.startsWith('account-item-') || role === 'menuitem' || role === 'option' || tag === 'BUTTON' || tag === 'A') {
+      return el;
+    }
+    // If wrapper <li> contains a single row-wide interactive button/menuitem/anchor, target that instead
+    if (el.querySelectorAll) {
+      const inner = Array.from(el.querySelectorAll('[data-testid^="account-item-"], [role="menuitem"], [role="option"], button, a'))
+        .filter(c => c !== el && !c.disabled && !isCopyOrUtilityButton(c));
+      if (inner.length === 1) return inner[0];
+    }
+    return el;
   }
 
   function scrapeNativeAccountMenuItems(firmIdArg = null) {
     if (typeof document === 'undefined' || !document.querySelectorAll) return [];
     const firmId = firmIdArg || getMobileDockActiveAccountInfo().firmId || 'default';
     const items = [];
-    const seenKeys = new Set();
+    const seenNormKeys = new Set();
 
-    const candidateSet = new Set();
+    // Prioritize explicit account/menu items first, then generic buttons/rows inside open popovers
+    const orderedCandidates = [];
+    const seenEls = new Set();
+    const pushEl = (el) => {
+      if (!el || seenEls.has(el)) return;
+      seenEls.add(el);
+      orderedCandidates.push(el);
+    };
+
     try {
       const directSel = '[data-testid^="account-item-"], [data-testid*="account-option"], [role="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="select-item"], [class*="account-item"], [class*="DropdownMenuItem"]';
-      document.querySelectorAll(directSel).forEach(el => candidateSet.add(el));
+      document.querySelectorAll(directSel).forEach(pushEl);
 
       // Also inspect clickable rows inside open Radix / Base UI popovers, menus, listboxes, or sheets
       const openContainers = document.querySelectorAll(
@@ -7911,51 +8020,68 @@
         if (container.getAttribute && container.getAttribute('data-state') === 'closed') return;
         const cr = typeof container.getBoundingClientRect === 'function' ? container.getBoundingClientRect() : null;
         if (cr && (cr.width <= 0 || cr.height <= 0)) return;
-        container.querySelectorAll('button, [role="button"], [role="menuitem"], [role="option"], li, a').forEach(el => {
-          candidateSet.add(el);
-        });
+        container.querySelectorAll('[role="menuitem"], [role="option"], button, [role="button"], li, a').forEach(pushEl);
       });
     } catch (e) {}
 
-    candidateSet.forEach(el => {
-      if (!el || isElementInsideCortexMobileUi(el) || el.disabled) return;
-      const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-      if (r && (r.width <= 0 || r.height <= 0)) return;
+    for (let i = 0; i < orderedCandidates.length; i++) {
+      const rawEl = orderedCandidates[i];
+      if (!rawEl || isElementInsideCortexMobileUi(rawEl) || rawEl.disabled || isCopyOrUtilityButton(rawEl)) continue;
+      const r = typeof rawEl.getBoundingClientRect === 'function' ? rawEl.getBoundingClientRect() : null;
+      if (r && (r.width <= 0 || r.height <= 0)) continue;
 
-      const rawText = String(el.innerText || el.textContent || '').trim();
-      if (!rawText || rawText.length > 180) return;
-      if (DANGEROUS_MOBILE_ACCT_ACTION_RE.test(rawText)) return;
+      const rawText = String(rawEl.innerText || rawEl.textContent || '').trim();
+      if (!rawText || rawText.length > 220) continue;
+      if (DANGEROUS_MOBILE_ACCT_ACTION_RE.test(rawText)) continue;
 
-      const testId = (el.getAttribute && el.getAttribute('data-testid')) || '';
+      const testId = (rawEl.getAttribute && rawEl.getAttribute('data-testid')) || '';
       const lines = rawText.split(/\r?\n/).map(s => s.replace(/[↕▼⌄▾]/g, '').trim()).filter(Boolean);
-      const firstLine = lines[0] || '';
-      const restText = lines.slice(1).join(' · ').trim();
       const hnBadgeMatch = rawText.match(/\b([AFD]\d+)\b/i);
       const isAccountTestId = /account[-_ ]?(item|option|row|card|switch)/i.test(testId);
       const looksLikeAccount = isAccountTestId ||
         Boolean(hnBadgeMatch && (firmId === 'hypernova' || /assessment|funded|demo|eval|\$/i.test(rawText))) ||
-        /\b(account\s*#?\d+|subaccount|evaluation|funded|assessment|challenge|phase\s*\d)\b/i.test(rawText);
+        /\b(account\s*#?\d+|subaccount|evaluation|funded\s*\d*|assessment|challenge|phase\s*\d)\b/i.test(rawText);
 
-      if (!looksLikeAccount) return;
+      if (!looksLikeAccount) continue;
 
-      const badge = hnBadgeMatch ? hnBadgeMatch[1].toUpperCase() : '';
-      let displayName = firstLine;
+      // Pick the best name line (e.g. if line 0 is badge "110" and line 1 is "Account 110", prefer "Account 110")
+      let chosenNameLine = lines[0] || '';
+      let restLines = lines.slice(1);
+      if (/^\d{1,6}$/.test(chosenNameLine) && lines.length > 1 && /\b(account|funded|eval|subaccount)/i.test(lines[1])) {
+        chosenNameLine = lines[1];
+        restLines = lines.slice(2);
+      }
+
+      const cleaned = cleanMobileAccountLabelInfo(chosenNameLine);
+      const badge = (hnBadgeMatch ? hnBadgeMatch[1].toUpperCase() : '') || cleaned.badge || '';
+      let displayName = cleaned.name || chosenNameLine;
       if (badge && !displayName.toUpperCase().includes(badge)) {
         displayName = `${badge} · ${displayName}`;
       }
-      const shortLabel = badge || formatMobileCompactAccountLabel(displayName);
-      const copyAttr = el.querySelector ? (el.querySelector('[text]')?.getAttribute('text') || '') : '';
-      const keyBase = (testId || copyAttr || badge || displayName).toLowerCase().replace(/\s+/g, ' ').trim();
-      if (!keyBase || seenKeys.has(keyBase)) return;
-      seenKeys.add(keyBase);
+      const shortLabel = badge || cleaned.shortLabel || formatMobileCompactAccountLabel(displayName);
+      const normKey = cleaned.normKey || String(badge || shortLabel || displayName).toLowerCase().replace(/[^a-z0-9]/g, '');
+      const copyAttr = rawEl.querySelector ? (rawEl.querySelector('[text]')?.getAttribute('text') || '') : '';
+      const keyBase = (testId || copyAttr || normKey || displayName).toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!normKey || seenNormKeys.has(normKey)) continue;
+      seenNormKeys.add(normKey);
+
+      const metaParts = [];
+      if (cleaned.tier && !restLines.some(l => l.toLowerCase().includes(cleaned.tier.toLowerCase()))) {
+        metaParts.push(cleaned.tier);
+      }
+      restLines.forEach(l => {
+        if (l && l.toLowerCase() !== displayName.toLowerCase()) metaParts.push(l);
+      });
+      const restText = metaParts.join(' · ').trim();
 
       const isActive = Boolean(
-        (el.getAttribute && (el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true' || el.getAttribute('data-state') === 'checked' || el.getAttribute('data-active') === 'true')) ||
-        /\bactive\b/i.test(rawText) && firmId !== 'hypernova'
+        (rawEl.getAttribute && (rawEl.getAttribute('aria-selected') === 'true' || rawEl.getAttribute('aria-checked') === 'true' || rawEl.getAttribute('data-state') === 'checked' || rawEl.getAttribute('data-active') === 'true')) ||
+        (/\bactive\b/i.test(rawText) && firmId !== 'hypernova')
       );
 
       items.push({
         key: keyBase,
+        normKey,
         id: copyAttr || testId || badge || displayName,
         name: displayName,
         shortLabel,
@@ -7963,10 +8089,10 @@
         meta: restText.slice(0, 72),
         testId,
         isActive,
-        el,
+        el: resolveClickableAccountRowElement(rawEl),
         updatedAt: Date.now()
       });
-    });
+    }
 
     if (items.length > 0) {
       saveMobileAccountsCache(firmId, items);
@@ -7976,16 +8102,19 @@
 
   function collectMobileDockAccountsList(firmId, activeInfo) {
     const byNormKey = new Map();
+    const activeNormKey = String((activeInfo && activeInfo.normKey) || '').trim().toLowerCase();
     const activeShortUpper = String((activeInfo && activeInfo.shortLabel) || '').trim().toUpperCase();
     const activeNameLower = String((activeInfo && activeInfo.name) || '').trim().toLowerCase();
     const activeIdLower = String((activeInfo && activeInfo.id) || '').trim().toLowerCase();
 
     const matchesActive = (cand) => {
       if (!cand) return false;
+      const cNorm = String(cand.normKey || '').trim().toLowerCase();
       const cBadge = String(cand.badge || '').trim().toUpperCase();
       const cShort = String(cand.shortLabel || '').trim().toUpperCase();
       const cName = String(cand.name || '').trim().toLowerCase();
       const cId = String(cand.id || '').trim().toLowerCase();
+      if (activeNormKey && cNorm && cNorm === activeNormKey) return true;
       if (activeShortUpper && (cBadge === activeShortUpper || cShort === activeShortUpper)) return true;
       if (activeNameLower && cName && (cName === activeNameLower || cName.startsWith(`${activeShortUpper.toLowerCase()} ·`))) return true;
       if (activeIdLower && cId && cId === activeIdLower && activeIdLower !== 'default') return true;
@@ -7994,38 +8123,43 @@
 
     const addOrMerge = (entry) => {
       if (!entry || (!entry.name && !entry.shortLabel)) return;
-      const shortLbl = entry.shortLabel || formatMobileCompactAccountLabel(entry.name);
-      const normKey = String(entry.badge || shortLbl || entry.name).toLowerCase().replace(/[^a-z0-9]/g, '');
+      const cleaned = cleanMobileAccountLabelInfo(entry.name || entry.shortLabel);
+      const name = cleaned.name || entry.name || entry.shortLabel;
+      const shortLbl = entry.badge || cleaned.shortLabel || entry.shortLabel || formatMobileCompactAccountLabel(name);
+      const normKey = entry.normKey || cleaned.normKey || String(entry.badge || shortLbl || name).toLowerCase().replace(/[^a-z0-9]/g, '');
       if (!normKey) return;
       const prev = byNormKey.get(normKey);
       if (!prev) {
         byNormKey.set(normKey, {
           key: entry.key || normKey,
-          id: entry.id || entry.name || shortLbl,
-          name: entry.name || shortLbl,
+          normKey,
+          id: entry.id || name || shortLbl,
+          name,
           shortLabel: shortLbl,
-          badge: entry.badge || '',
-          meta: entry.meta || '',
+          badge: entry.badge || cleaned.badge || '',
+          meta: entry.meta || cleaned.tier || '',
           testId: entry.testId || '',
-          isActive: Boolean(entry.isActive) || matchesActive(entry)
+          isActive: Boolean(entry.isActive) || matchesActive({ ...entry, normKey, name, shortLabel: shortLbl })
         });
       } else {
-        if (!prev.meta && entry.meta) prev.meta = entry.meta;
+        if (!prev.meta && (entry.meta || cleaned.tier)) prev.meta = entry.meta || cleaned.tier;
         if (!prev.testId && entry.testId) prev.testId = entry.testId;
-        if (!prev.badge && entry.badge) prev.badge = entry.badge;
-        if (entry.name && entry.name.length > prev.name.length) prev.name = entry.name;
-        if (entry.isActive || matchesActive(entry)) prev.isActive = true;
+        if (!prev.badge && (entry.badge || cleaned.badge)) prev.badge = entry.badge || cleaned.badge;
+        if (name && name.length > prev.name.length) prev.name = name;
+        if (entry.isActive || matchesActive({ ...entry, normKey, name, shortLabel: shortLbl })) prev.isActive = true;
       }
     };
 
-    // 1. Cached / live-scraped native account menu items for this venue
+    // 1. Live-scraped / cached native switcher list (authoritative list of actually selectable accounts)
     const cache = loadMobileAccountsCache();
     const cachedList = Array.isArray(cache[firmId]) ? cache[firmId] : [];
+    const hasAuthoritativeNativeList = cachedList.length > 0;
     for (let i = 0; i < cachedList.length; i++) {
       addOrMerge(cachedList[i]);
     }
 
-    // 2. Account snapshots registry (Vest / MFP / Hypernova discovered accounts with live balances)
+    // 2. Account snapshots registry: enrich existing accounts with live balance/PnL;
+    // only add entries when no authoritative native switcher list has been scraped yet (prevents ghost/closed accounts!)
     try {
       if (typeof getMergedAccountSnapshotsList === 'function') {
         const snaps = getMergedAccountSnapshotsList();
@@ -8033,28 +8167,39 @@
           const s = snaps[i];
           if (!s || !s.name) continue;
           if (s.firmId && firmId && s.firmId !== firmId) continue;
+          const cleaned = cleanMobileAccountLabelInfo(s.name);
+          if (!cleaned.normKey) continue;
           const balPart = Number.isFinite(Number(s.balance))
             ? `$${Number(s.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
             : '';
           const pnlPart = Number.isFinite(Number(s.totalOpenPnl)) && Number(s.totalOpenPnl) !== 0
             ? `Open ${Number(s.totalOpenPnl) >= 0 ? '+' : '-'}$${Math.abs(Number(s.totalOpenPnl)).toFixed(2)}`
             : '';
-          const meta = [balPart, pnlPart].filter(Boolean).join(' · ');
-          addOrMerge({
-            key: s.key || s.name,
-            id: s.id || s.name,
-            name: s.name,
-            shortLabel: formatMobileCompactAccountLabel(s.name),
-            meta
-          });
+          const snapMeta = [balPart, pnlPart].filter(Boolean).join(' · ');
+          if (hasAuthoritativeNativeList) {
+            const existing = byNormKey.get(cleaned.normKey);
+            if (existing && snapMeta && !existing.meta.includes('$')) {
+              existing.meta = existing.meta ? `${snapMeta} · ${existing.meta}` : snapMeta;
+            }
+          } else {
+            addOrMerge({
+              key: s.key || cleaned.normKey,
+              normKey: cleaned.normKey,
+              id: s.id || cleaned.name,
+              name: cleaned.name,
+              shortLabel: cleaned.shortLabel,
+              meta: snapMeta
+            });
+          }
         }
       }
     } catch (e) {}
 
-    // 3. Always ensure the currently active account is represented
+    // 3. Always ensure the currently active account is represented and merged by canonical normKey (never duplicated!)
     if (activeInfo && (activeInfo.shortLabel || activeInfo.name)) {
       addOrMerge({
-        key: activeInfo.id || activeInfo.shortLabel || activeInfo.name,
+        key: activeInfo.normKey || activeInfo.id || activeInfo.shortLabel || activeInfo.name,
+        normKey: activeInfo.normKey,
         id: activeInfo.id || activeInfo.name,
         name: activeInfo.name || activeInfo.shortLabel,
         shortLabel: activeInfo.shortLabel,
@@ -8098,22 +8243,67 @@
     } catch (e) {}
   }
 
+  function fireSinglePointerTap(el) {
+    if (!el) return;
+    const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+    const clientX = rect.left + rect.width / 2;
+    const clientY = rect.top + rect.height / 2;
+    try {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX, clientY, pointerType: 'mouse', isPrimary: true }));
+    } catch (e) {}
+    try {
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX, clientY, pointerType: 'mouse', isPrimary: true }));
+    } catch (e) {}
+  }
+
+  // Opens native account switcher cleanly WITHOUT double-firing pointerdown+click (which toggles Radix/React dropdowns open then immediately closed!)
+  async function openNativeAccountSwitcherTrigger(trigger, firmId) {
+    if (!trigger) return [];
+    const alreadyOpen = scrapeNativeAccountMenuItems(firmId);
+    if (alreadyOpen.length > 0) return alreadyOpen;
+
+    // Strategy 1: Native .click() (standard React & Vest Markets button handler)
+    try {
+      if (typeof trigger.click === 'function') {
+        trigger.click();
+      } else {
+        dispatchHypernovaClick(trigger);
+      }
+    } catch (e) {}
+    let items = await waitForHypernovaCondition(() => {
+      const found = scrapeNativeAccountMenuItems(firmId);
+      return found.length > 0 ? found : null;
+    }, 280, 35);
+    if (items && items.length > 0) return items;
+
+    // Strategy 2: Radix UI DropdownMenuTrigger listens specifically to pointerdown (without redundant .click())
+    fireSinglePointerTap(trigger);
+    items = await waitForHypernovaCondition(() => {
+      const found = scrapeNativeAccountMenuItems(firmId);
+      return found.length > 0 ? found : null;
+    }, 320, 35);
+    if (items && items.length > 0) return items;
+
+    // Strategy 3: Full mouse event sequence fallback
+    dispatchHypernovaClick(trigger);
+    items = await waitForHypernovaCondition(() => {
+      const found = scrapeNativeAccountMenuItems(firmId);
+      return found.length > 0 ? found : null;
+    }, 260, 35);
+    return items || [];
+  }
+
   async function probeNativeAccountMenuForMobile(firmId, triggerElArg = null) {
     const trigger = triggerElArg || findMobileVenueAccountSwitcherTrigger();
     if (!trigger) return { items: [], leftNativeOpen: false };
-    dispatchHypernovaClick(trigger);
-    const items = await waitForHypernovaCondition(() => {
-      const found = scrapeNativeAccountMenuItems(firmId);
-      return found.length > 0 ? found : null;
-    }, 420, 35);
+    const items = await openNativeAccountSwitcherTrigger(trigger, firmId);
     if (items && items.length > 0) {
       dismissNativeAccountMenuQuietly(trigger);
-      // If Escape didn't close a custom popover, click trigger once to toggle it closed
       setTimeout(() => {
         if (scrapeNativeAccountMenuItems(firmId).length > 0 && trigger.getAttribute && trigger.getAttribute('aria-expanded') === 'true') {
-          dispatchHypernovaClick(trigger);
+          if (typeof trigger.click === 'function') trigger.click();
         }
-      }, 40);
+      }, 45);
       return { items, leftNativeOpen: false };
     }
     return { items: [], leftNativeOpen: true };
@@ -8126,9 +8316,10 @@
 
     const activeInfo = getMobileDockActiveAccountInfo();
     const firmId = activeInfo.firmId || 'default';
-    const labelStr = targetAcc.shortLabel || targetAcc.name || 'account';
+    const cleanedTarget = cleanMobileAccountLabelInfo(targetAcc.name || targetAcc.shortLabel);
+    const labelStr = cleanedTarget.shortLabel || targetAcc.shortLabel || targetAcc.name || 'account';
 
-    if (targetAcc.isActive) {
+    if (targetAcc.isActive || (activeInfo.normKey && cleanedTarget.normKey && activeInfo.normKey === cleanedTarget.normKey)) {
       mobileAcctSwitchingInProgress = false;
       showToast(`Already on ${labelStr}`);
       return true;
@@ -8142,30 +8333,68 @@
     }
 
     try {
-      dispatchHypernovaClick(trigger);
-      const targetTestId = String(targetAcc.testId || '').trim();
-      const targetId = String(targetAcc.id || '').trim().toLowerCase();
-      const targetBadge = String(targetAcc.badge || '').trim().toUpperCase();
-      const targetShort = String(targetAcc.shortLabel || '').trim().toLowerCase();
-      const targetName = String(targetAcc.name || '').trim().toLowerCase();
+      // Wait 1 short tick so the user's tap on Cortex's menu finishes bubbling before Radix's DismissableLayer mounts!
+      await new Promise(resolve => setTimeout(resolve, 45));
 
-      const matched = await waitForHypernovaCondition(() => {
-        const liveItems = scrapeNativeAccountMenuItems(firmId);
-        if (!liveItems.length) return null;
-        return liveItems.find(it => {
-          if (targetTestId && it.testId && it.testId === targetTestId) return true;
-          if (targetBadge && it.badge && it.badge.toUpperCase() === targetBadge) return true;
-          if (targetId && it.id && it.id.toLowerCase() === targetId) return true;
-          if (targetName && it.name && it.name.toLowerCase() === targetName) return true;
-          if (targetShort && it.shortLabel && it.shortLabel.toLowerCase() === targetShort) return true;
-          if (targetName && it.name && it.name.toLowerCase().includes(targetName)) return true;
-          return false;
-        }) || null;
-      }, 700, 35);
+      const prevNormKey = activeInfo.normKey || '';
+      const liveItems = await openNativeAccountSwitcherTrigger(trigger, firmId);
+      const targetTestId = String(targetAcc.testId || '').trim();
+      const targetNormKey = String(targetAcc.normKey || cleanedTarget.normKey || '').trim().toLowerCase();
+      const targetId = String(targetAcc.id || '').trim().toLowerCase();
+      const targetBadge = String(targetAcc.badge || cleanedTarget.badge || '').trim().toUpperCase();
+      const targetShort = String(cleanedTarget.shortLabel || targetAcc.shortLabel || '').trim().toLowerCase();
+      const targetName = String(cleanedTarget.name || targetAcc.name || '').trim().toLowerCase();
+
+      const findTargetIn = (list) => (list || []).find(it => {
+        if (targetTestId && it.testId && it.testId === targetTestId) return true;
+        if (targetNormKey && it.normKey && it.normKey === targetNormKey) return true;
+        if (targetBadge && it.badge && it.badge.toUpperCase() === targetBadge) return true;
+        if (targetId && it.id && it.id.toLowerCase() === targetId) return true;
+        if (targetName && it.name && it.name.toLowerCase() === targetName) return true;
+        if (targetShort && it.shortLabel && it.shortLabel.toLowerCase() === targetShort) return true;
+        if (targetName && it.name && it.name.toLowerCase().includes(targetName)) return true;
+        return false;
+      }) || null;
+
+      let matched = findTargetIn(liveItems);
+      if (!matched) {
+        matched = await waitForHypernovaCondition(() => findTargetIn(scrapeNativeAccountMenuItems(firmId)), 450, 35);
+      }
 
       if (matched && matched.el) {
-        dispatchHypernovaClick(matched.el);
-        showToast(`Switched account → ${labelStr}`);
+        const clickEl = resolveClickableAccountRowElement(matched.el);
+        // Step 1: Clean native .click() (standard React & Radix menuitem click)
+        if (typeof clickEl.click === 'function') {
+          clickEl.click();
+        } else {
+          dispatchHypernovaClick(clickEl);
+        }
+
+        // Verify the click actually closed the menu or changed active account; if still open, fire full pointer+click sequence
+        const confirmed = await waitForHypernovaCondition(() => {
+          const nowNorm = getMobileDockActiveAccountInfo().normKey;
+          if (nowNorm && prevNormKey && nowNorm !== prevNormKey) return true;
+          if (scrapeNativeAccountMenuItems(firmId).length === 0) return true;
+          return false;
+        }, 240, 40);
+
+        if (!confirmed) {
+          dispatchHypernovaClick(clickEl);
+        }
+
+        const finalOk = confirmed || await waitForHypernovaCondition(() => {
+          const nowNorm = getMobileDockActiveAccountInfo().normKey;
+          if (nowNorm && prevNormKey && nowNorm !== prevNormKey) return true;
+          if (scrapeNativeAccountMenuItems(firmId).length === 0) return true;
+          return false;
+        }, 420, 45);
+
+        if (finalOk) {
+          showToast(`Switched account → ${labelStr}`);
+        } else {
+          showToast(`Tap ${labelStr} in the open switcher`);
+        }
+
         setTimeout(() => {
           syncMobileDockAccountSelector();
           if (typeof syncMobileTopDockAccountMetrics === 'function') syncMobileTopDockAccountMetrics();
@@ -8180,10 +8409,10 @@
           syncMobileDockAccountSelector();
           if (typeof applyHypernovaWorkspacePanelsLayout === 'function') applyHypernovaWorkspacePanelsLayout();
         }, 1800);
-        return true;
+        return Boolean(finalOk);
       }
 
-      showToast(`Select ${labelStr} in the open switcher`);
+      showToast(`Tap ${labelStr} in the open switcher`);
       return false;
     } catch (e) {
       console.warn('[TradingCortex:MobileAcctSwitch]', e);
@@ -8270,8 +8499,10 @@
       nativeBtn.addEventListener('click', (ev) => {
         if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
         closeMobileDockAccountMenu();
-        const trig = findMobileVenueAccountSwitcherTrigger();
-        if (trig) dispatchHypernovaClick(trig);
+        setTimeout(() => {
+          const trig = findMobileVenueAccountSwitcherTrigger();
+          if (trig) openNativeAccountSwitcherTrigger(trig, activeInfo.firmId);
+        }, 45);
       });
       footer.appendChild(nativeBtn);
     }
@@ -8299,9 +8530,13 @@
   async function openMobileDockAccountMenu(forceRefresh = false) {
     if (typeof closeStudioDropdown === 'function') closeStudioDropdown();
     const activeInfo = getMobileDockActiveAccountInfo();
+    const cache = loadMobileAccountsCache();
+    const cachedForFirm = Array.isArray(cache[activeInfo.firmId]) ? cache[activeInfo.firmId] : [];
+    const cacheFresh = cachedForFirm.length > 0 && (Date.now() - (Number(cachedForFirm[0].updatedAt) || 0)) < 60000;
     let accounts = collectMobileDockAccountsList(activeInfo.firmId, activeInfo);
 
-    if ((forceRefresh || accounts.length < 2) && activeInfo.hasTrigger) {
+    if ((forceRefresh || !cacheFresh || cachedForFirm.length === 0) && activeInfo.hasTrigger) {
+      await new Promise(resolve => setTimeout(resolve, 40));
       const probeRes = await probeNativeAccountMenuForMobile(activeInfo.firmId, activeInfo.triggerEl);
       if (probeRes.leftNativeOpen && accounts.length < 2) {
         // Site opened a custom sheet/drawer we didn't scrape as flat menu items — let the user pick directly!
@@ -8310,7 +8545,7 @@
       accounts = collectMobileDockAccountsList(activeInfo.firmId, getMobileDockActiveAccountInfo());
     }
 
-    renderMobileDockAccountMenu(activeInfo, accounts);
+    renderMobileDockAccountMenu(getMobileDockActiveAccountInfo(), accounts);
   }
 
   function toggleMobileDockAccountMenu() {
@@ -28276,8 +28511,10 @@ if (activeTab === 'diagnostics') {
       const copyBtn = trigger.querySelector('[text]');
       const id = copyBtn ? copyBtn.getAttribute('text') : null;
       const textSpan = trigger.querySelector('span');
-      const name = (textSpan ? textSpan.innerText : trigger.innerText || '').replace(/[↕▼⌄▾]/g, '').trim();
-      if (name) {
+      const rawName = (textSpan ? textSpan.innerText : trigger.innerText || '').replace(/[↕▼⌄▾]/g, '').trim();
+      if (rawName) {
+        const cleaned = typeof cleanMobileAccountLabelInfo === 'function' ? cleanMobileAccountLabelInfo(rawName) : null;
+        const name = (cleaned && cleaned.name) ? cleaned.name : rawName;
         return { name, id: id || name };
       }
     }
