@@ -490,4 +490,257 @@ function createMainEngineHarness(initialSettings, initialAccount = { firmId: 'hy
   console.log('✓ Hypernova active account identity, AT button, per-TF bars-back UI & persistence wiring verified');
 }
 
+// 5. Standalone AT Pill Next to External App's Position Pill (Vest Markets & Fallback Mode, v1.1.184)
+{
+  const satBlock = extractBlock(
+    mainSrc,
+    "const STANDALONE_AT_PILL_ID = 'vest-cortex-standalone-at-pill';",
+    'function removeHypernovaOverlayWidgets('
+  );
+
+  const satStorage = {};
+  const viewListeners = {};
+  const makeEmitter = (map) => ({
+    addEventListener: (ev, fn) => { (map[ev] = map[ev] || []).push(fn); },
+    removeEventListener: (ev, fn) => { if (map[ev]) map[ev] = map[ev].filter(f => f !== fn); },
+    emit: (ev, arg) => { (map[ev] || []).slice().forEach(fn => fn(arg)); }
+  });
+  const view = makeEmitter(viewListeners);
+  const satToasts = [];
+  const atClicks = [];
+  let renderRequests = 0;
+
+  const makeDomBox = ({ id = '', className = '', textContent = '', rect, children = [] } = {}) => {
+    const cls = new Set(className ? className.split(/\s+/).filter(Boolean) : []);
+    const listeners = {};
+    const el = {
+      nodeType: 1,
+      id,
+      type: '',
+      className,
+      textContent,
+      innerHTML: '',
+      title: '',
+      style: {},
+      offsetWidth: (rect && rect.width) || 44,
+      offsetHeight: (rect && rect.height) || 24,
+      isConnected: true,
+      parentElement: null,
+      children: [...children],
+      classList: {
+        add: (c) => cls.add(c),
+        remove: (c) => cls.delete(c),
+        toggle: (c, f) => { if (f === undefined ? !cls.has(c) : Boolean(f)) cls.add(c); else cls.delete(c); },
+        contains: (c) => cls.has(c)
+      },
+      getBoundingClientRect: () => ({ ...(rect || { left: 0, top: 0, right: 44, bottom: 24, width: 44, height: 24 }) }),
+      closest: () => null,
+      appendChild: (ch) => { ch.parentElement = el; ch.isConnected = true; el.children.push(ch); return ch; },
+      remove: () => {
+        if (el.parentElement) {
+          const i = el.parentElement.children.indexOf(el);
+          if (i >= 0) el.parentElement.children.splice(i, 1);
+          el.parentElement = null;
+        }
+        el.isConnected = false;
+      },
+      addEventListener: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
+      _emit: (ev, arg) => { (listeners[ev] || []).forEach(fn => fn(arg)); },
+      _cls: cls
+    };
+    children.forEach(c => { c.parentElement = el; });
+    return el;
+  };
+
+  // External app's 2-row pill (e.g. TV Copier / Vela on Vest Markets at right side of 1000x600 chart pane)
+  const extInnerRow1 = makeDomBox({
+    textContent: 'LONG 20.231 -$1.11 ×',
+    rect: { left: 800, top: 270, right: 984, bottom: 290, width: 184, height: 20 }
+  });
+  const extOuterPill = makeDomBox({
+    textContent: 'LONG 20.231 -$1.11 × BE TP SL 153.75',
+    rect: { left: 796, top: 268, right: 988, bottom: 312, width: 192, height: 44 },
+    children: [extInnerRow1]
+  });
+  // Top order-entry toolbar (contains BOTH LONG and SHORT -> MUST be rejected!)
+  const extTopBar = makeDomBox({
+    textContent: 'NVDA-USD 15/30 pt LONG SHORT FLAT BE -$1.11',
+    rect: { left: 520, top: 10, right: 920, bottom: 44, width: 400, height: 34 }
+  });
+
+  const canvasParent = makeDomBox({ id: 'pane-parent', rect: { left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 } });
+  const ownerDoc = {
+    defaultView: view,
+    body: {
+      querySelectorAll: () => [extTopBar, extOuterPill, extInnerRow1]
+    },
+    createElement: (tag) => makeDomBox({ id: '', rect: { left: 0, top: 0, right: 44, bottom: 24, width: 44, height: 24 } })
+  };
+  const targetCanvas = {
+    ownerDocument: ownerDoc,
+    parentElement: canvasParent,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1000, bottom: 600, width: 1000, height: 600 })
+  };
+
+  const satCtx = {
+    document: ownerDoc,
+    window: {
+      localStorage: {
+        getItem: (k) => (k in satStorage ? satStorage[k] : null),
+        setItem: (k, v) => { satStorage[k] = String(v); },
+        removeItem: (k) => { delete satStorage[k]; }
+      },
+      top: { postMessage: (m) => { if (m && m.type === 'VEST_TV_SHOW_TOAST') satToasts.push(m.message); } }
+    },
+    activeTradingAccount: { firmId: 'vestmarkets', accountId: 'Account 108', accountLabel: 'Account 108' },
+    latestChartMarketPrice: 153.69,
+    latestAutoTrailChartBars: [],
+    latestAutoTrailBarIntervalSec: 60,
+    normalizeHypernovaMainSymbol: (s) => String(s || '').toUpperCase().replace(/[-/_].*$/, ''),
+    formatHypernovaDisplayPrice: (p) => Number(p).toFixed(2),
+    ensureHypernovaOverlayStyles: () => {},
+    handleAtButtonClick: (args) => { atClicks.push(args); return { armed: true }; },
+    scheduleIctSessionsRender: () => { renderRequests++; },
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    parseFloat,
+    isFinite
+  };
+  vm.runInNewContext(
+    `${satBlock}
+     this.parseExternalPositionPillText = parseExternalPositionPillText;
+     this.findExternalPositionPillInfo = findExternalPositionPillInfo;
+     this.renderStandaloneAutoTrailPill = renderStandaloneAutoTrailPill;
+     this.removeStandaloneAutoTrailPill = removeStandaloneAutoTrailPill;
+     this.getStandalonePill = () => standaloneAtPillEl;`,
+    satCtx
+  );
+
+  // 5a. External pill text parsing (accepts 2-row position pill, rejects LONG+SHORT order toolbar)
+  const parsedPill = satCtx.parseExternalPositionPillText('LONG 20.231 -$1.11 × BE TP SL 153.75', 'NVDA-PERP', 153.69);
+  assert.ok(parsedPill, 'Must parse external 2-row position pill');
+  assert.strictEqual(parsedPill.side, 'long');
+  assert.strictEqual(parsedPill.sizeQty, 20.231);
+  assert.strictEqual(parsedPill.entryPrice, 153.75);
+  assert.strictEqual(parsedPill.unrealizedPnl, -1.11);
+  assert.strictEqual(
+    satCtx.parseExternalPositionPillText('NVDA-USD 15/30 pt LONG SHORT FLAT BE -$1.11', 'NVDA', 153.69),
+    null,
+    'Order toolbar containing BOTH LONG and SHORT must be rejected'
+  );
+
+  // 5b. Snaps 6px to the left of the external app's outer 2-row pill card, vertically centered
+  const posVest = { symbol: 'NVDA', side: 'long', entryPrice: 153.75, sizeQty: 20.231, unrealizedPnl: -1.11, slPrice: 153.47 };
+  satCtx.renderStandaloneAutoTrailPill({
+    targetCanvas,
+    pos: posVest,
+    symbolKey: 'NVDA',
+    mainSeries: null,
+    priceToY: () => 290,
+    cssWidth: 1000,
+    cssHeight: 600,
+    autoTrailCfg: { enabled: false, showAtButton: true },
+    autoTrailEval: { armed: false, activated: false, reason: '10 ticks' }
+  });
+  const satPill = satCtx.getStandalonePill();
+  assert.ok(satPill && satPill.id === 'vest-cortex-standalone-at-pill', 'Standalone AT pill must mount on chart');
+  // extOuterPill.left = 796, pillW = 44 -> left = 796 - 44 - 6 = 746; extOuterPill centerY = 290, pillH = 24 -> top = 278
+  assert.strictEqual(satPill.style.left, '746px', 'Standalone AT pill must align 6px left of external app pill');
+  assert.strictEqual(satPill.style.top, '278px', 'Standalone AT pill must vertically center on external app pill');
+
+  // 5c. Quick click arms Auto-Trail immediately
+  satPill.onpointerdown({ button: 0, pointerType: 'mouse', clientX: 760, stopPropagation() {}, preventDefault() {} });
+  view.emit('pointerup', { clientX: 761 });
+  assert.strictEqual(atClicks.length, 1, 'Clicking standalone AT pill must call handleAtButtonClick');
+  assert.strictEqual(atClicks[0].pos.symbol, 'NVDA');
+
+  // 5d. Horizontal drag (>= 6px) nudges pill & saves manual right offset without firing AT click; right-click resets
+  satPill.onpointerdown({ button: 0, pointerType: 'mouse', clientX: 760, stopPropagation() {}, preventDefault() {} });
+  view.emit('pointermove', { clientX: 720 });
+  view.emit('pointerup', { clientX: 720 });
+  assert.strictEqual(atClicks.length, 1, 'Dragging AT pill horizontally must NOT fire click toggle');
+  assert.strictEqual(satStorage.__trading_cortex_standalone_at_right__, '250', 'Horizontal drag must persist custom right offset');
+  satPill._emit('contextmenu', { preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(satStorage.__trading_cortex_standalone_at_right__, undefined, 'Right-click must reset manual offset to auto-snap');
+
+  // 5e. Armed & waiting / active state styling & clean hide when showAtButton: false
+  satCtx.renderStandaloneAutoTrailPill({
+    targetCanvas,
+    pos: posVest,
+    symbolKey: 'NVDA',
+    mainSeries: null,
+    priceToY: () => 290,
+    cssWidth: 1000,
+    cssHeight: 600,
+    autoTrailCfg: { enabled: true, showAtButton: true },
+    autoTrailEval: { armed: true, activated: true, targetSl: 153.55, reason: '5m bar' }
+  });
+  assert.strictEqual(satPill._cls.has('is-active'), true, 'Armed & active AT pill must show active violet style');
+  satCtx.renderStandaloneAutoTrailPill({
+    targetCanvas,
+    pos: posVest,
+    symbolKey: 'NVDA',
+    mainSeries: null,
+    priceToY: () => 290,
+    cssWidth: 1000,
+    cssHeight: 600,
+    autoTrailCfg: { enabled: false, showAtButton: false },
+    autoTrailEval: { armed: false }
+  });
+  assert.strictEqual(satCtx.getStandalonePill(), null, 'Turning Show AT Button OFF must cleanly remove standalone AT pill');
+
+  // 5f. Third-party bottom bar position scraper (Vest Markets companion bar)
+  const bottomScraperBlock = extractBlock(
+    isolatedSrc,
+    'function scrapeThirdPartyBottomBarPositions()',
+    'function scrapeVenueOpenPositionsWithMeta()'
+  );
+  const parseNumBlock = extractBlock(
+    isolatedSrc,
+    'function parseHypernovaNumber(text)',
+    'function getHypernovaDecimalPlaces(text)'
+  );
+  const decBlock = extractBlock(
+    isolatedSrc,
+    'function getHypernovaDecimalPlaces(text)',
+    'function formatHypernovaOrderPrice('
+  );
+  const bottomCtx = {
+    window: { innerHeight: 900 },
+    document: {
+      querySelectorAll: () => [
+        {
+          nodeType: 1,
+          id: '',
+          textContent: '1 NVDA LONG 20.231 NVDA -$1.11 Entry 153.75 -0.06 pt Stop 153.47 0.28 pt away No target 50% Close',
+          children: [],
+          getBoundingClientRect: () => ({ top: 780, left: 0, width: 1500, height: 64 })
+        }
+      ]
+    },
+    isCortexOwnedElement: () => false,
+    normalizeHypernovaBaseSymbol: (s) => String(s || '').toUpperCase()
+  };
+  vm.runInNewContext(`${parseNumBlock}\n${decBlock}\n${bottomScraperBlock}\nthis.scrapeThirdPartyBottomBarPositions = scrapeThirdPartyBottomBarPositions;`, bottomCtx);
+  const scrapedBottom = bottomCtx.scrapeThirdPartyBottomBarPositions();
+  assert.strictEqual(scrapedBottom.length, 1, 'Must scrape open position from third-party Vest bottom bar');
+  assert.strictEqual(scrapedBottom[0].symbol, 'NVDA');
+  assert.strictEqual(scrapedBottom[0].side, 'long');
+  assert.strictEqual(scrapedBottom[0].sizeQty, 20.231);
+  assert.strictEqual(scrapedBottom[0].entryPrice, 153.75);
+  assert.strictEqual(scrapedBottom[0].slPrice, 153.47);
+  assert.strictEqual(scrapedBottom[0].unrealizedPnl, -1.11);
+
+  assert.strictEqual(isolatedSrc.includes('function getAutoTrailHostFirmId()'), true);
+  assert.strictEqual(isolatedSrc.includes('account-tab-active-positions'), true);
+  assert.strictEqual(mainSrc.includes('function getAutoTrailMainWorldFirmId()'), true);
+  assert.strictEqual(mainSrc.includes('function isAutoTrailActiveMainWorldHost()'), true);
+  assert.strictEqual(mainSrc.includes('vest-cortex-standalone-at-pill'), true);
+  console.log('✓ Standalone AT pill next to external position pill (Vest Markets + drag/reset + bottom bar scraping) verified');
+}
+
 console.log('ALL CORTEX AUTO-TRAIL STOP LOSS ENGINE TESTS PASSED!');

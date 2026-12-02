@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.183`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.184`) are documented in this file.
+
+---
+
+## [v1.1.184] — 2026-12-02
+
+### 🎯 Standalone Cortex Auto-Trail (`AT`) Pill Next to External Position Pills (Vest Markets & Fallback Mode)
+- **Compact Standalone `AT` Pill on Chart (`content/content-main.js`)**:
+  - Added `#vest-cortex-standalone-at-pill`—a compact, sleek violet/amber Cortex **`AT`** pill that automatically detects external/third-party on-chart position pills (e.g. `LONG / BE TP SL` overlays on **Vest Markets**, or on Hypernova/MFP/Kalshi whenever Cortex's own Position Entry box is disabled) and snaps cleanly **`6px` to their left**, vertically centered on the active trade's entry pill with zero overlap.
+  - Supports 1-click arming/disarming with live **Auto-Trail Dotted Preview Line** (`AT · $X.XX` / `AT WAIT · $X.XX`), smooth horizontal drag-to-nudge persisted in `localStorage` (right-click resets back to auto-snap), and never duplicates the `AT` button when Cortex's integrated `#vest-hn-position-box` is active.
+- **Full End-to-End Vest Markets Auto-Trail Engine & SL Execution (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Enabled Cortex's Auto-Trail Stop engine and **`Auto-Trail Stop...`** quick menu item on **Vest Markets** (`getAutoTrailHostFirmId` / `getAutoTrailMainWorldFirmId` / `isAutoTrailActiveMainWorldHost`).
+  - Added multi-source Vest Markets position detection: Vest 2.0/1.0 native `Active Positions` table (including when visually hidden beneath third-party bottom overlays), passive Vest API position capture, third-party bottom bar parsing (`scrapeThirdPartyBottomBarPositions()`), and external chart pill parsing (`parseExternalPositionPillText()`).
+  - Upgraded `ensureHypernovaPositionsTabActive()` and `submitHypernovaTpSlModalValue()` to activate Vest 2.0's `account-tab-active-positions`, locate hidden or visible Vest `TP/SL` triggers (`th-tpsl`), select `At Price` mode if present in Vest's TP/SL modal, and submit Stop Loss updates automatically as Auto-Trail trails.
+- **Tests (`tests/auto-trail-stop.test.js`)**:
+  - Added Section 5 VM tests verifying external 2-row pill text parsing & order-toolbar rejection, exact `6px` left-snap alignment, 1-click `AT` arming, horizontal drag persistence + right-click reset, clean hide when `showAtButton` is OFF, and third-party bottom bar position scraping.
 
 ---
 

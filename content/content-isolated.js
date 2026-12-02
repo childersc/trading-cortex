@@ -4462,7 +4462,7 @@
         const current = normalizeAutoTrailRecords(settings.autoTrailRecords);
         const merged = normalizeAutoTrailRecords({
           ...current,
-          [`${p.firmId || getChartVisualsHostFirmId() || 'hypernova'}::${p.accountId || 'default'}::${String(p.symbol || '').toUpperCase()}`]: p
+          [`${p.firmId || getAutoTrailHostFirmId() || 'hypernova'}::${p.accountId || 'default'}::${String(p.symbol || '').toUpperCase()}`]: p
         });
         settings.autoTrailRecords = merged;
         if (p.ensureEnabled && (!settings.autoTrail || !settings.autoTrail.enabled)) {
@@ -4485,7 +4485,7 @@
       if (settingsLoaded) {
         notifyMainWorldConfig();
       }
-      if (isTopWindow && isChartVisualsHost() && typeof syncHypernovaPositionsToMainWorld === 'function') {
+      if (isTopWindow && isAutoTrailSupportedHost() && typeof syncHypernovaPositionsToMainWorld === 'function') {
         syncHypernovaPositionsToMainWorld(true);
       }
       postToMainWorlds({ type: 'VEST_TV_QUERY_DRAWING_TOOLBAR_STATE' });
@@ -4564,7 +4564,7 @@
     } else if (type === 'VEST_TV_FAIL_PRICES_UPDATE') {
       // Price stream is consumed by the MAIN-world chart canvas renderer.
     } else if (type === 'VEST_TV_HYPERNOVA_SET_TP_SL') {
-      if (isTopWindow && isChartVisualsHost()) {
+      if (isTopWindow && isAutoTrailSupportedHost()) {
         const tpSlPayload = event.data.payload || {};
         const hintSym = normalizeHypernovaBaseSymbol(tpSlPayload.symbol || currentInstrument);
         const hintPrice = Number(tpSlPayload.price);
@@ -4579,7 +4579,7 @@
         executeHypernovaTpSlAction(tpSlPayload);
       }
     } else if (type === 'VEST_TV_HYPERNOVA_CLEAR_TP_SL') {
-      if (isTopWindow && isChartVisualsHost()) {
+      if (isTopWindow && isAutoTrailSupportedHost()) {
         const clearPayload = event.data.payload || {};
         const hintSym = normalizeHypernovaBaseSymbol(clearPayload.symbol || currentInstrument);
         if (hintSym) {
@@ -4658,7 +4658,7 @@
         handleChartPriceAlertTriggered(event.data.payload || {});
       }
     } else if (type === 'VEST_TV_API_POSITIONS_CAPTURED') {
-      if (isTopWindow && isChartVisualsHost() && typeof ingestApiCapturedPositions === 'function') {
+      if (isTopWindow && isAutoTrailSupportedHost() && typeof ingestApiCapturedPositions === 'function') {
         ingestApiCapturedPositions(event.data.positions || []);
       }
     } else if (type === 'VEST_TV_TEMPLATE_CREATED_FROM_SHAPE') {
@@ -5529,11 +5529,26 @@
     return Boolean(getChartVisualsHostFirmId());
   }
 
+  function getAutoTrailHostFirmId() {
+    const cvId = getChartVisualsHostFirmId();
+    if (cvId) return cvId;
+    try {
+      const host = String((window.location && window.location.hostname) || '').toLowerCase();
+      if (host.includes('vestmarkets')) return 'vestmarkets';
+    } catch (e) {}
+    return null;
+  }
+
+  function isAutoTrailSupportedHost() {
+    return Boolean(getAutoTrailHostFirmId());
+  }
+
   function getChartVisualsHostDisplayName() {
-    const id = getChartVisualsHostFirmId();
+    const id = getAutoTrailHostFirmId();
     if (id === 'hypernova') return 'Hypernova';
     if (id === 'myfundedperpetuals') return 'My Funded Perps';
     if (id === 'kalshipro') return 'Kalshi Pro';
+    if (id === 'vestmarkets') return 'Vest Markets';
     return 'Exchange';
   }
 
@@ -5747,7 +5762,8 @@
       if (hasKalshiPos) return true;
     }
     const tabs = Array.from(document.querySelectorAll('[role="tablist"] [role="tab"], .trade-tabs-list [role="tab"]'));
-    const posTab = tabs.find(t => /^positions\b/i.test((t.innerText || t.textContent || '').trim()));
+    const posTab = document.querySelector('button[role="tab"][data-testid="account-tab-active-positions"]') ||
+      tabs.find(t => /^(active\s+)?positions\b/i.test((t.innerText || t.textContent || '').trim()));
     if (posTab && posTab.getAttribute('aria-selected') !== 'true') {
       dispatchHypernovaClick(posTab);
       await waitForHypernovaCondition(() =>
@@ -6017,9 +6033,12 @@
     }
 
     const tables = Array.from(document.querySelectorAll('table, [role="table"]'));
+    let hiddenVestCandidate = null;
+    const isVestHost = getAutoTrailHostFirmId() === 'vestmarkets';
     for (const table of tables) {
       const rect = table.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) continue;
+      const isVisible = rect.width > 0 && rect.height > 0;
+      if (!isVisible && !isVestHost) continue;
       const headerEls = Array.from(table.querySelectorAll('thead th, thead [role="columnheader"], [role="row"]:first-child [role="columnheader"]'));
       const headers = headerEls.map(h => (h.innerText || h.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase());
       const headerLine = headers.join(' | ');
@@ -6032,11 +6051,21 @@
         !headerLine.includes('trigger price');
       if (!looksLikeOpenPositions) continue;
       const bodyRows = Array.from(table.querySelectorAll('tbody tr, [role="rowgroup"]:last-child [role="row"]')).filter(r => {
-        const rr = r.getBoundingClientRect();
-        return rr.width > 0 && rr.height > 0 && !r.querySelector('th');
+        if (r.querySelector('th')) return false;
+        if (isVisible) {
+          const rr = r.getBoundingClientRect();
+          return rr.width > 0 && rr.height > 0;
+        }
+        return true;
       });
-      return { table, headers, rows: bodyRows, isNativeHypernova: false };
+      if (isVisible) {
+        return { table, headers, rows: bodyRows, isNativeHypernova: false };
+      }
+      if (isVestHost && !hiddenVestCandidate && (table.closest('[data-testid="trade-account-tabs"]') || table.querySelector('th[data-testid="th-tpsl"]'))) {
+        hiddenVestCandidate = { table, headers, rows: bodyRows, isNativeHypernova: false, isHiddenByOverlay: true };
+      }
     }
+    if (hiddenVestCandidate) return hiddenVestCandidate;
     return null;
   }
 
@@ -6257,8 +6286,80 @@
     return { foundTable: false, positions: [] };
   }
 
+  function scrapeThirdPartyBottomBarPositions() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return [];
+    const positions = [];
+    const seen = new Set();
+    try {
+      const winH = window.innerHeight || 900;
+      const candidates = document.querySelectorAll('div, section, footer, li');
+      for (let i = 0; i < candidates.length && i < 600; i++) {
+        const el = candidates[i];
+        if (!el || el.nodeType !== 1) continue;
+        if (typeof isCortexOwnedElement === 'function' && isCortexOwnedElement(el)) continue;
+        if (el.id && el.id.startsWith('vest-')) continue;
+        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length < 20 || txt.length > 420) continue;
+        if (!/\b(LONG|SHORT)\b/i.test(txt) || !/\bEntry\b/i.test(txt)) continue;
+        const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        if (!r || r.width < 180 || r.height < 20 || r.height > 150 || r.top < winH * 0.45) continue;
+        // Skip wrapper containers that have a tighter child matching the exact same pattern
+        const hasTighterChild = Array.from(el.children || []).some(c => {
+          const ct = String(c.textContent || '').replace(/\s+/g, ' ').trim();
+          return ct.length >= 20 && ct.length <= 420 && /\b(LONG|SHORT)\b/i.test(ct) && /\bEntry\b/i.test(ct);
+        });
+        if (hasTighterChild) continue;
+
+        const sideQtyM = txt.match(/\b(LONG|SHORT)\s+([\d,]+(?:\.\d+)?)\s+([A-Z0-9]{1,12})\b/i);
+        const entryM = txt.match(/\bEntry\s*[:\s]*\$?\s*([\d,]+(?:\.\d+)?)/i);
+        if (!sideQtyM || !entryM) continue;
+        const side = sideQtyM[1].toLowerCase() === 'short' ? 'short' : 'long';
+        const sizeQty = Math.abs(parseHypernovaNumber(sideQtyM[2]));
+        const symbol = normalizeHypernovaBaseSymbol(sideQtyM[3]);
+        const entryPrice = Math.abs(parseHypernovaNumber(entryM[1]));
+        if (!symbol || !Number.isFinite(entryPrice) || entryPrice <= 0 || seen.has(symbol)) continue;
+        seen.add(symbol);
+
+        let slPrice = null;
+        const stopM = txt.match(/\b(?:Stop|SL)\s*[:\s]*\$?\s*([\d,]+(?:\.\d+)?)/i);
+        if (stopM && stopM[1]) {
+          const v = Math.abs(parseHypernovaNumber(stopM[1]));
+          if (Number.isFinite(v) && v > 0) slPrice = v;
+        }
+        let tpPrice = null;
+        const tpM = txt.match(/\b(?:Target|TP)\s*[:\s]*\$?\s*([\d,]+(?:\.\d+)?)/i);
+        if (tpM && tpM[1]) {
+          const v = Math.abs(parseHypernovaNumber(tpM[1]));
+          if (Number.isFinite(v) && v > 0) tpPrice = v;
+        }
+        let unrealizedPnl = null;
+        const pnlM = txt.match(/([+-]\s*\$\s*[\d,]+(?:\.\d+)?)/);
+        if (pnlM && pnlM[1]) {
+          const p = parseHypernovaNumber(pnlM[1]);
+          if (Number.isFinite(p)) unrealizedPnl = p;
+        }
+
+        positions.push({
+          symbol,
+          side,
+          entryPrice,
+          markPrice: null,
+          breachPrice: null,
+          sizeQty: Number.isFinite(sizeQty) && sizeQty > 0 ? sizeQty : null,
+          notionalUsd: Number.isFinite(sizeQty) && sizeQty > 0 ? sizeQty * entryPrice : null,
+          unrealizedPnl,
+          tpPrice,
+          slPrice,
+          priceDecimals: getHypernovaDecimalPlaces(entryM[1]),
+          isPair: false
+        });
+      }
+    } catch (e) {}
+    return positions;
+  }
+
   function scrapeVenueOpenPositionsWithMeta() {
-    if (!isTopWindow || !isChartVisualsHost()) return { foundTable: false, positions: [] };
+    if (!isTopWindow || !isAutoTrailSupportedHost()) return { foundTable: false, positions: [] };
     if (getChartVisualsHostFirmId() === 'kalshipro') {
       return scrapeKalshiProOpenPositions();
     }
@@ -6271,10 +6372,18 @@
         if (mobileRes.foundTable) {
           return mobileRes;
         }
-        // Hypernova unmounts <table> completely when there are 0 open positions and shows "No Open Positions"!
+        // On Vest Markets, if a companion extension (e.g. TV Copier / Vela) replaced the bottom panel, read its compact position bar!
+        if (getAutoTrailHostFirmId() === 'vestmarkets') {
+          const companionPos = scrapeThirdPartyBottomBarPositions();
+          if (companionPos.length > 0) {
+            return { foundTable: true, positions: companionPos };
+          }
+        }
+        // Hypernova/Vest unmounts <table> completely when there are 0 open positions and shows "No Open Positions" / "No positions yet"!
         // If the Positions tab is selected OR an empty-positions state is visible, report authoritative 0 positions!
-        const posTab = Array.from(document.querySelectorAll('[role="tablist"] [role="tab"], .trade-tabs-list [role="tab"]'))
-          .find(t => /^positions\b/i.test((t.innerText || t.textContent || '').trim()));
+        const posTab = document.querySelector('button[role="tab"][data-testid="account-tab-active-positions"]') ||
+          Array.from(document.querySelectorAll('[role="tablist"] [role="tab"], .trade-tabs-list [role="tab"]'))
+            .find(t => /^(active\s+)?positions\b/i.test((t.innerText || t.textContent || '').trim()));
         if ((posTab && isPositionsTabElementSelected(posTab)) || isPositionsEmptyStateVisibleInDom()) {
           return { foundTable: true, positions: [] };
         }
@@ -6422,6 +6531,12 @@
           isPair: isPairPosition
         });
       }
+      if (positions.length === 0 && getAutoTrailHostFirmId() === 'vestmarkets') {
+        const companionPos = scrapeThirdPartyBottomBarPositions();
+        if (companionPos.length > 0) {
+          return { foundTable: true, positions: companionPos };
+        }
+      }
       return { foundTable: true, positions };
     } catch (e) {}
     return { foundTable: false, positions: [] };
@@ -6486,7 +6601,7 @@
   }
 
   function ensureHypernovaPositionsTableObserver() {
-    if (!isTopWindow || !isChartVisualsHost()) return;
+    if (!isTopWindow || !isAutoTrailSupportedHost()) return;
     const target = findLivePositionsObserveTarget();
     if (!target) {
       if (hypernovaPositionsTableObserver) {
@@ -6693,7 +6808,10 @@
   let lastSyncedTradingAccountId = '';
 
   function getActiveTradingAccountIdentity() {
-    const firmId = getChartVisualsHostFirmId() || (typeof getActivePerpFirm === 'function' && getActivePerpFirm() ? getActivePerpFirm().id : '') || 'default';
+    const firmId = (typeof getAutoTrailHostFirmId === 'function' ? getAutoTrailHostFirmId() : null) ||
+      (typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null) ||
+      (typeof getActivePerpFirm === 'function' && getActivePerpFirm() ? getActivePerpFirm().id : '') ||
+      'default';
     let accountId = '';
     let accountLabel = '';
     try {
@@ -6725,7 +6843,7 @@
   }
 
   function syncHypernovaPositionsToMainWorld(force = false) {
-    if (!isTopWindow || !isChartVisualsHost()) return;
+    if (!isTopWindow || !isAutoTrailSupportedHost()) return;
     if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
       applyHypernovaWorkspacePanelsLayout();
     }
@@ -6743,7 +6861,9 @@
     const domRes = scrapeVenueOpenPositionsWithMeta();
     lastPositionsDomAuthoritative = Boolean(domRes.foundTable);
     const positions = getMergedVenueOpenPositions();
-    trackHypernovaTradeOutcomes(positions, activeAccount, lastPositionsDomAuthoritative, accountChanged);
+    if (isChartVisualsHost()) {
+      trackHypernovaTradeOutcomes(positions, activeAccount, lastPositionsDomAuthoritative, accountChanged);
+    }
     const orderTicketBreach = scrapeHypernovaOrderTicketBreachPrice();
     const sig = JSON.stringify({ positions, orderTicketBreach, activeAccount, positionsAuthoritative: lastPositionsDomAuthoritative });
     // Periodically rebroadcast every 4th tick (~3.2s) so newly recreated TradingView iframes always stay in sync (including flat!)
@@ -7064,6 +7184,15 @@
         return;
       }
 
+      if (getAutoTrailHostFirmId() === 'vestmarkets') {
+        const atPriceBtn = Array.from(dialog.querySelectorAll('button, [role="tab"]'))
+          .find(b => /^at\s*price$/i.test((b.innerText || b.textContent || '').trim()));
+        if (atPriceBtn && atPriceBtn.getAttribute('aria-selected') !== 'true' && atPriceBtn.getAttribute('data-state') !== 'active') {
+          dispatchHypernovaClick(atPriceBtn);
+          await new Promise(r => setTimeout(r, 80));
+        }
+      }
+
       const input = await waitForHypernovaCondition(() => findTpSlInputInRoot(dialog, kind), 1000, 40);
       if (!input) {
         showToast(`Could not find ${kind.toUpperCase()} price input in ${venueLabel} dialog`);
@@ -7280,7 +7409,7 @@
     }
   }
 
-  if (isTopWindow && isChartVisualsHost() && !hypernovaPositionsTimer) {
+  if (isTopWindow && isAutoTrailSupportedHost() && !hypernovaPositionsTimer) {
     hypernovaPositionsTimer = setInterval(() => {
       if (!isExtensionValid()) {
         clearInterval(hypernovaPositionsTimer);
@@ -11113,7 +11242,7 @@
           </div>
           <span class="vest-sdm-badge-pill ${latestDrawingToolbarVisible !== false ? 'on' : ''}" id="vest-sdm-drawing-toolbar-badge">${latestDrawingToolbarVisible !== false ? 'VISIBLE' : 'HIDDEN'}</span>
         </div>
-        ${isChartVisualsHost() ? `
+        ${isAutoTrailSupportedHost() ? `
         <div class="vest-sdm-menu-item" id="vest-sdm-open-autotrail-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(139,92,246,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(167,139,250,0.38);">
           <div class="vest-sdm-item-left">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#a78bfa;">
@@ -11124,6 +11253,8 @@
           </div>
           <span class="vest-sdm-badge-pill ${settings.autoTrail && settings.autoTrail.enabled ? 'on' : ''}">${escapeHtml(formatAutoTrailBadge(settings.autoTrail))}</span>
         </div>
+        ` : ''}
+        ${isChartVisualsHost() ? `
         <div class="vest-sdm-menu-item" id="vest-sdm-open-hypernova-visuals-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(14,165,233,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(56,189,248,0.35);">
           <div class="vest-sdm-item-left">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#38bdf8;">

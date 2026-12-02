@@ -1,3 +1,8 @@
+Trading Cortex v1.1.184 — Standalone Auto-Trail (AT) Pill Next to External Position Pills (Vest Markets & Multi-Venue)
+
+- **Compact Standalone `AT` Pill (`v1.1.184`)**: Added a dedicated compact Cortex **`AT`** pill right next to external/third-party on-chart position pills (e.g. when another app renders its own `LONG / BE TP SL` pill on **Vest Markets**, or whenever Cortex's own Position Entry overlay is disabled). It auto-snaps `6px` to the left of the active position pill with live armed/waiting glow + dotted Auto-Trail preview line, supports horizontal drag-to-nudge (right-click to reset), and never duplicates the `AT` button when Cortex's full Entry Box is already shown.
+- **Full Vest Markets Auto-Trail Integration (`v1.1.184`)**: Enabled **Auto-Trail Stop** end-to-end on **Vest Markets**—including the **Auto-Trail Stop...** Cortex dropdown shortcut, live position detection across Vest's native `Active Positions` table, passive API, and companion overlays, and automatic Stop Loss updates through Vest's TP/SL modal.
+
 Trading Cortex v1.1.183 — Mobile Top Bar Live Account PnL, Daily Floor & Target Left (Hypernova, MFP & Vest)
 
 - **Mobile Top Menu Account Stats Ribbon (`v1.1.183`)**: Brought the exact desktop Top Symbol Bar Account Stats (**Active Account PnL**, **Daily Loss Floor / Limit / Health**, and **Profit Target Remaining / Equity**) directly into the **Cortex Mobile Top Bar** at the very top of the screen across **Hypernova**, **My Funded Perps**, and **Vest Markets**—controlled by the same 3 per-firm switches, with automatic header push-down (zero overlap) and tap-to-view full breakdown toast.

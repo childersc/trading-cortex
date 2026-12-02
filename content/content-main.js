@@ -4917,7 +4917,7 @@
         if (activeHypernovaDrag || activePriceAlertDrag) return;
         const target = e.target;
         if (!target || target.tagName !== 'CANVAS') return;
-        if (target.closest && target.closest('.vest-hn-position-box, .vest-hn-tpsl-box, .vest-hn-price-alert-box, #vest-tv-mobile-price-menu, #overlap-manager-root')) {
+        if (target.closest && target.closest('.vest-hn-position-box, .vest-hn-tpsl-box, .vest-hn-price-alert-box, .vest-cortex-standalone-at-pill, #vest-tv-mobile-price-menu, #overlap-manager-root')) {
           return;
         }
         const touch = e.touches[0];
@@ -5200,7 +5200,7 @@
           const nextAccId = String(payload.activeAccount.accountId || 'default');
           const switched = Boolean(prevAccId && prevAccId !== nextAccId);
           activeTradingAccount = {
-            firmId: String(payload.activeAccount.firmId || getChartVisualsMainWorldFirmId() || 'hypernova'),
+            firmId: String(payload.activeAccount.firmId || getAutoTrailMainWorldFirmId() || 'hypernova'),
             accountId: nextAccId,
             accountLabel: String(payload.activeAccount.accountLabel || nextAccId)
           };
@@ -5229,7 +5229,9 @@
         });
         if (incoming.length === 0) {
           activeHypernovaDrag = null;
-          removeHypernovaOverlayWidgets();
+          removeHypernovaOverlayWidgets('entry');
+          removeHypernovaOverlayWidgets('tp');
+          removeHypernovaOverlayWidgets('sl');
         }
         scheduleIctSessionsRender(false);
         break;
@@ -5252,7 +5254,7 @@
         }
         if (normSym && typeof autoTrailStateBySymbol === 'object') {
           const activeRecKey = makeAutoTrailRecordKey(
-            activeTradingAccount.firmId || getChartVisualsMainWorldFirmId() || 'hypernova',
+            activeTradingAccount.firmId || getAutoTrailMainWorldFirmId() || 'hypernova',
             activeTradingAccount.accountId || 'default',
             normSym
           );
@@ -9837,6 +9839,28 @@
     return Boolean(getChartVisualsMainWorldFirmId());
   }
 
+  function getAutoTrailMainWorldFirmId() {
+    const cv = getChartVisualsMainWorldFirmId();
+    if (cv) return cv;
+    const wp = typeof getWorkspacePanelsMainWorldFirmId === 'function' ? getWorkspacePanelsMainWorldFirmId() : null;
+    return wp === 'vestmarkets' ? 'vestmarkets' : null;
+  }
+
+  function isAutoTrailSupportedMainWorldHost() {
+    const firmId = getAutoTrailMainWorldFirmId();
+    if (!firmId) return false;
+    const firms = Array.isArray(currentSettings && currentSettings.perpFirms) ? currentSettings.perpFirms : [];
+    const firm = firms.find(f => f && f.id === firmId);
+    if (firm && firm.enabled === false) return false;
+    return true;
+  }
+
+  function isAutoTrailActiveMainWorldHost() {
+    if (!isAutoTrailSupportedMainWorldHost()) return false;
+    const cfg = getAutoTrailConfig();
+    return Boolean(cfg.enabled || cfg.showAtButton !== false || hasAnyPersistedAutoTrailForActiveAccount());
+  }
+
   function getWorkspacePanelsMainWorldFirmId() {
     const checkStr = (s) => {
       const low = String(s || '').toLowerCase();
@@ -12369,6 +12393,84 @@
         .vest-hn-chart-box.is-mobile-pullout.is-expanded .vest-hn-tab-handle:active {
           background: rgba(255, 255, 255, 0.2) !important;
         }
+        /* Standalone Cortex Auto-Trail (AT) Pill — sits neatly next to external/third-party position pills (e.g. Vest Markets) */
+        .vest-cortex-standalone-at-pill {
+          position: absolute !important;
+          z-index: 30 !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          gap: 5px !important;
+          height: 24px !important;
+          min-height: 24px !important;
+          padding: 0 8px !important;
+          margin: 0 !important;
+          border-radius: 6px !important;
+          border: 1px solid rgba(167, 139, 250, 0.65) !important;
+          background: linear-gradient(180deg, rgba(20, 24, 42, 0.96), rgba(11, 15, 28, 0.96)) !important;
+          color: #ddd6fe !important;
+          font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
+          font-size: 11px !important;
+          font-weight: 800 !important;
+          letter-spacing: 0.45px !important;
+          line-height: 1 !important;
+          white-space: nowrap !important;
+          cursor: pointer !important;
+          pointer-events: auto !important;
+          user-select: none !important;
+          -webkit-user-select: none !important;
+          touch-action: none !important;
+          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(196, 181, 253, 0.16) !important;
+          transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease, color 0.15s ease !important;
+          -webkit-appearance: none !important;
+          appearance: none !important;
+        }
+        .vest-cortex-standalone-at-pill:hover {
+          border-color: rgba(196, 181, 253, 0.92) !important;
+          background: linear-gradient(180deg, rgba(46, 28, 86, 0.98), rgba(24, 16, 48, 0.98)) !important;
+          color: #ffffff !important;
+          box-shadow: 0 3px 14px rgba(139, 92, 246, 0.35), inset 0 1px 0 rgba(221, 214, 254, 0.25) !important;
+        }
+        .vest-cortex-standalone-at-pill .vest-sat-dot {
+          width: 6px !important;
+          height: 6px !important;
+          border-radius: 50% !important;
+          background: #a78bfa !important;
+          box-shadow: 0 0 6px rgba(167, 139, 250, 0.75) !important;
+          flex-shrink: 0 !important;
+        }
+        .vest-cortex-standalone-at-pill.is-waiting {
+          border-color: rgba(245, 158, 11, 0.88) !important;
+          background: linear-gradient(180deg, rgba(58, 36, 10, 0.97), rgba(36, 22, 6, 0.97)) !important;
+          color: #fef3c7 !important;
+          box-shadow: 0 2px 12px rgba(245, 158, 11, 0.32) !important;
+        }
+        .vest-cortex-standalone-at-pill.is-waiting .vest-sat-dot {
+          background: #fbbf24 !important;
+          box-shadow: 0 0 8px rgba(251, 191, 36, 0.9) !important;
+        }
+        .vest-cortex-standalone-at-pill.is-active {
+          border-color: rgba(196, 181, 253, 0.98) !important;
+          background: linear-gradient(180deg, rgba(109, 40, 217, 0.96), rgba(76, 29, 149, 0.96)) !important;
+          color: #ffffff !important;
+          box-shadow: 0 0 14px rgba(139, 92, 246, 0.65), inset 0 1px 0 rgba(237, 233, 254, 0.32) !important;
+        }
+        .vest-cortex-standalone-at-pill.is-active .vest-sat-dot {
+          background: #34d399 !important;
+          box-shadow: 0 0 8px rgba(52, 211, 153, 0.95) !important;
+        }
+        .vest-cortex-standalone-at-pill.is-dragging {
+          cursor: ew-resize !important;
+          border-color: rgba(56, 189, 248, 0.95) !important;
+          box-shadow: 0 0 14px rgba(56, 189, 248, 0.45) !important;
+        }
+        .vest-cortex-standalone-at-pill.is-mobile-compact {
+          height: 22px !important;
+          min-height: 22px !important;
+          padding: 0 6.5px !important;
+          font-size: 10px !important;
+          gap: 4px !important;
+        }
       `;
       doc.head.appendChild(style);
     } catch (e) {}
@@ -12482,6 +12584,465 @@
     }
   }
 
+  const STANDALONE_AT_PILL_ID = 'vest-cortex-standalone-at-pill';
+  const STANDALONE_AT_OFFSET_STORAGE_KEY = '__trading_cortex_standalone_at_right__';
+  let standaloneAtPillEl = null;
+  let cachedExternalPosPillRef = null;
+  let lastExternalPosPillScanAt = 0;
+  let standaloneAtManualRightPx = null;
+  let standaloneAtOffsetLoaded = false;
+
+  function loadStandaloneAtManualRightPx() {
+    if (standaloneAtOffsetLoaded) return standaloneAtManualRightPx;
+    standaloneAtOffsetLoaded = true;
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(STANDALONE_AT_OFFSET_STORAGE_KEY);
+      if (raw !== null && raw !== '') {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n >= 6 && n <= 1600) standaloneAtManualRightPx = Math.round(n);
+      }
+    } catch (e) {}
+    return standaloneAtManualRightPx;
+  }
+
+  function saveStandaloneAtManualRightPx(val) {
+    standaloneAtOffsetLoaded = true;
+    standaloneAtManualRightPx = (Number.isFinite(val) && val >= 6) ? Math.round(val) : null;
+    try {
+      if (window.localStorage) {
+        if (standaloneAtManualRightPx === null) window.localStorage.removeItem(STANDALONE_AT_OFFSET_STORAGE_KEY);
+        else window.localStorage.setItem(STANDALONE_AT_OFFSET_STORAGE_KEY, String(standaloneAtManualRightPx));
+      }
+    } catch (e) {}
+  }
+
+  function removeStandaloneAutoTrailPill() {
+    if (standaloneAtPillEl && standaloneAtPillEl.isConnected) {
+      try { standaloneAtPillEl.remove(); } catch (e) {}
+    }
+    standaloneAtPillEl = null;
+  }
+
+  function parseExternalPositionPillText(rawText, symbolHint = '', livePriceHint = null) {
+    const txt = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!txt || txt.length < 6 || txt.length > 180) return null;
+    const sideM = txt.match(/\b(LONG|SHORT)\b/i);
+    if (!sideM) return null;
+    const hasTradeControls = /\b(BE|TP|SL)\b/.test(txt) || /[+-]?\s*\$\s*[\d,]+(?:\.\d+)?/.test(txt) || /[×✕]/.test(txt);
+    if (!hasTradeControls) return null;
+    // Reject top order-entry toolbars that show BOTH LONG and SHORT buttons side-by-side!
+    if (/\bLONG\b/i.test(txt) && /\bSHORT\b/i.test(txt)) return null;
+
+    const side = sideM[1].toLowerCase() === 'short' ? 'short' : 'long';
+    let unrealizedPnl = null;
+    const pnlM = txt.match(/([+-]?\s*\$\s*[\d,]+(?:\.\d+)?)/);
+    if (pnlM && pnlM[1]) {
+      const cleaned = pnlM[1].replace(/[$,\s]/g, '').replace(/[\u2212\u2013]/g, '-');
+      const v = parseFloat(cleaned);
+      if (Number.isFinite(v)) unrealizedPnl = v;
+    }
+
+    // Extract plain numeric tokens outside the $PnL token (typically qty right after LONG/SHORT and entry price at end)
+    const withoutPnl = pnlM ? txt.replace(pnlM[0], ' ') : txt;
+    const numTokens = (withoutPnl.match(/\b\d[\d,]*(?:\.\d+)?\b/g) || [])
+      .map(s => parseFloat(s.replace(/,/g, '')))
+      .filter(n => Number.isFinite(n) && n > 0);
+
+    let entryPrice = null;
+    let sizeQty = null;
+    const refPx = Number(livePriceHint);
+    if (numTokens.length === 1) {
+      if (Number.isFinite(refPx) && refPx > 0 && Math.abs(numTokens[0] - refPx) / refPx <= 0.35) {
+        entryPrice = numTokens[0];
+      } else {
+        sizeQty = numTokens[0];
+      }
+    } else if (numTokens.length >= 2) {
+      if (Number.isFinite(refPx) && refPx > 0) {
+        let bestIdx = -1;
+        let bestRel = Infinity;
+        for (let i = 0; i < numTokens.length; i++) {
+          const rel = Math.abs(numTokens[i] - refPx) / refPx;
+          if (rel <= 0.35 && rel < bestRel) {
+            bestRel = rel;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx >= 0) {
+          entryPrice = numTokens[bestIdx];
+          sizeQty = numTokens[bestIdx === 0 ? 1 : 0];
+        } else {
+          sizeQty = numTokens[0];
+          entryPrice = numTokens[numTokens.length - 1];
+        }
+      } else {
+        sizeQty = numTokens[0];
+        entryPrice = numTokens[numTokens.length - 1];
+      }
+    }
+
+    return {
+      symbol: normalizeHypernovaMainSymbol(symbolHint || '') || symbolHint || 'PERP',
+      side,
+      entryPrice: Number.isFinite(entryPrice) && entryPrice > 0 ? entryPrice : null,
+      sizeQty: Number.isFinite(sizeQty) && sizeQty > 0 ? sizeQty : null,
+      notionalUsd: (Number.isFinite(sizeQty) && Number.isFinite(entryPrice)) ? sizeQty * entryPrice : null,
+      unrealizedPnl,
+      tpPrice: null,
+      slPrice: null,
+      source: 'external-pill'
+    };
+  }
+
+  function findExternalPositionPillInfo(ownerDoc, paneRect, clampedEntryY, pos, symbolHint = '', livePriceHint = null) {
+    if (!paneRect || !Number.isFinite(paneRect.width) || paneRect.width < 120) return null;
+
+    const isCortexNode = (el) => {
+      if (!el || el.nodeType !== 1) return true;
+      if (el.id && el.id.startsWith('vest-')) return true;
+      const cls = typeof el.className === 'string' ? el.className : '';
+      if (/\bvest-/.test(cls)) return true;
+      if (el.closest && el.closest('[id^="vest-"], .vest-hn-chart-box, .vest-cortex-standalone-at-pill')) return true;
+      return false;
+    };
+
+    const evaluateCandidate = (el, offsetLeft, offsetTop) => {
+      if (!el || isCortexNode(el)) return null;
+      const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      if (!r || r.width < 68 || r.width > 420 || r.height < 18 || r.height > 88) return null;
+      const localLeft = r.left - offsetLeft - paneRect.left;
+      const localRight = r.right - offsetLeft - paneRect.left;
+      const localTop = r.top - offsetTop - paneRect.top;
+      const localCenterY = localTop + r.height / 2;
+      // Must sit inside or flush with the right portion of the chart pane
+      if (localRight < paneRect.width * 0.35 || localLeft > paneRect.width + 12) return null;
+      if (localCenterY < -12 || localCenterY > paneRect.height + 12) return null;
+      const rawPillText = el.textContent || '';
+      const parsed = parseExternalPositionPillText(rawPillText, symbolHint, (pos && pos.entryPrice) || livePriceHint);
+      if (!parsed) return null;
+      // If we know the expected entry Y, prefer pills within ±75px of the entry line
+      const yDist = Number.isFinite(clampedEntryY) ? Math.abs(localCenterY - clampedEntryY) : 0;
+      if (Number.isFinite(clampedEntryY) && yDist > 75) return null;
+      return {
+        el,
+        offsetLeft,
+        offsetTop,
+        localLeft,
+        localRight,
+        localTop,
+        localHeight: r.height,
+        localWidth: r.width,
+        localCenterY,
+        yDist,
+        hasControls: /\b(BE|TP|SL)\b/.test(rawPillText),
+        area: r.width * r.height,
+        parsedPos: parsed
+      };
+    };
+
+    // Fast-path: reuse cached connected pill reference if it still matches cleanly
+    if (cachedExternalPosPillRef && cachedExternalPosPillRef.el && cachedExternalPosPillRef.el.isConnected) {
+      const fresh = evaluateCandidate(cachedExternalPosPillRef.el, cachedExternalPosPillRef.offsetLeft, cachedExternalPosPillRef.offsetTop);
+      if (fresh) return fresh;
+      cachedExternalPosPillRef = null;
+    }
+
+    const now = Date.now();
+    if (now - lastExternalPosPillScanAt < 280) return null;
+    lastExternalPosPillScanAt = now;
+
+    const candidates = [];
+    const scanRoot = (rootNode, offsetLeft, offsetTop) => {
+      if (!rootNode || !rootNode.querySelectorAll) return;
+      const els = rootNode.querySelectorAll('div, section, aside');
+      const limit = Math.min(els.length, 450);
+      for (let i = 0; i < limit; i++) {
+        const el = els[i];
+        const hit = evaluateCandidate(el, offsetLeft, offsetTop);
+        if (hit) candidates.push(hit);
+        if (el && el.shadowRoot) {
+          scanRoot(el.shadowRoot, offsetLeft, offsetTop);
+        }
+      }
+    };
+
+    try {
+      if (ownerDoc && ownerDoc.body) {
+        scanRoot(ownerDoc.body, 0, 0);
+      }
+    } catch (e) {}
+
+    try {
+      if (typeof window !== 'undefined' && window.top && window.top !== window && window.top.document && window.top.document.body) {
+        const frameRect = (window.frameElement && typeof window.frameElement.getBoundingClientRect === 'function')
+          ? window.frameElement.getBoundingClientRect()
+          : { left: 0, top: 0 };
+        const topChartHost = window.top.document.querySelector('#tv-chart-container, #chart-container');
+        if (topChartHost && topChartHost.parentElement) {
+          scanRoot(topChartHost.parentElement, frameRect.left, frameRect.top);
+        }
+        // Also scan direct overlay children of top body (including open shadow hosts)
+        const topKids = window.top.document.body.children || [];
+        for (let i = 0; i < topKids.length && i < 60; i++) {
+          const child = topKids[i];
+          if (!child || isCortexNode(child)) continue;
+          const hit = evaluateCandidate(child, frameRect.left, frameRect.top);
+          if (hit) candidates.push(hit);
+          if (child.shadowRoot) {
+            scanRoot(child.shadowRoot, frameRect.left, frameRect.top);
+          }
+        }
+      }
+    } catch (e) {}
+
+    if (!candidates.length) return null;
+    // Prefer closest Y to entry line, then full 2-row pill card containing BE/TP/SL controls, then tightest bounding box
+    candidates.sort((a, b) => {
+      if (Math.abs(a.yDist - b.yDist) > 14) return a.yDist - b.yDist;
+      if (a.hasControls !== b.hasControls) return a.hasControls ? -1 : 1;
+      return a.area - b.area;
+    });
+    const best = candidates[0];
+    cachedExternalPosPillRef = { el: best.el, offsetLeft: best.offsetLeft, offsetTop: best.offsetTop };
+    return best;
+  }
+
+  function drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, activeSlPrice, priceToY, cssWidth, cssHeight, boxesFontSize, isCompactMobileChart) {
+    if (
+      !autoTrailCfg ||
+      !autoTrailCfg.showPreviewLine ||
+      !autoTrailEval ||
+      !autoTrailEval.armed ||
+      !Number.isFinite(autoTrailEval.targetSl) ||
+      autoTrailEval.targetSl <= 0
+    ) {
+      return;
+    }
+    const trailY = priceToY(autoTrailEval.targetSl);
+    const overlapsSl = Number.isFinite(activeSlPrice) && activeSlPrice > 0 && Math.abs(autoTrailEval.targetSl - activeSlPrice) <= (autoTrailEval.tickSize || 0.01) * 0.6;
+    if (trailY === null || !Number.isFinite(trailY) || trailY < -4 || trailY > cssHeight + 4 || overlapsSl) {
+      return;
+    }
+    const clampedTrailY = Math.max(4, Math.min(cssHeight - 4, trailY));
+    const trailColor = autoTrailEval.activated ? '#a78bfa' : '#f59e0b';
+    ctx.save();
+    ctx.strokeStyle = trailColor;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1.25;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, clampedTrailY);
+    ctx.lineTo(cssWidth, clampedTrailY);
+    ctx.stroke();
+
+    const tagText = `${autoTrailEval.activated ? 'AT' : 'AT WAIT'} · $${formatHypernovaDisplayPrice(autoTrailEval.targetSl)}`;
+    const tagFs = Math.max(8.5, Math.min(20, Math.round((boxesFontSize || 11) * 0.88)));
+    ctx.setLineDash([]);
+    ctx.font = `700 ${tagFs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+    const padX = Math.max(4, Math.round(tagFs * 0.55));
+    const pillH = Math.round(tagFs + Math.max(5, Math.round(tagFs * 0.6)));
+    const pillW = ctx.measureText(tagText).width + padX * 2;
+    const pillX = isCompactMobileChart ? 6 : 10;
+    const pillY = Math.max(4, Math.min(cssHeight - pillH - 4, clampedTrailY - pillH / 2));
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+    ctx.fillStyle = autoTrailEval.activated ? 'rgba(30, 16, 56, 0.92)' : 'rgba(42, 26, 8, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = trailColor;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 2]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = autoTrailEval.activated ? '#ede9fe' : '#fef3c7';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tagText, pillX + padX, pillY + pillH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  function renderStandaloneAutoTrailPill({
+    targetCanvas,
+    pos,
+    symbolKey,
+    mainSeries,
+    priceToY,
+    cssWidth,
+    cssHeight,
+    autoTrailCfg,
+    autoTrailEval,
+    externalPillInfo = null
+  }) {
+    if (!targetCanvas || !targetCanvas.parentElement || !pos) {
+      removeStandaloneAutoTrailPill();
+      return;
+    }
+    const showAtBtn = Boolean(
+      (autoTrailCfg && autoTrailCfg.showAtButton !== false) ||
+      (autoTrailCfg && autoTrailCfg.enabled) ||
+      (autoTrailEval && autoTrailEval.armed)
+    );
+    if (!showAtBtn) {
+      removeStandaloneAutoTrailPill();
+      return;
+    }
+
+    const ownerDoc = targetCanvas.ownerDocument || document;
+    const parentEl = targetCanvas.parentElement;
+    ensureHypernovaOverlayStyles(ownerDoc);
+    try {
+      const parentPos = ownerDoc.defaultView ? ownerDoc.defaultView.getComputedStyle(parentEl).position : '';
+      if (!parentPos || parentPos === 'static') {
+        parentEl.style.position = 'relative';
+      }
+    } catch (e) {}
+
+    const rawEntryY = (pos && Number.isFinite(pos.entryPrice) && pos.entryPrice > 0 && typeof priceToY === 'function')
+      ? priceToY(pos.entryPrice)
+      : null;
+    const clampedEntryY = (rawEntryY !== null && Number.isFinite(rawEntryY))
+      ? Math.max(14, Math.min(cssHeight - 14, rawEntryY))
+      : null;
+    const paneRect = typeof targetCanvas.getBoundingClientRect === 'function'
+      ? targetCanvas.getBoundingClientRect()
+      : { left: 0, top: 0, width: cssWidth, height: cssHeight };
+    const extPill = externalPillInfo || findExternalPositionPillInfo(ownerDoc, paneRect, clampedEntryY, pos, symbolKey, latestChartMarketPrice);
+
+    const anchorCenterY = extPill
+      ? extPill.localCenterY
+      : clampedEntryY;
+    if (anchorCenterY === null || !Number.isFinite(anchorCenterY)) {
+      removeStandaloneAutoTrailPill();
+      return;
+    }
+
+    let pill = standaloneAtPillEl;
+    if (!pill || !pill.isConnected || pill.parentElement !== parentEl) {
+      removeStandaloneAutoTrailPill();
+      pill = ownerDoc.createElement('button');
+      pill.id = STANDALONE_AT_PILL_ID;
+      pill.type = 'button';
+      pill.className = 'vest-cortex-standalone-at-pill';
+      pill.innerHTML = '<span class="vest-sat-dot"></span><span class="vest-sat-label">AT</span>';
+      ['mousedown', 'click'].forEach(evt => {
+        pill.addEventListener(evt, ev => ev.stopPropagation());
+      });
+      pill.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        saveStandaloneAtManualRightPx(null);
+        cachedExternalPosPillRef = null;
+        try {
+          window.top.postMessage({ type: 'VEST_TV_SHOW_TOAST', message: 'Reset AT pill position to auto-align next to trade pill' }, '*');
+        } catch (e) {}
+        scheduleIctSessionsRender(false);
+      });
+      parentEl.appendChild(pill);
+      standaloneAtPillEl = pill;
+    }
+
+    const isCompactMobileChart = cssWidth <= 560;
+    const isArmed = Boolean(autoTrailEval && autoTrailEval.armed);
+    const isActivated = Boolean(autoTrailEval && autoTrailEval.activated);
+    pill.classList.toggle('is-mobile-compact', isCompactMobileChart);
+    pill.classList.toggle('is-active', isArmed && isActivated);
+    pill.classList.toggle('is-waiting', isArmed && !isActivated);
+
+    const tgtInfo = (autoTrailEval && Number.isFinite(autoTrailEval.targetSl))
+      ? ` → $${formatHypernovaDisplayPrice(autoTrailEval.targetSl)}`
+      : '';
+    const modeDesc = (autoTrailEval && autoTrailEval.reason) ? ` (${autoTrailEval.reason})` : '';
+    const accDesc = activeTradingAccount && activeTradingAccount.accountLabel ? ` [${activeTradingAccount.accountLabel}]` : '';
+    pill.title = isArmed
+      ? `Cortex Auto-Trail ${isActivated ? 'ACTIVE' : 'WAITING FOR PROFIT TRIGGER'}${modeDesc}${tgtInfo}${accDesc} · Click to disarm · Drag left/right to nudge (right-click resets)`
+      : `Cortex Auto-Trail: Click AT to arm & apply Stop Loss${modeDesc} · Drag left/right to nudge (right-click resets)`;
+
+    // Attach unified click + horizontal nudge-drag handler with latest position snapshot
+    const livePosSnap = pos;
+    pill.onpointerdown = (ev) => {
+      const isPrimaryOrTouch = ev && ev.pointerType === 'touch'
+        ? (ev.button === 0 || ev.button === -1 || ev.button === undefined)
+        : Boolean(ev && ev.button === 0);
+      if (!isPrimaryOrTouch) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+      const view = (ownerDoc && ownerDoc.defaultView) || window;
+      const startX = ev.clientX;
+      const startLeft = parseFloat(pill.style.left) || 0;
+      const pillWNow = pill.offsetWidth || 44;
+      let dragged = false;
+
+      const onMove = (mv) => {
+        const dx = mv.clientX - startX;
+        if (!dragged && Math.abs(dx) >= 6) {
+          dragged = true;
+          pill.classList.add('is-dragging');
+        }
+        if (dragged) {
+          const nextLeft = Math.max(4, Math.min(cssWidth - pillWNow - 4, startLeft + dx));
+          pill.style.left = `${Math.round(nextLeft)}px`;
+        }
+      };
+
+      const cleanup = () => {
+        view.removeEventListener('pointermove', onMove, true);
+        view.removeEventListener('pointerup', onUp, true);
+        view.removeEventListener('pointercancel', onCancel, true);
+        pill.classList.remove('is-dragging');
+      };
+
+      const onUp = () => {
+        cleanup();
+        if (dragged) {
+          const finalLeft = parseFloat(pill.style.left);
+          if (Number.isFinite(finalLeft)) {
+            const nextRightOffset = Math.max(6, Math.round(cssWidth - (finalLeft + pillWNow)));
+            saveStandaloneAtManualRightPx(nextRightOffset);
+          }
+          scheduleIctSessionsRender(false);
+          return;
+        }
+        handleAtButtonClick({
+          pos: livePosSnap,
+          symbolKey,
+          mainSeries,
+          bars: latestAutoTrailChartBars,
+          barIntervalSec: latestAutoTrailBarIntervalSec,
+          livePrice: latestChartMarketPrice
+        });
+        scheduleIctSessionsRender(false);
+      };
+
+      const onCancel = () => {
+        cleanup();
+        scheduleIctSessionsRender(false);
+      };
+
+      view.addEventListener('pointermove', onMove, true);
+      view.addEventListener('pointerup', onUp, true);
+      view.addEventListener('pointercancel', onCancel, true);
+    };
+
+    if (!pill.classList.contains('is-dragging')) {
+      const pillW = pill.offsetWidth || (isCompactMobileChart ? 38 : 44);
+      const pillH = pill.offsetHeight || (isCompactMobileChart ? 22 : 24);
+      const manualRight = loadStandaloneAtManualRightPx();
+      let leftPx;
+      if (manualRight !== null) {
+        leftPx = cssWidth - pillW - manualRight;
+      } else if (extPill && Number.isFinite(extPill.localLeft)) {
+        // Snap cleanly 6px to the left of the other app's position pill
+        leftPx = extPill.localLeft - pillW - 6;
+      } else {
+        // Fallback right beside typical ~194px right-edge trade pill (never overlapping right axis or trade pill)
+        const defaultRightOffset = isCompactMobileChart ? 84 : 206;
+        leftPx = cssWidth - pillW - defaultRightOffset;
+      }
+      leftPx = Math.max(4, Math.min(cssWidth - pillW - 4, leftPx));
+      const topPx = Math.max(4, Math.min(cssHeight - pillH - 4, anchorCenterY - pillH / 2));
+      pill.style.left = `${Math.round(leftPx)}px`;
+      pill.style.top = `${Math.round(topPx)}px`;
+    }
+  }
+
   function removeHypernovaOverlayWidgets(onlyKey = null) {
     const keys = onlyKey ? [onlyKey] : ['entry', 'tp', 'sl'];
     keys.forEach(k => {
@@ -12492,6 +13053,7 @@
       hypernovaOverlayEls[k] = null;
     });
     if (!onlyKey) {
+      removeStandaloneAutoTrailPill();
       mobileTradeTabExpanded.entry = false;
       mobileTradeTabExpanded.tp = false;
       mobileTradeTabExpanded.sl = false;
@@ -13458,55 +14020,11 @@
     const slY = activeSlPrice ? priceToY(activeSlPrice) : null;
 
     // 2a-pre. Auto-Trail Dotted Preview Line (shows live target SL level while armed & tracking)
-    if (
-      autoTrailCfg.showPreviewLine &&
-      autoTrailEval &&
-      autoTrailEval.armed &&
-      Number.isFinite(autoTrailEval.targetSl) &&
-      autoTrailEval.targetSl > 0
-    ) {
-      const trailY = priceToY(autoTrailEval.targetSl);
-      const overlapsSl = Number.isFinite(activeSlPrice) && activeSlPrice > 0 && Math.abs(autoTrailEval.targetSl - activeSlPrice) <= (autoTrailEval.tickSize || 0.01) * 0.6;
-      if (trailY !== null && Number.isFinite(trailY) && trailY >= -4 && trailY <= cssHeight + 4 && !overlapsSl) {
-        const clampedTrailY = Math.max(4, Math.min(cssHeight - 4, trailY));
-        const trailColor = autoTrailEval.activated ? '#a78bfa' : '#f59e0b';
-        ctx.save();
-        ctx.strokeStyle = trailColor;
-        ctx.globalAlpha = 0.85;
-        ctx.lineWidth = 1.25;
-        ctx.setLineDash([3, 4]);
-        ctx.beginPath();
-        ctx.moveTo(0, clampedTrailY);
-        ctx.lineTo(cssWidth, clampedTrailY);
-        ctx.stroke();
-
-        const tagText = `${autoTrailEval.activated ? 'AT' : 'AT WAIT'} · $${formatHypernovaDisplayPrice(autoTrailEval.targetSl)}`;
-        const tagFs = Math.max(8.5, Math.min(20, Math.round(boxesFontSize * 0.88)));
-        ctx.setLineDash([]);
-        ctx.font = `700 ${tagFs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
-        const padX = Math.max(4, Math.round(tagFs * 0.55));
-        const pillH = Math.round(tagFs + Math.max(5, Math.round(tagFs * 0.6)));
-        const pillW = ctx.measureText(tagText).width + padX * 2;
-        const pillX = isCompactMobileChart ? 6 : 10;
-        const pillY = Math.max(4, Math.min(cssHeight - pillH - 4, clampedTrailY - pillH / 2));
-        ctx.beginPath();
-        ctx.roundRect(pillX, pillY, pillW, pillH, 4);
-        ctx.fillStyle = autoTrailEval.activated ? 'rgba(30, 16, 56, 0.92)' : 'rgba(42, 26, 8, 0.92)';
-        ctx.fill();
-        ctx.strokeStyle = trailColor;
-        ctx.lineWidth = 1;
-        ctx.setLineDash([3, 2]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = autoTrailEval.activated ? '#ede9fe' : '#fef3c7';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(tagText, pillX + padX, pillY + pillH / 2 + 0.5);
-        ctx.restore();
-      }
-    }
+    drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, activeSlPrice, priceToY, cssWidth, cssHeight, boxesFontSize, isCompactMobileChart);
 
     // 2a. Entry Line + Position Control Box (LONG/SHORT + BE + TP + SL + AT + X)
     if (hnCfg.positionOverlayEnabled && entryY !== null && Number.isFinite(entryY)) {
+      removeStandaloneAutoTrailPill();
       const clampedEntryY = Math.max(14, Math.min(cssHeight - 14, entryY));
       const sideColor = pos.side === 'short' ? '#f43f5e' : '#10b981';
 
@@ -13747,6 +14265,21 @@
       }
     } else {
       removeHypernovaOverlayWidgets('entry');
+      if (autoTrailCfg && (autoTrailCfg.showAtButton !== false || autoTrailCfg.enabled || (autoTrailEval && autoTrailEval.armed))) {
+        renderStandaloneAutoTrailPill({
+          targetCanvas,
+          pos,
+          symbolKey,
+          mainSeries,
+          priceToY,
+          cssWidth,
+          cssHeight,
+          autoTrailCfg,
+          autoTrailEval
+        });
+      } else {
+        removeStandaloneAutoTrailPill();
+      }
     }
 
     // 2b. Helper for Green TP Box & Red SL Box (Dollar Amount + Line Price, Re-draggable)
@@ -13982,7 +14515,10 @@
   let lastPositionsDomAuthoritativeMain = false;
 
   function makeAutoTrailRecordKey(firmId, accountId, symbol) {
-    const f = String(firmId || getChartVisualsMainWorldFirmId() || 'hypernova').trim().toLowerCase();
+    const resolvedFirm = (typeof getAutoTrailMainWorldFirmId === 'function' ? getAutoTrailMainWorldFirmId() : null) ||
+      (typeof getChartVisualsMainWorldFirmId === 'function' ? getChartVisualsMainWorldFirmId() : null) ||
+      'hypernova';
+    const f = String(firmId || resolvedFirm).trim().toLowerCase();
     const a = String(accountId || (activeTradingAccount && activeTradingAccount.accountId) || 'default').trim();
     const s = normalizeHypernovaMainSymbol(symbol || '');
     return `${f}::${a}::${s}`;
@@ -14061,7 +14597,10 @@
 
   function findPersistedAutoTrailRecord(pos) {
     if (!pos) return null;
-    const firmId = (activeTradingAccount && activeTradingAccount.firmId) || getChartVisualsMainWorldFirmId() || 'hypernova';
+    const firmId = (activeTradingAccount && activeTradingAccount.firmId) ||
+      (typeof getAutoTrailMainWorldFirmId === 'function' ? getAutoTrailMainWorldFirmId() : null) ||
+      (typeof getChartVisualsMainWorldFirmId === 'function' ? getChartVisualsMainWorldFirmId() : null) ||
+      'hypernova';
     const accountId = (activeTradingAccount && activeTradingAccount.accountId) || 'default';
     const sym = normalizeHypernovaMainSymbol(pos.symbol || '');
     if (!sym) return null;
@@ -14084,7 +14623,10 @@
   }
 
   function hasAnyPersistedAutoTrailForActiveAccount() {
-    const firmId = (activeTradingAccount && activeTradingAccount.firmId) || getChartVisualsMainWorldFirmId() || 'hypernova';
+    const firmId = (activeTradingAccount && activeTradingAccount.firmId) ||
+      (typeof getAutoTrailMainWorldFirmId === 'function' ? getAutoTrailMainWorldFirmId() : null) ||
+      (typeof getChartVisualsMainWorldFirmId === 'function' ? getChartVisualsMainWorldFirmId() : null) ||
+      'hypernova';
     const accountId = (activeTradingAccount && activeTradingAccount.accountId) || 'default';
     const prefix = `${firmId}::${accountId}::`;
     const records = getPersistedAutoTrailRecordsMap();
@@ -14472,7 +15014,10 @@
   function clearAutoTrailStateForSymbol(symbolKey) {
     const sym = normalizeHypernovaMainSymbol(symbolKey || '');
     if (!sym) return;
-    const firmId = (activeTradingAccount && activeTradingAccount.firmId) || getChartVisualsMainWorldFirmId() || 'hypernova';
+    const firmId = (activeTradingAccount && activeTradingAccount.firmId) ||
+      (typeof getAutoTrailMainWorldFirmId === 'function' ? getAutoTrailMainWorldFirmId() : null) ||
+      (typeof getChartVisualsMainWorldFirmId === 'function' ? getChartVisualsMainWorldFirmId() : null) ||
+      'hypernova';
     const accountId = (activeTradingAccount && activeTradingAccount.accountId) || 'default';
     const recKey = makeAutoTrailRecordKey(firmId, accountId, sym);
     if (autoTrailStateBySymbol[recKey]) {
@@ -14492,7 +15037,10 @@
   function getOrSyncAutoTrailState(pos, cfg, livePrice, bars = null) {
     const sym = normalizeHypernovaMainSymbol(pos && pos.symbol);
     if (!sym) return null;
-    const firmId = (activeTradingAccount && activeTradingAccount.firmId) || getChartVisualsMainWorldFirmId() || 'hypernova';
+    const firmId = (activeTradingAccount && activeTradingAccount.firmId) ||
+      (typeof getAutoTrailMainWorldFirmId === 'function' ? getAutoTrailMainWorldFirmId() : null) ||
+      (typeof getChartVisualsMainWorldFirmId === 'function' ? getChartVisualsMainWorldFirmId() : null) ||
+      'hypernova';
     const accountId = (activeTradingAccount && activeTradingAccount.accountId) || 'default';
     const accountLabel = (activeTradingAccount && activeTradingAccount.accountLabel) || accountId;
     const recKey = makeAutoTrailRecordKey(firmId, accountId, sym);
@@ -20677,11 +21225,17 @@
     const marketStructureEnabled = Boolean(marketStructureConfig && marketStructureConfig.enabled);
     const accountsRiskEnabled = Boolean(accountsRiskConfig && accountsRiskConfig.enabled);
     const hypernovaVisualsEnabled = isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled;
-    const autoTrailEnabled = isHypernovaMainWorldHost() && (getAutoTrailConfig().enabled || hasAnyPersistedAutoTrailForActiveAccount());
+    const autoTrailEnabled = isAutoTrailActiveMainWorldHost();
     if (!failLinesEnabled) removeFailPriceLineButtons();
     if (!cortexIndicatorEnabled) syncCortexManualBuyButton(false, '', null);
     if (!hypernovaVisualsEnabled) {
-      removeHypernovaOverlayWidgets();
+      if (autoTrailEnabled) {
+        removeHypernovaOverlayWidgets('entry');
+        removeHypernovaOverlayWidgets('tp');
+        removeHypernovaOverlayWidgets('sl');
+      } else {
+        removeHypernovaOverlayWidgets();
+      }
       if (isHypernovaMainWorldHost() && lastAppliedHypernovaPriceLineSig) {
         try {
           const ex = extractSeriesBarsFromModel();
@@ -22028,11 +22582,32 @@
       renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, extracted.model, mainSeries, priceToY, hypernovaYToPrice, cssWidth, cssHeight);
     } else {
       restoreHypernovaNativeCurrentPriceLine(extracted.model, mainSeries);
-      removeHypernovaOverlayWidgets();
+      removeHypernovaOverlayWidgets('entry');
+      removeHypernovaOverlayWidgets('tp');
+      removeHypernovaOverlayWidgets('sl');
       if (autoTrailEnabled) {
-        const bgPos = resolveActiveHypernovaPosition(symbolKey, extracted.model, latestChartMarketPrice);
+        const ownerDoc = targetCanvas.ownerDocument || document;
+        const paneRect = typeof targetCanvas.getBoundingClientRect === 'function'
+          ? targetCanvas.getBoundingClientRect()
+          : { left: 0, top: 0, width: cssWidth, height: cssHeight };
+        let bgPos = resolveActiveHypernovaPosition(symbolKey, extracted.model, latestChartMarketPrice, ownerDoc, priceToY, hypernovaYToPrice, paneRect);
+        let extPillInfo = null;
+        if (!bgPos) {
+          extPillInfo = findExternalPositionPillInfo(ownerDoc, paneRect, null, null, symbolKey, latestChartMarketPrice);
+          if (extPillInfo && extPillInfo.parsedPos) {
+            const p = { ...extPillInfo.parsedPos };
+            if (!p.entryPrice && typeof hypernovaYToPrice === 'function' && Number.isFinite(extPillInfo.localCenterY)) {
+              const inferredPx = hypernovaYToPrice(extPillInfo.localCenterY);
+              if (Number.isFinite(inferredPx) && inferredPx > 0) p.entryPrice = inferredPx;
+            }
+            if (Number.isFinite(p.entryPrice) && p.entryPrice > 0) {
+              bgPos = p;
+            }
+          }
+        }
         if (bgPos) {
-          runAutoTrailForActivePosition({
+          const autoTrailCfg = getAutoTrailConfig();
+          const autoTrailEval = runAutoTrailForActivePosition({
             pos: bgPos,
             symbolKey,
             mainSeries,
@@ -22040,9 +22615,25 @@
             barIntervalSec,
             livePrice: latestChartMarketPrice
           });
+          drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, bgPos.slPrice, priceToY, cssWidth, cssHeight, 11, cssWidth <= 560);
+          renderStandaloneAutoTrailPill({
+            targetCanvas,
+            pos: bgPos,
+            symbolKey,
+            mainSeries,
+            priceToY,
+            cssWidth,
+            cssHeight,
+            autoTrailCfg,
+            autoTrailEval,
+            externalPillInfo: extPillInfo
+          });
         } else {
           clearAutoTrailStateForSymbol(symbolKey);
+          removeStandaloneAutoTrailPill();
         }
+      } else {
+        removeStandaloneAutoTrailPill();
       }
     }
 
@@ -23584,7 +24175,7 @@
       if (isHypernovaMainWorldHost()) {
         processHypernovaEvalPayload(data, url);
       }
-      if (isHypernovaMainWorldHost() && (isTradeUrl || isAccountUrl)) {
+      if (isAutoTrailSupportedMainWorldHost() && (isTradeUrl || isAccountUrl)) {
         const openPos = extractOpenPositionsFromApiPayload(data, url);
         if (openPos.length > 0) {
           postToIsolated({ type: 'VEST_TV_API_POSITIONS_CAPTURED', positions: openPos });
@@ -23758,7 +24349,8 @@
         toggledCandleOhlcSet.size > 0 ||
         (currentSettings.cortexIndicator && currentSettings.cortexIndicator.enabled) ||
         (currentSettings.orderBlocks && currentSettings.orderBlocks.enabled) ||
-        (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled))
+        (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
+        isAutoTrailActiveMainWorldHost())
     ) {
       setupIctSessionIndicators();
     }
