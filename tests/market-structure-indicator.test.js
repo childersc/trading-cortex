@@ -62,13 +62,17 @@ console.log('Testing computeMarketStructureFromBars algorithm execution in isola
 
 const normMatch = mainJs.match(/function normalizeMarketStructureConfig\([\s\S]*?\n  \}/);
 const compMatch = mainJs.match(/function computeMarketStructureFromBars\([\s\S]*?\n  \}/);
+const renderMatch = mainJs.match(/function renderMarketStructureOnCanvas\([\s\S]*?\n  \}/);
 
 assert(normMatch, 'Could not match normalizeMarketStructureConfig');
 assert(compMatch, 'Could not match computeMarketStructureFromBars');
+assert(renderMatch, 'Could not match renderMarketStructureOnCanvas');
 
 const sandbox = {
   console,
   Math,
+  Number,
+  isFinite,
   DEFAULT_MARKET_STRUCTURE: {
     enabled: true,
     swingLookback: 3,
@@ -87,7 +91,7 @@ const sandbox = {
 };
 
 vm.createContext(sandbox);
-vm.runInContext(`${normMatch[0]}\n${compMatch[0]}`, sandbox);
+vm.runInContext(`${normMatch[0]}\n${compMatch[0]}\n${renderMatch[0]}`, sandbox);
 
 // Synthetic bars generating:
 // Bar 4: Swing High at 105
@@ -143,8 +147,74 @@ assert.strictEqual(bosBreak.breakIndex, 22, 'BOS break bar index must be 22');
 assert(chochBreak, 'Must detect bearish CHoCH breakdown');
 assert.strictEqual(chochBreak.price, 106, 'Bearish CHoCH break price must be 106');
 assert.strictEqual(chochBreak.breakIndex, 32, 'Bearish CHoCH break bar index must be 32');
+assert.strictEqual(bosBreak.swingBarIndex, 16, 'BOS must preserve swingBarIndex');
+assert.strictEqual(bosBreak.breakBarIndex, 22, 'BOS must preserve breakBarIndex');
 
-console.log('✓ VM algorithm test passed: detected Bullish BOS (112) and Bearish CHoCH (106)');
+// 5B. Verify MSS / BOS Only / CHoCH Only labelMode filtering + Equal-High (double top) pivot detection
+const mssOnly = sandbox.computeMarketStructureFromBars(syntheticBars, { enabled: true, swingLookback: 3, labelMode: 'mss' });
+assert(mssOnly.some(s => s.label === 'MSS'), 'labelMode=mss must label reversals as MSS');
+const bosOnly = sandbox.computeMarketStructureFromBars(syntheticBars, { enabled: true, swingLookback: 3, labelMode: 'bos' });
+assert(bosOnly.length > 0 && bosOnly.every(s => s.type === 'bos'), 'labelMode=bos must filter out CHoCH/MSS');
+const chochOnly = sandbox.computeMarketStructureFromBars(syntheticBars, { enabled: true, swingLookback: 3, labelMode: 'choch' });
+assert(chochOnly.length > 0 && chochOnly.every(s => s.type === 'choch'), 'labelMode=choch must filter out BOS');
+
+const equalTopBars = syntheticBars.map((b, idx) => (idx === 5 ? { ...b, high: 105 } : b));
+const eqStructures = sandbox.computeMarketStructureFromBars(equalTopBars, { enabled: true, swingLookback: 3 });
+assert(eqStructures.some(s => s.price === 105), 'Equal-high double-top pivot (bars 4 & 5 at 105) must still be detected');
+
+// 5C. Verify renderMarketStructureOnCanvas passes (barIndex, timeSec) to barToX and actually draws lines & labels!
+const drawnLines = [];
+const drawnTexts = [];
+const barToXCalls = [];
+const mockCtx = {
+  save() {},
+  restore() {},
+  setLineDash() {},
+  beginPath() { this._curPath = []; },
+  moveTo(x, y) { this._curPath.push({ op: 'M', x, y }); },
+  lineTo(x, y) { this._curPath.push({ op: 'L', x, y }); },
+  arc() {},
+  quadraticCurveTo() {},
+  closePath() {},
+  stroke() {
+    if (this._curPath && this._curPath.length === 2 && this._curPath[0].op === 'M' && this._curPath[1].op === 'L') {
+      drawnLines.push({ x1: this._curPath[0].x, x2: this._curPath[1].x, y: this._curPath[0].y });
+    }
+  },
+  fill() {},
+  measureText(txt) { return { width: String(txt).length * 7 }; },
+  fillText(txt, x, y) { drawnTexts.push({ txt, x, y }); }
+};
+const mockBarToX = (barIndex, timeSec) => {
+  barToXCalls.push({ barIndex, timeSec });
+  assert.strictEqual(typeof barIndex, 'number', 'barToX first arg must be numeric barIndex');
+  assert.ok(barIndex < 10000, `barToX first arg must be barIndex (not Unix timestamp ${barIndex})`);
+  assert.ok(typeof timeSec === 'number' && timeSec > 1e8, 'barToX second arg must be Unix timeSec');
+  return 100 + barIndex * 20;
+};
+const mockPriceToY = (price) => 400 - (price - 95) * 10;
+
+sandbox.renderMarketStructureOnCanvas(
+  mockCtx,
+  mssOnly,
+  { enabled: true, labelMode: 'mss', extendLines: false },
+  mockBarToX,
+  mockPriceToY,
+  5,
+  900,
+  500,
+  300,
+  syntheticBars
+);
+
+assert(barToXCalls.length >= 6, 'renderMarketStructureOnCanvas must call barToX for each swing & break');
+assert.strictEqual(drawnLines.length, mssOnly.length, 'Every visible BOS/MSS/CHoCH structure must draw a horizontal line');
+assert(drawnTexts.some(t => t.txt === 'BOS'), 'Must draw BOS badge label on canvas');
+assert(drawnTexts.some(t => t.txt === 'MSS'), 'Must draw MSS badge label on canvas');
+assert(drawnTexts.every(t => t.x >= 0 && t.x <= 900), 'All drawn badge labels must stay cleanly inside canvas bounds');
+assert(mainJs.includes('(currentSettings.marketStructure && currentSettings.marketStructure.enabled)'), '1.5s chart maintenance gate must include marketStructure.enabled');
+
+console.log('✓ VM algorithm, equal-high pivot, labelMode filter & canvas barToX(barIndex, timeSec) rendering verified');
 
 // 6. Verify Order Block Origin Candle Selection Fix
 assert(mainJs.includes('// Highest candle was bearish/down; search backward for the last bullish/up candle'), 'Bearish OB must search backward for last up candle');

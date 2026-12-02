@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.186`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.187`) are documented in this file.
+
+---
+
+## [v1.1.187] — 2026-12-02
+
+### 📈 Fixed Market Structure (`BOS` / `MSS` / `CHoCH`) Lines Not Rendering + Mobile Cortex Bar Quick Account Selector
+- **Fixed Market Structure (`BOS` / `MSS` / `CHoCH`) Canvas Drawing & Detection (`content/content-main.js`, `content/content-isolated.js`)**:
+  - **Root Cause Fixed**: `renderMarketStructureOnCanvas()` was calling `barToX(s.swingTimeSec)` and `barToX(s.breakTimeSec)` with Unix timestamps in the first (`barIndex`) argument and `undefined` in `timeSec`, projecting every line millions of pixels off-screen so zero BOS/MSS/CHoCH lines ever drew. Now preserves true TradingView `swingBarIndex` / `breakBarIndex` and passes `(barIndex, timeSec)` cleanly with safe finite-coordinate guards.
+  - **Equal-High / Double-Top & Equal-Low Swings**: Updated swing pivot detection to handle double-top/double-bottom equal pivots while still rejecting flat shelves.
+  - **Label Mode Filtering & Off-Screen Label Clamping**: Wired `labelMode: 'bos'` (BOS Only) and `'choch'` (CHoCH Only) filters, clamped `BOS` / `MSS` / `CHoCH` pills onto the visible on-screen segment when a swing origin scrolls left, added `marketStructure.enabled` to the 1.5s chart maintenance boot gate (plus `!spikeGuardEnabled` on the overlay early-exit gate), normalized `marketStructure` in both `openStudioSettingsModal` and `loadSettings()`, and fixed live slider/color hex label feedback in Settings.
+- **Mobile Cortex Top Bar Quick Account Selector (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Added a compact live Account Selector pill (`#vest-mobile-dock-acct-btn`) right inside the **Cortex Mobile Top Bar** (`#vest-cortex-mobile-dock`) across **Hypernova**, **My Funded Perps**, and **Vest Markets** (automatically reclaiming the static venue text slot on narrow phone widths so everything fits cleanly).
+  - Tapping the pill opens a fast dark **Switch Account** popover (`#vest-mobile-acct-menu`) anchored cleanly beneath the Cortex bar, auto-discovering all selectable accounts (with strict safety guards filtering out Disconnect/Logout/Deposit/Purchase actions), showing the active account badge & balance/status, and performing 1-tap account switching with immediate refresh of the Cortex top bar, live Account Stats ribbon, and active chart positions.
+- **Tests (`tests/market-structure-indicator.test.js`, `tests/mobile-userscript-and-topdock.test.js`)**:
+  - Added full VM canvas rendering verification asserting `barToX(barIndex, timeSec)` coordinates, visible `BOS` / `MSS` / `CHoCH` lines & labels, equal-high pivots, and `labelMode` filtering.
+  - Added full VM tests for the Mobile Cortex Bar Quick Account Selector (pill mounting, native switcher probing, dangerous-action filtering, 1-tap swap, and live pill sync).
 
 ---
 

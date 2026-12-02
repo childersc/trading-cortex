@@ -1,3 +1,8 @@
+Trading Cortex v1.1.187 — Fixed Market Structure (BOS/MSS/CHoCH) Lines + Mobile Cortex Bar Account Selector
+
+- **Fixed Market Structure (`BOS` / `MSS` / `CHoCH`) Lines (`v1.1.187`)**: Fixed the bug preventing Market Structure lines from rendering on the chart (`renderMarketStructureOnCanvas` was passing timestamps into `barToX`'s `barIndex` parameter, projecting every line off-screen), added double-top/equal-high & equal-low swing support, fixed `BOS Only` / `CHoCH Only` label filtering, clamped badges cleanly onto visible line segments, and wired the chart boot gate & live slider readouts.
+- **Mobile Cortex Bar Quick Account Selector (`v1.1.187`)**: Added a compact 1-tap **Account Selector pill** (e.g. `A16 ▾`, `Acc 108 ▾`) directly inside the **Cortex Mobile Top Bar** across **Hypernova**, **My Funded Perps**, and **Vest Markets** so you can quickly swap accounts on mobile with automatic refresh of live Account PnL, Daily Floor, Target Left, and open positions.
+
 Trading Cortex v1.1.186 — Spike Flatten Guard (Instant Rapid-Bar Pullback Auto-Flatten on Desktop & Mobile)
 
 - **Automatic Rapid-Bar Pullback Flatten (`v1.1.186`)**: Added **Spike Flatten Guard** across **Hypernova**, **My Funded Perps**, **Kalshi Pro**, and **Vest Markets** on **Desktop & Mobile**. When enabled, Cortex auto-arms on every open trade, monitors the active candle in real time, and when a rapid large bar (`>= 2.0×` recent 14-bar average within `<= 15s`, fully configurable) forms in your trade direction and pulls back `10%` from its peak, Cortex **immediately Market-Closes your position with zero confirmation prompt** (automatically confirming any exchange close modal and announcing via Cortex Voice).

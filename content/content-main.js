@@ -19219,22 +19219,26 @@
     const lookback = cfg.swingLookback;
     const isWickBreak = cfg.breakMode === 'wick';
 
-    // 1. Identify swing points
+    // 1. Identify swing points (handles double-top/equal-high & equal-low pivots while rejecting flat shelves)
     const swings = [];
     for (let i = lookback; i < bars.length - lookback; i++) {
       const curH = bars[i].high;
       const curL = bars[i].low;
       let isHigh = true;
       let isLow = true;
+      let hasStrictlyLowerRightHigh = false;
+      let hasStrictlyHigherRightLow = false;
 
       for (let j = i - lookback; j <= i + lookback; j++) {
         if (j === i) continue;
-        if (bars[j].high >= curH) isHigh = false;
-        if (bars[j].low <= curL) isLow = false;
+        if (j < i ? bars[j].high >= curH : bars[j].high > curH) isHigh = false;
+        if (j < i ? bars[j].low <= curL : bars[j].low < curL) isLow = false;
+        if (j > i && bars[j].high < curH) hasStrictlyLowerRightHigh = true;
+        if (j > i && bars[j].low > curL) hasStrictlyHigherRightLow = true;
       }
 
-      if (isHigh) swings.push({ type: 'high', index: i, timeSec: bars[i].timeSec, price: curH });
-      if (isLow) swings.push({ type: 'low', index: i, timeSec: bars[i].timeSec, price: curL });
+      if (isHigh && hasStrictlyLowerRightHigh) swings.push({ type: 'high', index: i, barIndex: bars[i].barIndex, timeSec: bars[i].timeSec, price: curH });
+      if (isLow && hasStrictlyHigherRightLow) swings.push({ type: 'low', index: i, barIndex: bars[i].barIndex, timeSec: bars[i].timeSec, price: curL });
     }
 
     swings.sort((a, b) => a.index - b.index);
@@ -19272,8 +19276,10 @@
             side: 'bullish',
             label,
             swingIndex: lastActiveHigh.index,
+            swingBarIndex: lastActiveHigh.barIndex,
             swingTimeSec: lastActiveHigh.timeSec,
             breakIndex: b,
+            breakBarIndex: bar.barIndex,
             breakTimeSec: bar.timeSec,
             price: lastActiveHigh.price
           });
@@ -19299,8 +19305,10 @@
             side: 'bearish',
             label,
             swingIndex: lastActiveLow.index,
+            swingBarIndex: lastActiveLow.barIndex,
             swingTimeSec: lastActiveLow.timeSec,
             breakIndex: b,
+            breakBarIndex: bar.barIndex,
             breakTimeSec: bar.timeSec,
             price: lastActiveLow.price
           });
@@ -19311,9 +19319,11 @@
       }
     }
 
+    const effectiveShowBos = cfg.showBos && cfg.labelMode !== 'choch';
+    const effectiveShowChoch = cfg.showChoch && cfg.labelMode !== 'bos';
     const filtered = structures.filter(s => {
-      if (s.type === 'bos' && !cfg.showBos) return false;
-      if (s.type === 'choch' && !cfg.showChoch) return false;
+      if (s.type === 'bos' && !effectiveShowBos) return false;
+      if (s.type === 'choch' && !effectiveShowChoch) return false;
       return true;
     });
 
@@ -19327,13 +19337,29 @@
     ctx.save();
     for (let i = 0; i < structures.length; i++) {
       const s = structures[i];
-      const y = Math.round(priceToY(s.price));
+      const rawY = priceToY(s.price);
+      if (rawY === null || !isFinite(rawY)) continue;
+      const y = Math.round(rawY);
       if (y < 4 || y > cssHeight - 4) continue;
 
-      const x1 = Math.round(barToX(s.swingTimeSec));
-      const x2 = cfg.extendLines ? (cssWidth - 6) : Math.round(barToX(s.breakTimeSec));
+      const swingBarIdx = Number.isFinite(s.swingBarIndex)
+        ? s.swingBarIndex
+        : (bars && bars[s.swingIndex] ? bars[s.swingIndex].barIndex : undefined);
+      const breakBarIdx = Number.isFinite(s.breakBarIndex)
+        ? s.breakBarIndex
+        : (bars && bars[s.breakIndex] ? bars[s.breakIndex].barIndex : undefined);
 
+      const rawX1 = barToX(swingBarIdx, s.swingTimeSec);
+      const rawX2 = cfg.extendLines ? (cssWidth - 6) : barToX(breakBarIdx, s.breakTimeSec);
+      if (rawX1 === null || !isFinite(rawX1) || rawX2 === null || !isFinite(rawX2)) continue;
+
+      const x1 = Math.round(rawX1);
+      const x2 = Math.round(rawX2);
       if (x2 < 0 || x1 > cssWidth) continue;
+
+      const drawX1 = Math.max(0, x1);
+      const drawX2 = Math.min(cssWidth, Math.max(x2, x1 + 12));
+      if (drawX2 <= drawX1) continue;
 
       const strokeColor = s.side === 'bullish' ? cfg.bullishColor : cfg.bearishColor;
       ctx.strokeStyle = strokeColor;
@@ -19345,19 +19371,20 @@
       }
 
       ctx.beginPath();
-      ctx.moveTo(x1, y);
-      ctx.lineTo(x2, y);
+      ctx.moveTo(drawX1, y);
+      ctx.lineTo(drawX2, y);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Small anchor dot at swing origin
-      ctx.fillStyle = strokeColor;
-      ctx.beginPath();
-      ctx.arc(x1, y, 2.5, 0, Math.PI * 2);
-      ctx.fill();
+      // Small anchor dot at swing origin when visible on canvas
+      if (x1 >= 0 && x1 <= cssWidth) {
+        ctx.fillStyle = strokeColor;
+        ctx.beginPath();
+        ctx.arc(x1, y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
-      // Clean badge label centered on or at the break of the line
-      const midX = Math.round(Math.max(x1 + 18, Math.min(x2 - 18, (x1 + x2) / 2)));
+      // Clean badge label centered on the visible segment of the structure line
       const badgeText = s.label;
       const fontSize = cfg.fontSize;
       ctx.font = `bold ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
@@ -19365,6 +19392,10 @@
       const textW = textMetrics.width;
       const pillW = Math.round(textW + 10);
       const pillH = Math.round(fontSize + 6);
+      const minMid = Math.min(drawX2 - pillW / 2 - 2, drawX1 + pillW / 2 + 4);
+      const maxMid = Math.max(minMid, drawX2 - pillW / 2 - 4);
+      const rawMid = (drawX1 + drawX2) / 2;
+      const midX = Math.round(Math.max(minMid, Math.min(maxMid, rawMid)));
       const pillX = Math.round(midX - pillW / 2);
       const pillY = Math.round(y - pillH / 2);
 
@@ -22241,7 +22272,7 @@
     const hasCanvasFvgs = autoFvgEnabled && !fvgConfig.syncNativeDrawings && cachedComputedAutoFvgs.length > 0;
     const hasCanvasOrderBlocks = orderBlocksEnabled && (cachedComputedOrderBlocks.length > 0 || cachedComputedMtfOrderBlocks.length > 0);
     const hasCanvasMarketStructure = marketStructureEnabled && cachedComputedMarketStructure.length > 0;
-    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !autoTrailEnabled) {
+    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !autoTrailEnabled && !spikeGuardEnabled) {
       lastRenderedCandleOhlcHitBoxes = [];
       clearIctPriceScaleBadges();
       removeHypernovaOverlayWidgets();
@@ -25080,6 +25111,7 @@
         toggledCandleOhlcSet.size > 0 ||
         (currentSettings.cortexIndicator && currentSettings.cortexIndicator.enabled) ||
         (currentSettings.orderBlocks && currentSettings.orderBlocks.enabled) ||
+        (currentSettings.marketStructure && currentSettings.marketStructure.enabled) ||
         (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
         isAutoTrailActiveMainWorldHost() ||
         isSpikeGuardActiveMainWorldHost())

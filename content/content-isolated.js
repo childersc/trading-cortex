@@ -6919,6 +6919,9 @@
       lastApiPositionsCapturedAt = 0;
     }
     lastSyncedTradingAccountId = activeAccount.accountId;
+    if (typeof syncMobileDockAccountSelector === 'function') {
+      syncMobileDockAccountSelector();
+    }
 
     const domRes = scrapeVenueOpenPositionsWithMeta();
     lastPositionsDomAuthoritative = Boolean(domRes.foundTable);
@@ -7634,6 +7637,694 @@
     latestSpikeGuardStatus = payload && payload.active ? { ...payload, active: true } : { active: false };
     syncMobileDockSpikeGuardChip();
   }
+
+  // === CORTEX MOBILE TOP BAR QUICK ACCOUNT SELECTOR ===
+  const CORTEX_MOBILE_ACCT_BTN_ID = 'vest-mobile-dock-acct-btn';
+  const CORTEX_MOBILE_ACCT_MENU_ID = 'vest-mobile-acct-menu';
+  const CORTEX_MOBILE_ACCT_CACHE_KEY = 'cortex:mobile-dock-accounts:v1';
+  const DANGEROUS_MOBILE_ACCT_ACTION_RE = /disconnect|logout|log out|sign out|exit|leave|unlink|switch wallet|revoke|remove|delete|deposit|withdraw|buy\b|purchase|new assessment|get funded|add funded|add account|create account|settings|notification|profile|support|docs|terms|help|close\b|claim/i;
+  let mobileDiscoveredAccountsByFirm = null;
+  let mobileAcctMenuOpen = false;
+  let mobileAcctMenuDismissHandler = null;
+  let mobileAcctMenuKeyHandler = null;
+  let mobileAcctSwitchingInProgress = false;
+
+  function loadMobileAccountsCache() {
+    if (mobileDiscoveredAccountsByFirm && typeof mobileDiscoveredAccountsByFirm === 'object') {
+      return mobileDiscoveredAccountsByFirm;
+    }
+    mobileDiscoveredAccountsByFirm = {};
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(CORTEX_MOBILE_ACCT_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          mobileDiscoveredAccountsByFirm = parsed;
+        }
+      }
+    } catch (e) {}
+    return mobileDiscoveredAccountsByFirm;
+  }
+
+  function saveMobileAccountsCache(firmId, list) {
+    if (!firmId || !Array.isArray(list)) return;
+    const cache = loadMobileAccountsCache();
+    cache[firmId] = list.slice(0, 24).map(a => ({
+      key: String(a.key || ''),
+      id: String(a.id || ''),
+      name: String(a.name || ''),
+      shortLabel: String(a.shortLabel || ''),
+      meta: String(a.meta || ''),
+      testId: String(a.testId || ''),
+      badge: String(a.badge || ''),
+      updatedAt: Number(a.updatedAt) || Date.now()
+    }));
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(CORTEX_MOBILE_ACCT_CACHE_KEY, JSON.stringify(cache));
+      }
+    } catch (e) {}
+  }
+
+  function formatMobileCompactAccountLabel(rawLabel) {
+    const clean = String(rawLabel || '').replace(/[↕▼⌄▾\s]+/g, ' ').trim();
+    if (!clean) return 'Account';
+    const hnBadge = clean.match(/^([AFD]\d+)\b/i);
+    if (hnBadge && hnBadge[1]) return hnBadge[1].toUpperCase();
+    const accNum = clean.match(/^Account\s*#?\s*(\d+)$/i);
+    if (accNum && accNum[1]) return `Acc ${accNum[1]}`;
+    const shortEval = clean.replace(/\bEvaluation\b/gi, 'Eval').replace(/\bAssessment\b/gi, 'Eval').replace(/\bSubaccount\b/gi, 'Sub');
+    if (shortEval.length <= 14) return shortEval;
+    return `${shortEval.slice(0, 13)}…`;
+  }
+
+  function isElementInsideCortexMobileUi(el) {
+    if (!el) return false;
+    if (typeof isCortexOwnedElement === 'function' && isCortexOwnedElement(el)) return true;
+    try {
+      if (el.id && el.id.startsWith('vest-')) return true;
+      if (typeof el.closest === 'function' && el.closest('#vest-cortex-mobile-dock, #vest-mobile-acct-menu, #vest-studio-dropdown-menu, #vest-studio-settings-dialog')) {
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function findMobileVenueAccountSwitcherTrigger() {
+    if (typeof document === 'undefined' || !document.querySelector) return null;
+    const firmId = (typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null) ||
+      (typeof getAutoTrailHostFirmId === 'function' ? getAutoTrailHostFirmId() : null) ||
+      (typeof getActivePerpFirm === 'function' && getActivePerpFirm() ? getActivePerpFirm().id : '') ||
+      '';
+
+    const directSelectors = [
+      'button[data-testid="account-switcher-trigger"]',
+      '.account-switcher-trigger',
+      '[data-testid="account-selector-trigger"]',
+      'button[data-testid*="account-switcher"]',
+      'button[data-testid*="account-selector"]',
+      'button[data-testid*="account"]',
+      '[class*="account-selector"]',
+      '[class*="accountSelector"]'
+    ];
+    for (let i = 0; i < directSelectors.length; i++) {
+      try {
+        const matches = document.querySelectorAll ? document.querySelectorAll(directSelectors[i]) : [];
+        for (let j = 0; j < matches.length; j++) {
+          const el = matches[j];
+          if (!el || isElementInsideCortexMobileUi(el)) continue;
+          const txt = String(el.innerText || el.textContent || '').trim();
+          if (DANGEROUS_MOBILE_ACCT_ACTION_RE.test(txt)) continue;
+          const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+          if (r && (r.width <= 0 || r.height <= 0)) continue;
+          return el;
+        }
+      } catch (e) {}
+    }
+
+    // Fallback scan of header / top navigation buttons (e.g. Hypernova mobile `A16 v` button or MFP/Vest header account button)
+    try {
+      const headerBtns = document.querySelectorAll('header button, [role="banner"] button, nav button, [class*="header" i] button');
+      for (let i = 0; i < headerBtns.length && i < 40; i++) {
+        const btn = headerBtns[i];
+        if (!btn || isElementInsideCortexMobileUi(btn)) continue;
+        const r = typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+        if (r && (r.width <= 0 || r.height <= 0 || r.top > 180)) continue;
+        const txt = String(btn.innerText || btn.textContent || '').replace(/[↕▼⌄▾\s]+/g, ' ').trim();
+        if (!txt || txt.length > 48 || DANGEROUS_MOBILE_ACCT_ACTION_RE.test(txt)) continue;
+        if (firmId === 'hypernova' && /^([AFD]\d+)\b/i.test(txt)) {
+          return btn;
+        }
+        if (/^([AFD]\d+)\b/i.test(txt) ||
+            (/\b(account\s*\d+|subaccount|evaluation|funded|assessment|challenge)\b/i.test(txt) &&
+             !/\b(buy|sell|long|short|order|trade|market|limit|connect|sign in|login)\b/i.test(txt))) {
+          return btn;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function getMobileDockActiveAccountInfo() {
+    const activeFirm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
+    const firmId = (typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null) ||
+      (typeof getAutoTrailHostFirmId === 'function' ? getAutoTrailHostFirmId() : null) ||
+      (activeFirm && activeFirm.id) ||
+      'default';
+    const firmName = (activeFirm && activeFirm.name) ||
+      (firmId === 'hypernova' ? 'Hypernova' : (firmId === 'myfundedperpetuals' ? 'My Funded Perps' : (firmId === 'vest' ? 'Vest Markets' : 'Exchange')));
+
+    const triggerEl = findMobileVenueAccountSwitcherTrigger();
+    let id = '';
+    let name = '';
+    let badge = '';
+    let statusLabel = '';
+
+    try {
+      if (firmId === 'hypernova') {
+        badge = typeof readActiveHypernovaAccountBadgeKey === 'function' ? readActiveHypernovaAccountBadgeKey() : '';
+        if (!badge && triggerEl) {
+          const t = String(triggerEl.innerText || triggerEl.textContent || '').replace(/[↕▼⌄▾\s]+/g, ' ').trim();
+          const m = t.match(/\b([AFD]\d+)\b/i);
+          badge = m && m[1] ? m[1].toUpperCase() : t;
+        }
+        const bannerEl = document.querySelector('[data-testid="account-status-banner-label"]');
+        statusLabel = bannerEl ? String(bannerEl.innerText || bannerEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        try {
+          const lsId = window.localStorage && window.localStorage.getItem('hypernova:selected-account-id');
+          if (lsId && String(lsId).trim()) id = String(lsId).trim();
+        } catch (e) {}
+        name = badge ? (statusLabel ? `${badge} · ${statusLabel}` : badge) : (statusLabel || '');
+        if (!id && badge) id = badge.toLowerCase();
+      } else {
+        if (typeof readCurrentSelectedAccount === 'function') {
+          const sel = readCurrentSelectedAccount();
+          if (sel && sel.name) {
+            name = String(sel.name).trim();
+            id = String(sel.id || sel.name).trim();
+          }
+        }
+        if (!name && triggerEl) {
+          const firstLine = String(triggerEl.innerText || triggerEl.textContent || '').split(/\r?\n/)[0].replace(/[↕▼⌄▾]/g, '').trim();
+          if (firstLine && !DANGEROUS_MOBILE_ACCT_ACTION_RE.test(firstLine)) {
+            name = firstLine;
+            id = firstLine;
+          }
+        }
+      }
+      if (!name && typeof getActiveTradingAccountIdentity === 'function') {
+        const ident = getActiveTradingAccountIdentity();
+        if (ident && ident.accountLabel && ident.accountLabel !== 'Default Account') {
+          name = ident.accountLabel;
+          id = ident.accountId || ident.accountLabel;
+        }
+      }
+    } catch (e) {}
+
+    const shortLabel = badge || (name ? formatMobileCompactAccountLabel(name) : '');
+    return {
+      firmId,
+      firmName,
+      id: id || shortLabel || '',
+      name: name || shortLabel || '',
+      shortLabel,
+      badge,
+      statusLabel,
+      hasTrigger: Boolean(triggerEl),
+      triggerEl
+    };
+  }
+
+  function scrapeNativeAccountMenuItems(firmIdArg = null) {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return [];
+    const firmId = firmIdArg || getMobileDockActiveAccountInfo().firmId || 'default';
+    const items = [];
+    const seenKeys = new Set();
+
+    const candidateSet = new Set();
+    try {
+      const directSel = '[data-testid^="account-item-"], [data-testid*="account-option"], [role="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="select-item"], [class*="account-item"], [class*="DropdownMenuItem"]';
+      document.querySelectorAll(directSel).forEach(el => candidateSet.add(el));
+
+      // Also inspect clickable rows inside open Radix / Base UI popovers, menus, listboxes, or sheets
+      const openContainers = document.querySelectorAll(
+        '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-content"], [role="dialog"]'
+      );
+      openContainers.forEach(container => {
+        if (!container || isElementInsideCortexMobileUi(container)) return;
+        if (container.getAttribute && container.getAttribute('data-state') === 'closed') return;
+        const cr = typeof container.getBoundingClientRect === 'function' ? container.getBoundingClientRect() : null;
+        if (cr && (cr.width <= 0 || cr.height <= 0)) return;
+        container.querySelectorAll('button, [role="button"], [role="menuitem"], [role="option"], li, a').forEach(el => {
+          candidateSet.add(el);
+        });
+      });
+    } catch (e) {}
+
+    candidateSet.forEach(el => {
+      if (!el || isElementInsideCortexMobileUi(el) || el.disabled) return;
+      const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      if (r && (r.width <= 0 || r.height <= 0)) return;
+
+      const rawText = String(el.innerText || el.textContent || '').trim();
+      if (!rawText || rawText.length > 180) return;
+      if (DANGEROUS_MOBILE_ACCT_ACTION_RE.test(rawText)) return;
+
+      const testId = (el.getAttribute && el.getAttribute('data-testid')) || '';
+      const lines = rawText.split(/\r?\n/).map(s => s.replace(/[↕▼⌄▾]/g, '').trim()).filter(Boolean);
+      const firstLine = lines[0] || '';
+      const restText = lines.slice(1).join(' · ').trim();
+      const hnBadgeMatch = rawText.match(/\b([AFD]\d+)\b/i);
+      const isAccountTestId = /account[-_ ]?(item|option|row|card|switch)/i.test(testId);
+      const looksLikeAccount = isAccountTestId ||
+        Boolean(hnBadgeMatch && (firmId === 'hypernova' || /assessment|funded|demo|eval|\$/i.test(rawText))) ||
+        /\b(account\s*#?\d+|subaccount|evaluation|funded|assessment|challenge|phase\s*\d)\b/i.test(rawText);
+
+      if (!looksLikeAccount) return;
+
+      const badge = hnBadgeMatch ? hnBadgeMatch[1].toUpperCase() : '';
+      let displayName = firstLine;
+      if (badge && !displayName.toUpperCase().includes(badge)) {
+        displayName = `${badge} · ${displayName}`;
+      }
+      const shortLabel = badge || formatMobileCompactAccountLabel(displayName);
+      const copyAttr = el.querySelector ? (el.querySelector('[text]')?.getAttribute('text') || '') : '';
+      const keyBase = (testId || copyAttr || badge || displayName).toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!keyBase || seenKeys.has(keyBase)) return;
+      seenKeys.add(keyBase);
+
+      const isActive = Boolean(
+        (el.getAttribute && (el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true' || el.getAttribute('data-state') === 'checked' || el.getAttribute('data-active') === 'true')) ||
+        /\bactive\b/i.test(rawText) && firmId !== 'hypernova'
+      );
+
+      items.push({
+        key: keyBase,
+        id: copyAttr || testId || badge || displayName,
+        name: displayName,
+        shortLabel,
+        badge,
+        meta: restText.slice(0, 72),
+        testId,
+        isActive,
+        el,
+        updatedAt: Date.now()
+      });
+    });
+
+    if (items.length > 0) {
+      saveMobileAccountsCache(firmId, items);
+    }
+    return items;
+  }
+
+  function collectMobileDockAccountsList(firmId, activeInfo) {
+    const byNormKey = new Map();
+    const activeShortUpper = String((activeInfo && activeInfo.shortLabel) || '').trim().toUpperCase();
+    const activeNameLower = String((activeInfo && activeInfo.name) || '').trim().toLowerCase();
+    const activeIdLower = String((activeInfo && activeInfo.id) || '').trim().toLowerCase();
+
+    const matchesActive = (cand) => {
+      if (!cand) return false;
+      const cBadge = String(cand.badge || '').trim().toUpperCase();
+      const cShort = String(cand.shortLabel || '').trim().toUpperCase();
+      const cName = String(cand.name || '').trim().toLowerCase();
+      const cId = String(cand.id || '').trim().toLowerCase();
+      if (activeShortUpper && (cBadge === activeShortUpper || cShort === activeShortUpper)) return true;
+      if (activeNameLower && cName && (cName === activeNameLower || cName.startsWith(`${activeShortUpper.toLowerCase()} ·`))) return true;
+      if (activeIdLower && cId && cId === activeIdLower && activeIdLower !== 'default') return true;
+      return false;
+    };
+
+    const addOrMerge = (entry) => {
+      if (!entry || (!entry.name && !entry.shortLabel)) return;
+      const shortLbl = entry.shortLabel || formatMobileCompactAccountLabel(entry.name);
+      const normKey = String(entry.badge || shortLbl || entry.name).toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!normKey) return;
+      const prev = byNormKey.get(normKey);
+      if (!prev) {
+        byNormKey.set(normKey, {
+          key: entry.key || normKey,
+          id: entry.id || entry.name || shortLbl,
+          name: entry.name || shortLbl,
+          shortLabel: shortLbl,
+          badge: entry.badge || '',
+          meta: entry.meta || '',
+          testId: entry.testId || '',
+          isActive: Boolean(entry.isActive) || matchesActive(entry)
+        });
+      } else {
+        if (!prev.meta && entry.meta) prev.meta = entry.meta;
+        if (!prev.testId && entry.testId) prev.testId = entry.testId;
+        if (!prev.badge && entry.badge) prev.badge = entry.badge;
+        if (entry.name && entry.name.length > prev.name.length) prev.name = entry.name;
+        if (entry.isActive || matchesActive(entry)) prev.isActive = true;
+      }
+    };
+
+    // 1. Cached / live-scraped native account menu items for this venue
+    const cache = loadMobileAccountsCache();
+    const cachedList = Array.isArray(cache[firmId]) ? cache[firmId] : [];
+    for (let i = 0; i < cachedList.length; i++) {
+      addOrMerge(cachedList[i]);
+    }
+
+    // 2. Account snapshots registry (Vest / MFP / Hypernova discovered accounts with live balances)
+    try {
+      if (typeof getMergedAccountSnapshotsList === 'function') {
+        const snaps = getMergedAccountSnapshotsList();
+        for (let i = 0; i < snaps.length; i++) {
+          const s = snaps[i];
+          if (!s || !s.name) continue;
+          if (s.firmId && firmId && s.firmId !== firmId) continue;
+          const balPart = Number.isFinite(Number(s.balance))
+            ? `$${Number(s.balance).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : '';
+          const pnlPart = Number.isFinite(Number(s.totalOpenPnl)) && Number(s.totalOpenPnl) !== 0
+            ? `Open ${Number(s.totalOpenPnl) >= 0 ? '+' : '-'}$${Math.abs(Number(s.totalOpenPnl)).toFixed(2)}`
+            : '';
+          const meta = [balPart, pnlPart].filter(Boolean).join(' · ');
+          addOrMerge({
+            key: s.key || s.name,
+            id: s.id || s.name,
+            name: s.name,
+            shortLabel: formatMobileCompactAccountLabel(s.name),
+            meta
+          });
+        }
+      }
+    } catch (e) {}
+
+    // 3. Always ensure the currently active account is represented
+    if (activeInfo && (activeInfo.shortLabel || activeInfo.name)) {
+      addOrMerge({
+        key: activeInfo.id || activeInfo.shortLabel || activeInfo.name,
+        id: activeInfo.id || activeInfo.name,
+        name: activeInfo.name || activeInfo.shortLabel,
+        shortLabel: activeInfo.shortLabel,
+        badge: activeInfo.badge || '',
+        meta: activeInfo.statusLabel || '',
+        isActive: true
+      });
+    }
+
+    return Array.from(byNormKey.values()).sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      return String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' });
+    });
+  }
+
+  function closeMobileDockAccountMenu() {
+    mobileAcctMenuOpen = false;
+    try {
+      const menu = document.getElementById(CORTEX_MOBILE_ACCT_MENU_ID);
+      if (menu && menu.remove) menu.remove();
+      const btn = document.getElementById(CORTEX_MOBILE_ACCT_BTN_ID);
+      if (btn && btn.classList) btn.classList.remove('is-open');
+      if (mobileAcctMenuDismissHandler) {
+        document.removeEventListener('pointerdown', mobileAcctMenuDismissHandler, true);
+        mobileAcctMenuDismissHandler = null;
+      }
+      if (mobileAcctMenuKeyHandler) {
+        document.removeEventListener('keydown', mobileAcctMenuKeyHandler, true);
+        mobileAcctMenuKeyHandler = null;
+      }
+    } catch (e) {}
+  }
+
+  function dismissNativeAccountMenuQuietly(triggerEl) {
+    try {
+      const escEvt = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true });
+      document.dispatchEvent(escEvt);
+      if (triggerEl && typeof triggerEl.dispatchEvent === 'function') {
+        triggerEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+      }
+    } catch (e) {}
+  }
+
+  async function probeNativeAccountMenuForMobile(firmId, triggerElArg = null) {
+    const trigger = triggerElArg || findMobileVenueAccountSwitcherTrigger();
+    if (!trigger) return { items: [], leftNativeOpen: false };
+    dispatchHypernovaClick(trigger);
+    const items = await waitForHypernovaCondition(() => {
+      const found = scrapeNativeAccountMenuItems(firmId);
+      return found.length > 0 ? found : null;
+    }, 420, 35);
+    if (items && items.length > 0) {
+      dismissNativeAccountMenuQuietly(trigger);
+      // If Escape didn't close a custom popover, click trigger once to toggle it closed
+      setTimeout(() => {
+        if (scrapeNativeAccountMenuItems(firmId).length > 0 && trigger.getAttribute && trigger.getAttribute('aria-expanded') === 'true') {
+          dispatchHypernovaClick(trigger);
+        }
+      }, 40);
+      return { items, leftNativeOpen: false };
+    }
+    return { items: [], leftNativeOpen: true };
+  }
+
+  async function switchMobileVenueAccount(targetAcc) {
+    if (!targetAcc || mobileAcctSwitchingInProgress) return false;
+    mobileAcctSwitchingInProgress = true;
+    closeMobileDockAccountMenu();
+
+    const activeInfo = getMobileDockActiveAccountInfo();
+    const firmId = activeInfo.firmId || 'default';
+    const labelStr = targetAcc.shortLabel || targetAcc.name || 'account';
+
+    if (targetAcc.isActive) {
+      mobileAcctSwitchingInProgress = false;
+      showToast(`Already on ${labelStr}`);
+      return true;
+    }
+
+    const trigger = findMobileVenueAccountSwitcherTrigger();
+    if (!trigger) {
+      mobileAcctSwitchingInProgress = false;
+      showToast(`Account switcher not found on ${activeInfo.firmName}`);
+      return false;
+    }
+
+    try {
+      dispatchHypernovaClick(trigger);
+      const targetTestId = String(targetAcc.testId || '').trim();
+      const targetId = String(targetAcc.id || '').trim().toLowerCase();
+      const targetBadge = String(targetAcc.badge || '').trim().toUpperCase();
+      const targetShort = String(targetAcc.shortLabel || '').trim().toLowerCase();
+      const targetName = String(targetAcc.name || '').trim().toLowerCase();
+
+      const matched = await waitForHypernovaCondition(() => {
+        const liveItems = scrapeNativeAccountMenuItems(firmId);
+        if (!liveItems.length) return null;
+        return liveItems.find(it => {
+          if (targetTestId && it.testId && it.testId === targetTestId) return true;
+          if (targetBadge && it.badge && it.badge.toUpperCase() === targetBadge) return true;
+          if (targetId && it.id && it.id.toLowerCase() === targetId) return true;
+          if (targetName && it.name && it.name.toLowerCase() === targetName) return true;
+          if (targetShort && it.shortLabel && it.shortLabel.toLowerCase() === targetShort) return true;
+          if (targetName && it.name && it.name.toLowerCase().includes(targetName)) return true;
+          return false;
+        }) || null;
+      }, 700, 35);
+
+      if (matched && matched.el) {
+        dispatchHypernovaClick(matched.el);
+        showToast(`Switched account → ${labelStr}`);
+        setTimeout(() => {
+          syncMobileDockAccountSelector();
+          if (typeof syncMobileTopDockAccountMetrics === 'function') syncMobileTopDockAccountMetrics();
+          if (typeof syncHypernovaPositionsToMainWorld === 'function') syncHypernovaPositionsToMainWorld(true);
+        }, 260);
+        setTimeout(() => {
+          syncMobileDockAccountSelector();
+          if (typeof applyHypernovaWorkspacePanelsLayout === 'function') applyHypernovaWorkspacePanelsLayout();
+          if (typeof syncHypernovaPositionsToMainWorld === 'function') syncHypernovaPositionsToMainWorld(true);
+        }, 900);
+        setTimeout(() => {
+          syncMobileDockAccountSelector();
+          if (typeof applyHypernovaWorkspacePanelsLayout === 'function') applyHypernovaWorkspacePanelsLayout();
+        }, 1800);
+        return true;
+      }
+
+      showToast(`Select ${labelStr} in the open switcher`);
+      return false;
+    } catch (e) {
+      console.warn('[TradingCortex:MobileAcctSwitch]', e);
+      return false;
+    } finally {
+      mobileAcctSwitchingInProgress = false;
+    }
+  }
+
+  function renderMobileDockAccountMenu(activeInfo, accounts) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    closeMobileDockAccountMenu();
+
+    const dockId = typeof CORTEX_MOBILE_DOCK_ID !== 'undefined' ? CORTEX_MOBILE_DOCK_ID : 'vest-cortex-mobile-dock';
+    const dock = document.getElementById(dockId);
+    const btn = document.getElementById(CORTEX_MOBILE_ACCT_BTN_ID);
+    const dockRect = dock && typeof dock.getBoundingClientRect === 'function' ? dock.getBoundingClientRect() : null;
+    const topPx = Math.max(40, Math.round((dockRect && dockRect.bottom) ? dockRect.bottom + 6 : 42));
+
+    const menu = document.createElement('div');
+    menu.id = CORTEX_MOBILE_ACCT_MENU_ID;
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Switch trading account');
+    menu.style.top = `${topPx}px`;
+    menu.style.right = '8px';
+
+    const header = document.createElement('div');
+    header.className = 'vest-mobile-acct-menu-header';
+    header.innerHTML = `<span class="vest-mobile-acct-menu-title">Switch Account</span><span class="vest-mobile-acct-menu-firm">${escapeHtml(activeInfo.firmName || 'Exchange')} (${accounts.length})</span>`;
+    menu.appendChild(header);
+
+    const listWrap = document.createElement('div');
+    listWrap.className = 'vest-mobile-acct-list';
+
+    if (!accounts.length) {
+      const empty = document.createElement('div');
+      empty.className = 'vest-mobile-acct-empty';
+      empty.textContent = 'No accounts detected yet. Tap Refresh or Open Site Menu below.';
+      listWrap.appendChild(empty);
+    } else {
+      accounts.forEach(acc => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `vest-mobile-acct-item${acc.isActive ? ' is-active' : ''}`;
+        row.setAttribute('role', 'menuitem');
+        row.setAttribute('data-acct-key', acc.key || '');
+        row.innerHTML = `
+          <div class="vest-mobile-acct-item-main">
+            <span class="vest-mobile-acct-item-name">${escapeHtml(acc.name || acc.shortLabel)}</span>
+            ${acc.meta ? `<span class="vest-mobile-acct-item-meta">${escapeHtml(acc.meta)}</span>` : ''}
+          </div>
+          ${acc.isActive
+            ? '<span class="vest-mobile-acct-active-badge">✓ ACTIVE</span>'
+            : '<span class="vest-mobile-acct-switch-hint">Swap →</span>'}
+        `;
+        row.addEventListener('click', (ev) => {
+          if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          switchMobileVenueAccount(acc);
+        });
+        listWrap.appendChild(row);
+      });
+    }
+    menu.appendChild(listWrap);
+
+    const footer = document.createElement('div');
+    footer.className = 'vest-mobile-acct-footer';
+    const refreshBtn = document.createElement('button');
+    refreshBtn.type = 'button';
+    refreshBtn.className = 'vest-mobile-acct-footer-btn';
+    refreshBtn.id = 'vest-mobile-acct-refresh-btn';
+    refreshBtn.textContent = '↻ Refresh List';
+    refreshBtn.addEventListener('click', (ev) => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      openMobileDockAccountMenu(true);
+    });
+    footer.appendChild(refreshBtn);
+
+    if (activeInfo.hasTrigger) {
+      const nativeBtn = document.createElement('button');
+      nativeBtn.type = 'button';
+      nativeBtn.className = 'vest-mobile-acct-footer-btn';
+      nativeBtn.id = 'vest-mobile-acct-native-btn';
+      nativeBtn.textContent = 'Open Site Switcher';
+      nativeBtn.addEventListener('click', (ev) => {
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        closeMobileDockAccountMenu();
+        const trig = findMobileVenueAccountSwitcherTrigger();
+        if (trig) dispatchHypernovaClick(trig);
+      });
+      footer.appendChild(nativeBtn);
+    }
+    menu.appendChild(footer);
+
+    document.body.appendChild(menu);
+    mobileAcctMenuOpen = true;
+    if (btn && btn.classList) btn.classList.add('is-open');
+
+    mobileAcctMenuDismissHandler = (ev) => {
+      const target = ev && ev.target;
+      if (!target) return;
+      if (menu.contains && menu.contains(target)) return;
+      if (btn && btn.contains && btn.contains(target)) return;
+      closeMobileDockAccountMenu();
+    };
+    mobileAcctMenuKeyHandler = (ev) => {
+      if (ev && ev.key === 'Escape') closeMobileDockAccountMenu();
+    };
+    document.addEventListener('pointerdown', mobileAcctMenuDismissHandler, true);
+    document.addEventListener('keydown', mobileAcctMenuKeyHandler, true);
+    return menu;
+  }
+
+  async function openMobileDockAccountMenu(forceRefresh = false) {
+    if (typeof closeStudioDropdown === 'function') closeStudioDropdown();
+    const activeInfo = getMobileDockActiveAccountInfo();
+    let accounts = collectMobileDockAccountsList(activeInfo.firmId, activeInfo);
+
+    if ((forceRefresh || accounts.length < 2) && activeInfo.hasTrigger) {
+      const probeRes = await probeNativeAccountMenuForMobile(activeInfo.firmId, activeInfo.triggerEl);
+      if (probeRes.leftNativeOpen && accounts.length < 2) {
+        // Site opened a custom sheet/drawer we didn't scrape as flat menu items — let the user pick directly!
+        return;
+      }
+      accounts = collectMobileDockAccountsList(activeInfo.firmId, getMobileDockActiveAccountInfo());
+    }
+
+    renderMobileDockAccountMenu(activeInfo, accounts);
+  }
+
+  function toggleMobileDockAccountMenu() {
+    if (mobileAcctMenuOpen) {
+      closeMobileDockAccountMenu();
+    } else {
+      openMobileDockAccountMenu(false);
+    }
+  }
+
+  function syncMobileDockAccountSelector() {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    const dockId = typeof CORTEX_MOBILE_DOCK_ID !== 'undefined' ? CORTEX_MOBILE_DOCK_ID : 'vest-cortex-mobile-dock';
+    const dock = document.getElementById(dockId);
+    if (!dock || dock.isConnected === false) return;
+    const rightSlot = dock.querySelector ? dock.querySelector('.vest-mobile-dock-right') : null;
+    if (!rightSlot) return;
+
+    const activeInfo = getMobileDockActiveAccountInfo();
+    const knownAccounts = collectMobileDockAccountsList(activeInfo.firmId, activeInfo);
+    const shouldShow = Boolean(activeInfo.hasTrigger || knownAccounts.length > 0);
+    let btn = dock.querySelector(`#${CORTEX_MOBILE_ACCT_BTN_ID}`);
+
+    if (!shouldShow) {
+      if (btn && btn.remove) btn.remove();
+      if (dock.classList) dock.classList.remove('has-acct-switcher');
+      closeMobileDockAccountMenu();
+      return;
+    }
+
+    if (dock.classList) dock.classList.add('has-acct-switcher');
+
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = CORTEX_MOBILE_ACCT_BTN_ID;
+      btn.className = 'vest-mobile-dock-acct-btn';
+      btn.setAttribute('aria-haspopup', 'menu');
+      btn.setAttribute('aria-label', 'Switch trading account');
+      btn.innerHTML = `
+        <span class="vest-mobile-dock-acct-dot" aria-hidden="true"></span>
+        <span class="vest-mobile-dock-acct-label"></span>
+        <svg class="vest-mobile-dock-acct-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      `;
+      btn.addEventListener('click', (ev) => {
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        toggleMobileDockAccountMenu();
+      });
+      const anchorBefore =
+        rightSlot.querySelector('#vest-mobile-dock-sg-btn') ||
+        rightSlot.querySelector('#vest-mobile-dock-settings-btn');
+      if (anchorBefore && anchorBefore.parentElement === rightSlot) {
+        rightSlot.insertBefore(btn, anchorBefore);
+      } else {
+        rightSlot.appendChild(btn);
+      }
+    }
+
+    const labelEl = btn.querySelector ? btn.querySelector('.vest-mobile-dock-acct-label') : null;
+    const nextText = activeInfo.shortLabel || 'Account';
+    if (labelEl && labelEl.textContent !== nextText) {
+      labelEl.textContent = nextText;
+    }
+    const nextTitle = `Active Account: ${activeInfo.name || nextText} (${activeInfo.firmName}) — Tap to switch accounts`;
+    if (btn.title !== nextTitle) btn.title = nextTitle;
+    if (btn.classList) btn.classList.toggle('is-open', mobileAcctMenuOpen);
+  }
+  // === END CORTEX MOBILE TOP BAR QUICK ACCOUNT SELECTOR ===
 
   async function executeHypernovaReversePositionAction(payload) {
     const symbol = payload.symbol || '';
@@ -10837,6 +11528,9 @@
       if (dock && dock.isConnected) {
         dock.remove();
       }
+      if (typeof closeMobileDockAccountMenu === 'function') {
+        closeMobileDockAccountMenu();
+      }
       if (document.documentElement) {
         document.documentElement.classList.remove('vest-mobile-top-dock-active');
         document.documentElement.style.removeProperty('--vest-mobile-dock-height');
@@ -10882,6 +11576,9 @@
         settingsBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           closeStudioDropdown();
+          if (typeof closeMobileDockAccountMenu === 'function') {
+            closeMobileDockAccountMenu();
+          }
           if (typeof openStudioSettingsModal === 'function') {
             openStudioSettingsModal('about');
           }
@@ -10926,6 +11623,9 @@
 
     if (typeof syncMobileTopDockAccountMetrics === 'function') {
       syncMobileTopDockAccountMetrics();
+    }
+    if (typeof syncMobileDockAccountSelector === 'function') {
+      syncMobileDockAccountSelector();
     }
     if (typeof syncMobileDockSpikeGuardChip === 'function') {
       syncMobileDockSpikeGuardChip();
@@ -11762,6 +12462,9 @@
           return;
         }
         studioMenuOpen = !studioMenuOpen;
+        if (studioMenuOpen && typeof closeMobileDockAccountMenu === 'function') {
+          closeMobileDockAccountMenu();
+        }
         triggerBtn.classList.toggle('open', studioMenuOpen);
         if (studioMenuOpen) {
           if (typeof window.__vestEnsureUserscriptStyles__ === 'function') {
@@ -12086,6 +12789,8 @@
     draftSettings.positionHud = normalizePositionHudConfig(draftSettings.positionHud);
     draftSettings.failLines = normalizeFailLinesConfig(draftSettings.failLines);
     draftSettings.cortexIndicator = normalizeCortexIndicatorConfig(draftSettings.cortexIndicator);
+    draftSettings.orderBlocks = normalizeOrderBlocksConfig(draftSettings.orderBlocks);
+    draftSettings.marketStructure = normalizeMarketStructureConfig(draftSettings.marketStructure);
     draftSettings.diagnosticsBox = normalizeDiagnosticsBoxConfig(draftSettings.diagnosticsBox);
     draftSettings.accountsRiskBox = normalizeAccountsRiskBoxConfig(draftSettings.accountsRiskBox);
     draftSettings.perpFirms = normalizePerpFirmsConfig(draftSettings.perpFirms);
@@ -18094,14 +18799,21 @@
         });
 
         ['#vest-ms-master-enabled', '#vest-ms-show-bos', '#vest-ms-show-choch', '#vest-ms-extend-lines', '#vest-ms-break-mode', '#vest-ms-label-mode', '#vest-ms-line-style', '#vest-ms-bull-color', '#vest-ms-bear-color'].forEach(sel => {
-          overlay.querySelector(sel)?.addEventListener('change', () => {
+          overlay.querySelector(sel)?.addEventListener('change', (ev) => {
+            if ((sel === '#vest-ms-bull-color' || sel === '#vest-ms-bear-color') && ev.target && ev.target.nextElementSibling) {
+              ev.target.nextElementSibling.textContent = ev.target.value;
+            }
             syncCurrentPaneToDraft();
             broadcastLiveSessionDraft();
           });
         });
 
         ['#vest-ms-swing-lookback', '#vest-ms-max-lines'].forEach(sel => {
-          overlay.querySelector(sel)?.addEventListener('input', () => {
+          overlay.querySelector(sel)?.addEventListener('input', (ev) => {
+            const valEl = overlay.querySelector(`${sel}-value`);
+            if (valEl && ev.target) {
+              valEl.textContent = `${ev.target.value}${sel === '#vest-ms-swing-lookback' ? ' bars' : ' lines'}`;
+            }
             syncCurrentPaneToDraft();
             broadcastLiveSessionDraft();
           });
@@ -22272,6 +22984,12 @@ if (activeTab === 'diagnostics') {
   function scrapeAndSyncCurrentAccountSnapshot(forceRender = false) {
     if (!isTopWindow || !isExtensionValid()) return;
     scrapeOpenAccountDropdownIntoRegistry();
+    if (typeof scrapeNativeAccountMenuItems === 'function') {
+      scrapeNativeAccountMenuItems();
+    }
+    if (typeof syncMobileDockAccountSelector === 'function') {
+      syncMobileDockAccountSelector();
+    }
 
     const currentAcc = typeof readCurrentSelectedAccount === 'function' ? readCurrentSelectedAccount() : null;
     const canonicalName = currentAcc && currentAcc.name ? normalizeCanonicalAccountName(currentAcc.name) : null;
@@ -26490,6 +27208,9 @@ if (activeTab === 'diagnostics') {
       settings.vestLastActiveAccount = record;
       safeStorageSet({ settings });
       cortexDebugLog(`Tracked active account for ${currentFirm.name}: "${current.name}"`);
+      if (typeof syncMobileDockAccountSelector === 'function') {
+        syncMobileDockAccountSelector();
+      }
     }
   }
 
@@ -26667,6 +27388,8 @@ if (activeTab === 'diagnostics') {
         settings.candleOhlc = normalizeCandleOhlcConfig(settings.candleOhlc);
         settings.failLines = normalizeFailLinesConfig(settings.failLines);
         settings.cortexIndicator = normalizeCortexIndicatorConfig(settings.cortexIndicator);
+        settings.orderBlocks = normalizeOrderBlocksConfig(settings.orderBlocks);
+        settings.marketStructure = normalizeMarketStructureConfig(settings.marketStructure);
         settings.autoTrail = normalizeAutoTrailConfig(settings.autoTrail);
         settings.autoTrailRecords = normalizeAutoTrailRecords(settings.autoTrailRecords);
         settings.spikeGuard = normalizeSpikeGuardConfig(settings.spikeGuard);

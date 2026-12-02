@@ -758,6 +758,212 @@ function makeElement(tagName, opts = {}) {
     assert.strictEqual(cspScripts[1].src, 'blob:mock');
 
     console.log('✓ Safari Mobile userscript bundle, chrome.* shim, storage dedupe, news proxy & blob: iframe injector verified');
+
+    // =========================================================================
+    // 5. Mobile Top Bar Quick Account Selector (Hypernova / MFP / Vest)
+    // =========================================================================
+    {
+      const acctBlock = extractBlock(
+        isolatedSrc,
+        '// === CORTEX MOBILE TOP BAR QUICK ACCOUNT SELECTOR ===',
+        '// === END CORTEX MOBILE TOP BAR QUICK ACCOUNT SELECTOR ==='
+      );
+
+      const makeAcctNode = (tag, opts = {}) => {
+        const attrs = new Map(Object.entries(opts.attrs || {}));
+        const classSet = new Set(opts.classes || []);
+        const listeners = {};
+        const node = {
+          tagName: String(tag || 'DIV').toUpperCase(),
+          id: opts.id || '',
+          type: opts.type || '',
+          disabled: Boolean(opts.disabled),
+          innerText: opts.text || '',
+          textContent: opts.text || '',
+          title: '',
+          style: {},
+          children: [],
+          parentElement: null,
+          isConnected: opts.isConnected !== false,
+          classList: {
+            add: (...cs) => cs.forEach(c => classSet.add(c)),
+            remove: (...cs) => cs.forEach(c => classSet.delete(c)),
+            toggle: (c, f) => (f === undefined ? (classSet.has(c) ? classSet.delete(c) : classSet.add(c)) : (f ? classSet.add(c) : classSet.delete(c))),
+            contains: (c) => classSet.has(c)
+          },
+          setAttribute: (k, v) => attrs.set(k, String(v)),
+          getAttribute: (k) => attrs.has(k) ? attrs.get(k) : null,
+          getBoundingClientRect: () => opts.rect || { left: 10, top: 8, width: 80, height: 30, bottom: 38 },
+          appendChild: (c) => { node.children.push(c); c.parentElement = node; return c; },
+          insertBefore: (c, ref) => {
+            const idx = node.children.indexOf(ref);
+            if (idx === -1) node.children.push(c); else node.children.splice(idx, 0, c);
+            c.parentElement = node;
+            return c;
+          },
+          remove: () => {
+            if (node.parentElement) {
+              const i = node.parentElement.children.indexOf(node);
+              if (i >= 0) node.parentElement.children.splice(i, 1);
+            }
+            node.parentElement = null;
+            node.isConnected = false;
+          },
+          contains: (other) => {
+            let cur = other;
+            while (cur) { if (cur === node) return true; cur = cur.parentElement; }
+            return false;
+          },
+          closest: () => null,
+          addEventListener: (ev, fn) => { listeners[ev] = fn; },
+          dispatchEvent: () => true,
+          querySelector: (sel) => {
+            if (sel === '.vest-mobile-dock-acct-label') return node._labelSpan || null;
+            if (sel === '.vest-mobile-dock-right') return node._rightSlot || null;
+            const walk = (n) => {
+              for (const c of (n.children || [])) {
+                if (sel === `#${c.id}`) return c;
+                const deep = walk(c);
+                if (deep) return deep;
+              }
+              return null;
+            };
+            return walk(node);
+          },
+          querySelectorAll: () => node._menuItems || [],
+          set innerHTML(val) {
+            node._html = String(val || '');
+            if (node._html.includes('vest-mobile-dock-acct-label')) {
+              node._labelSpan = makeAcctNode('span', { classes: ['vest-mobile-dock-acct-label'] });
+            }
+          },
+          triggerClick: () => { if (listeners.click) listeners.click({ stopPropagation: () => {} }); }
+        };
+        return node;
+      };
+
+      const settingsGear = makeAcctNode('button', { id: 'vest-mobile-dock-settings-btn' });
+      const rightSlot = makeAcctNode('div', { classes: ['vest-mobile-dock-right'] });
+      rightSlot.appendChild(settingsGear);
+      const mockDock = makeAcctNode('div', { id: 'vest-cortex-mobile-dock', rect: { top: 0, bottom: 36, width: 390, height: 36 } });
+      mockDock._rightSlot = rightSlot;
+      mockDock.appendChild(rightSlot);
+
+      const mockBody = makeAcctNode('body');
+      mockBody.appendChild(mockDock);
+
+      const nativeTrigger = makeAcctNode('button', { text: 'A16 ▾', attrs: { 'data-testid': 'account-switcher-trigger' } });
+      const itemA16 = makeAcctNode('button', { text: 'A16\nActive Assessment · $5,003.68', attrs: { 'data-testid': 'account-item-a16', 'aria-selected': 'true' } });
+      const itemF1 = makeAcctNode('button', { text: 'F1\nFunded · $10,250.00', attrs: { 'data-testid': 'account-item-f1' } });
+      const dangerousLogout = makeAcctNode('button', { text: 'Disconnect Account', attrs: { 'data-testid': 'account-item-logout' } });
+      const dangerousBuy = makeAcctNode('button', { text: 'New Assessment $99', attrs: { 'role': 'menuitem' } });
+
+      let nativeMenuOpen = false;
+      let activeBadge = 'A16';
+      const clickedOrder = [];
+      const toasts = [];
+      const lsStore = {};
+
+      const docMock = {
+        body: mockBody,
+        createElement: (tag) => makeAcctNode(tag),
+        getElementById: (id) => {
+          if (id === 'vest-cortex-mobile-dock') return mockDock;
+          if (id === 'vest-mobile-dock-acct-btn') return rightSlot.children.find(c => c.id === 'vest-mobile-dock-acct-btn') || null;
+          if (id === 'vest-mobile-acct-menu') return mockBody.children.find(c => c.id === 'vest-mobile-acct-menu') || null;
+          return null;
+        },
+        querySelector: (sel) => {
+          if (sel.includes('account-switcher-trigger')) return nativeTrigger;
+          return null;
+        },
+        querySelectorAll: (sel) => {
+          if (sel.includes('account-switcher-trigger')) return [nativeTrigger];
+          if (sel.includes('account-item-')) return nativeMenuOpen ? [itemA16, itemF1, dangerousLogout, dangerousBuy] : [];
+          return [];
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: (ev) => {
+          if (ev && ev.key === 'Escape') nativeMenuOpen = false;
+          return true;
+        }
+      };
+
+      const acctCtx = {
+        Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Promise, console,
+        setTimeout: () => 0,
+        KeyboardEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+        CORTEX_MOBILE_DOCK_ID: 'vest-cortex-mobile-dock',
+        document: docMock,
+        window: {
+          localStorage: {
+            getItem: (k) => (k in lsStore ? lsStore[k] : null),
+            setItem: (k, v) => { lsStore[k] = String(v); }
+          }
+        },
+        escapeHtml: (s) => String(s || ''),
+        getActivePerpFirm: () => ({ id: 'hypernova', name: 'Hypernova' }),
+        getChartVisualsHostFirmId: () => 'hypernova',
+        getAutoTrailHostFirmId: () => 'hypernova',
+        readActiveHypernovaAccountBadgeKey: () => activeBadge,
+        getMergedAccountSnapshotsList: () => [],
+        closeStudioDropdown: () => {},
+        dispatchHypernovaClick: (el) => {
+          clickedOrder.push(el.getAttribute('data-testid') || el.innerText);
+          if (el === nativeTrigger) nativeMenuOpen = !nativeMenuOpen;
+          if (el === itemF1) { activeBadge = 'F1'; nativeMenuOpen = false; }
+        },
+        waitForHypernovaCondition: async (fn) => fn(),
+        showToast: (m) => toasts.push(m),
+        syncMobileTopDockAccountMetrics: () => {},
+        syncHypernovaPositionsToMainWorld: () => {},
+        applyHypernovaWorkspacePanelsLayout: () => {}
+      };
+
+      vm.runInNewContext(
+        `${acctBlock}
+         this.formatMobileCompactAccountLabel = formatMobileCompactAccountLabel;
+         this.scrapeNativeAccountMenuItems = scrapeNativeAccountMenuItems;
+         this.syncMobileDockAccountSelector = syncMobileDockAccountSelector;
+         this.openMobileDockAccountMenu = openMobileDockAccountMenu;
+         this.switchMobileVenueAccount = switchMobileVenueAccount;`,
+        acctCtx
+      );
+
+      assert.strictEqual(acctCtx.formatMobileCompactAccountLabel('A16 · Active Assessment'), 'A16');
+      assert.strictEqual(acctCtx.formatMobileCompactAccountLabel('Account 108'), 'Acc 108');
+
+      // Mount pill in mobile dock before settings gear
+      acctCtx.syncMobileDockAccountSelector();
+      const acctBtn = rightSlot.children.find(c => c.id === 'vest-mobile-dock-acct-btn');
+      assert.ok(acctBtn, 'Mobile dock must mount #vest-mobile-dock-acct-btn');
+      assert.strictEqual(rightSlot.children[0].id, 'vest-mobile-dock-acct-btn', 'Account pill must insert before settings gear');
+      assert.strictEqual(acctBtn._labelSpan.textContent, 'A16');
+      assert.strictEqual(mockDock.classList.contains('has-acct-switcher'), true);
+
+      // Opening menu probes native switcher, filters out Disconnect/Buy, closes native popover, and renders Cortex menu
+      await acctCtx.openMobileDockAccountMenu(false);
+      assert.strictEqual(nativeMenuOpen, false, 'Native popover must dismiss cleanly after probing');
+      const menuEl = mockBody.children.find(c => c.id === 'vest-mobile-acct-menu');
+      assert.ok(menuEl, 'Cortex mobile account menu must render');
+      const listEl = menuEl.children[1];
+      assert.strictEqual(listEl.children.length, 2, 'Must list only safe A16 and F1 accounts (filtering out Disconnect & New Assessment)');
+
+      // Tap F1 row -> opens native switcher and clicks exact account-item-f1!
+      const f1Row = listEl.children.find(r => r.getAttribute('data-acct-key') === 'account-item-f1');
+      assert.ok(f1Row, 'F1 row must be present in menu');
+      await acctCtx.switchMobileVenueAccount({ key: 'account-item-f1', id: 'account-item-f1', testId: 'account-item-f1', badge: 'F1', name: 'F1 · Funded', shortLabel: 'F1', isActive: false });
+      assert.ok(clickedOrder.includes('account-item-f1'), 'Switching must click exact safe target account item');
+      assert.strictEqual(activeBadge, 'F1');
+      acctCtx.syncMobileDockAccountSelector();
+      assert.strictEqual(acctBtn._labelSpan.textContent, 'F1', 'Mobile Cortex bar pill must update immediately to F1');
+      assert.ok(toasts.some(t => t.includes('Switched account → F1')), 'Must show swap confirmation toast');
+
+      assert.ok(cssSrc.includes('.vest-mobile-dock-acct-btn') && cssSrc.includes('#vest-mobile-acct-menu'), 'CSS must style mobile account selector pill and dropdown menu');
+      console.log('✓ Mobile Cortex Bar Quick Account Selector (probe, dangerous-action filter, 1-tap swap & pill sync) verified');
+    }
+
     console.log('ALL MOBILE USERSCRIPT & TOP DOCK TESTS PASSED');
   })().catch((err) => {
     console.error(err);
