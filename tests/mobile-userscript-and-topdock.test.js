@@ -1082,6 +1082,420 @@ function makeElement(tagName, opts = {}) {
         assert.strictEqual(vestPill._labelSpan.textContent, 'Acc 108', 'Pill must update immediately to Acc 108');
         console.log('✓ Vest 2.0 (next.vestmarkets.com) mobile account naming, deduplication, ghost filtering & non-bouncing Radix swap verified');
       }
+
+      // 5C. Bundle-matched Vest 2.0 Mobile Vaul Drawer (`#mobile-account-selector`):
+      // ALL 3 accounts share identical `data-testid="account-item-eval"`, 350+ char cards containing "Close"/"Drawdown",
+      // inert outer <div> wrapper, and inner `<a href="/portfolio">` whose default navigation must be prevented while switching!
+      {
+        const mRight = makeAcctNode('div', { classes: ['vest-mobile-dock-right'] });
+        mRight.appendChild(makeAcctNode('button', { id: 'vest-mobile-dock-settings-btn' }));
+        const mDock = makeAcctNode('div', { id: 'vest-cortex-mobile-dock', rect: { top: 0, bottom: 36, width: 390, height: 36 } });
+        mDock._rightSlot = mRight;
+        mDock.appendChild(mRight);
+        const mBody = makeAcctNode('body');
+        mBody.appendChild(mDock);
+
+        let drawerOpen = false;
+        let curActive = '110Account 110Instant';
+        let navigatedToPortfolio = false;
+        let switchedToId = null;
+
+        const drawerTrigger = makeAcctNode('button', {
+          text: curActive,
+          attrs: { 'data-testid': 'account-selector-trigger', 'data-slot': 'drawer-trigger' }
+        });
+        drawerTrigger.click = () => { drawerOpen = !drawerOpen; };
+
+        const makeVestMobileCard = (num, uuid) => {
+          const longCardText = `Account ${num}\nINSTANT\nOPEN · Vest Capital Instant\nBalance $500.00 · Unrealized PnL +$12.34 · Max Daily Loss $50.00 · Max Drawdown $100.00 · Profit Target $550.00 · Positions 1 · Close Positions Available · Withdraw Eligible After Target Reached · Sparkline History 1d 7d 30d Extra Padding To Exceed 220 Chars Easily`;
+          const copyBtn = makeAcctNode('button', { text: '', attrs: { text: uuid }, rect: { width: 16, height: 16 } });
+          const innerLink = makeAcctNode('a', { text: longCardText, attrs: { href: '/portfolio' }, rect: { width: 340, height: 120 } });
+          const clickListeners = [];
+          innerLink.addEventListener = (ev, fn) => { if (ev === 'click') clickListeners.push(fn); };
+          innerLink.click = () => {
+            let defaultPrevented = false;
+            const syntheticEv = { preventDefault: () => { defaultPrevented = true; }, stopPropagation: () => {} };
+            clickListeners.splice(0).forEach(fn => fn(syntheticEv));
+            // React onClick runs Do(uuid) + closeDrawer()
+            switchedToId = uuid;
+            curActive = `${num}Account ${num}Instant`;
+            drawerTrigger.innerText = curActive;
+            drawerTrigger.textContent = curActive;
+            drawerOpen = false;
+            // React Router Link only navigates if !event.defaultPrevented!
+            if (!defaultPrevented) navigatedToPortfolio = true;
+          };
+          innerLink.appendChild(copyBtn);
+
+          // Inert outer <div data-testid="account-item-eval"> — has ZERO onClick handler, matching real Vest 2.0 fSt!
+          const outerWrap = makeAcctNode('div', {
+            text: longCardText,
+            attrs: { 'data-testid': 'account-item-eval' },
+            rect: { width: 350, height: 130 }
+          });
+          outerWrap.appendChild(innerLink);
+          outerWrap.closest = (sel) => (sel.includes('mobile-account-selector') ? { id: 'mobile-account-selector' } : null);
+          outerWrap.querySelector = (sel) => {
+            if (sel === '[text]') return copyBtn;
+            if (sel.includes('a')) return innerLink;
+            return null;
+          };
+          outerWrap.querySelectorAll = (sel) => (sel.includes('a') ? [innerLink] : []);
+          outerWrap.click = () => { throw new Error('Must NOT click inert outer <div data-testid="account-item-eval"> — must click inner <a>!'); };
+          return outerWrap;
+        };
+
+        const card108 = makeVestMobileCard(108, 'uuid-108-aaaa');
+        const card110 = makeVestMobileCard(110, 'uuid-110-bbbb');
+        const card111 = makeVestMobileCard(111, 'uuid-111-cccc');
+
+        const mDoc = {
+          body: mBody,
+          createElement: (tag) => makeAcctNode(tag),
+          getElementById: (id) => {
+            if (id === 'vest-cortex-mobile-dock') return mDock;
+            if (id === 'vest-mobile-dock-acct-btn') return mRight.children.find(c => c.id === 'vest-mobile-dock-acct-btn') || null;
+            if (id === 'vest-mobile-acct-menu') return mBody.children.find(c => c.id === 'vest-mobile-acct-menu') || null;
+            return null;
+          },
+          querySelector: (sel) => (sel.includes('account-selector-trigger') ? drawerTrigger : null),
+          querySelectorAll: (sel) => {
+            if (sel.includes('account-selector-trigger')) return [drawerTrigger];
+            if (sel.includes('account-item-')) return drawerOpen ? [card108, card110, card111] : [];
+            return [];
+          },
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: (ev) => { if (ev && ev.key === 'Escape') drawerOpen = false; return true; }
+        };
+
+        const mLs = {};
+        const mCtx = {
+          Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Promise, console,
+          setTimeout: (fn, ms) => (ms <= 100 ? (fn(), 0) : 0),
+          clearTimeout: () => {},
+          KeyboardEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+          PointerEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+          CORTEX_MOBILE_DOCK_ID: 'vest-cortex-mobile-dock',
+          document: mDoc,
+          window: { localStorage: { getItem: (k) => (k in mLs ? mLs[k] : null), setItem: (k, v) => { mLs[k] = String(v); } } },
+          escapeHtml: (s) => String(s || ''),
+          getActivePerpFirm: () => ({ id: 'vest', name: 'Vest Markets' }),
+          getChartVisualsHostFirmId: () => 'vest',
+          getAutoTrailHostFirmId: () => 'vest',
+          readCurrentSelectedAccount: () => ({ name: curActive, id: curActive }),
+          getMergedAccountSnapshotsList: () => [],
+          closeStudioDropdown: () => {},
+          dispatchHypernovaClick: (el) => { if (el.click) el.click(); },
+          waitForHypernovaCondition: async (fn) => fn(),
+          showToast: () => {},
+          syncMobileTopDockAccountMetrics: () => {},
+          syncHypernovaPositionsToMainWorld: () => {},
+          applyHypernovaWorkspacePanelsLayout: () => {}
+        };
+        vm.runInNewContext(
+          `${acctBlock}
+           this.openMobileDockAccountMenu = openMobileDockAccountMenu;
+           this.switchMobileVenueAccount = switchMobileVenueAccount;
+           this.syncMobileDockAccountSelector = syncMobileDockAccountSelector;`,
+          mCtx
+        );
+
+        await mCtx.openMobileDockAccountMenu(false);
+        const mMenu = mBody.children.find(c => c.id === 'vest-mobile-acct-menu');
+        const mRows = mMenu.children[1].children;
+        assert.strictEqual(mRows.length, 3, 'All 3 long-text Vest mobile cards sharing account-item-eval must be discovered');
+
+        // Switch from Account 110 -> Account 111 (3rd card with identical data-testid="account-item-eval"!)
+        const ok111 = await mCtx.switchMobileVenueAccount({
+          key: 'uuid-111-cccc', id: 'uuid-111-cccc', normKey: 'account111', testId: 'account-item-eval',
+          name: 'Account 111', shortLabel: 'Acc 111', isActive: false
+        });
+        assert.strictEqual(ok111, true, 'Switching to Account 111 via mobile Vaul drawer must succeed');
+        assert.strictEqual(switchedToId, 'uuid-111-cccc', 'Must switch to EXACT Account 111 UUID (never collide with Account 108 on account-item-eval!)');
+        assert.strictEqual(navigatedToPortfolio, false, 'Must prevent /portfolio navigation so user stays on live Trade chart');
+        console.log('✓ Vest 2.0 mobile Vaul Drawer (shared account-item-eval, 350-char cards, inner <a> click & /portfolio nav guard) verified');
+      }
+
+      // 5D. Bundle-matched Vest 2.0 Radix DropdownMenuTrigger (`data-slot="dropdown-menu-trigger"`):
+      // Trigger IGNORES .click() and ONLY opens on pointerdown(button=0, ctrlKey=false) — verify immediate open & switch!
+      {
+        const rRight = makeAcctNode('div', { classes: ['vest-mobile-dock-right'] });
+        rRight.appendChild(makeAcctNode('button', { id: 'vest-mobile-dock-settings-btn' }));
+        const rDock = makeAcctNode('div', { id: 'vest-cortex-mobile-dock', rect: { top: 0, bottom: 36, width: 390, height: 36 } });
+        rDock._rightSlot = rRight;
+        rDock.appendChild(rRight);
+        const rBody = makeAcctNode('body');
+        rBody.appendChild(rDock);
+
+        let radixOpen = false;
+        let radixActive = '110Account 110Instant';
+        let radixSwitched = null;
+        let radixClickIgnoredCount = 0;
+
+        const radixTrigger = makeAcctNode('button', {
+          text: radixActive,
+          attrs: { 'data-testid': 'account-selector-trigger', 'data-slot': 'dropdown-menu-trigger', 'aria-haspopup': 'menu' }
+        });
+        // Real Radix DropdownMenuTrigger ignores .click() and opens ONLY on pointerdown!
+        radixTrigger.click = () => { radixClickIgnoredCount++; };
+        radixTrigger.dispatchEvent = (ev) => {
+          if (ev && ev.type === 'pointerdown' && ev.button === 0 && !ev.ctrlKey) radixOpen = !radixOpen;
+          return true;
+        };
+
+        const makeRadixItem = (num, uuid) => {
+          const copyBtn = makeAcctNode('button', { text: '', attrs: { text: uuid }, rect: { width: 16, height: 16 } });
+          const item = makeAcctNode('div', {
+            text: `Account ${num}\nINSTANT\nOPEN · Vest Capital Instant`,
+            attrs: { 'data-testid': 'account-item-eval', 'role': 'menuitem', 'data-slot': 'dropdown-menu-item' },
+            rect: { width: 320, height: 52 }
+          });
+          item.querySelector = (sel) => (sel === '[text]' ? copyBtn : null);
+          item.click = () => {
+            radixSwitched = uuid;
+            radixActive = `${num}Account ${num}Instant`;
+            radixTrigger.innerText = radixActive;
+            radixOpen = false;
+          };
+          return item;
+        };
+        const ri108 = makeRadixItem(108, 'uuid-r-108');
+        const ri110 = makeRadixItem(110, 'uuid-r-110');
+        const ri111 = makeRadixItem(111, 'uuid-r-111');
+
+        const rDoc = {
+          body: rBody,
+          createElement: (tag) => makeAcctNode(tag),
+          getElementById: (id) => (id === 'vest-cortex-mobile-dock' ? rDock : null),
+          querySelector: (sel) => (sel.includes('account-selector-trigger') ? radixTrigger : null),
+          querySelectorAll: (sel) => {
+            if (sel.includes('account-selector-trigger')) return [radixTrigger];
+            if (sel.includes('account-item-')) return radixOpen ? [ri108, ri110, ri111] : [];
+            return [];
+          },
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: (ev) => { if (ev && ev.key === 'Escape') radixOpen = false; return true; }
+        };
+
+        const rLs = {};
+        const rCtx = {
+          Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Promise, console,
+          setTimeout: (fn, ms) => (ms <= 100 ? (fn(), 0) : 0),
+          clearTimeout: () => {},
+          KeyboardEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+          PointerEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+          CORTEX_MOBILE_DOCK_ID: 'vest-cortex-mobile-dock',
+          document: rDoc,
+          window: { localStorage: { getItem: (k) => (k in rLs ? rLs[k] : null), setItem: (k, v) => { rLs[k] = String(v); } } },
+          escapeHtml: (s) => String(s || ''),
+          getActivePerpFirm: () => ({ id: 'vest', name: 'Vest Markets' }),
+          getChartVisualsHostFirmId: () => 'vest',
+          getAutoTrailHostFirmId: () => 'vest',
+          readCurrentSelectedAccount: () => ({ name: radixActive, id: radixActive }),
+          getMergedAccountSnapshotsList: () => [],
+          closeStudioDropdown: () => {},
+          dispatchHypernovaClick: () => {},
+          waitForHypernovaCondition: async (fn) => fn(),
+          showToast: () => {},
+          syncMobileTopDockAccountMetrics: () => {},
+          syncHypernovaPositionsToMainWorld: () => {},
+          applyHypernovaWorkspacePanelsLayout: () => {}
+        };
+        vm.runInNewContext(
+          `${acctBlock}
+           this.switchMobileVenueAccount = switchMobileVenueAccount;`,
+          rCtx
+        );
+
+        const okR = await rCtx.switchMobileVenueAccount({
+          key: 'uuid-r-111', id: 'uuid-r-111', normKey: 'account111', testId: 'account-item-eval',
+          name: 'Account 111', shortLabel: 'Acc 111', isActive: false
+        });
+        assert.strictEqual(okR, true, 'Radix DropdownMenuTrigger switch must succeed');
+        assert.strictEqual(radixClickIgnoredCount, 0, 'Must choose pointerdown FIRST for data-slot="dropdown-menu-trigger" (0 wasted .click())');
+        assert.strictEqual(radixSwitched, 'uuid-r-111', 'Must click exact Account 111 row');
+        console.log('✓ Vest 2.0 Radix DropdownMenuTrigger pointerdown-first open & exact UUID switch verified');
+      }
+
+      // 5E. Main-World React Fiber Live Account Discovery & Instant In-Place Switch (Vest 2.0 + Hypernova CO/bO/vO)
+      {
+        const mainSrc = fs.readFileSync(path.join(rootDir, 'content', 'content-main.js'), 'utf8');
+        const fiberBlock = extractBlock(
+          mainSrc,
+          '// === MAIN-WORLD REACT FIBER LIVE ACCOUNT DISCOVERY & INSTANT SWITCHER ===',
+          '// === END MAIN-WORLD REACT FIBER LIVE ACCOUNT DISCOVERY & INSTANT SWITCHER ==='
+        );
+
+        let vestZustandActive = 'uuid-110';
+        let hnSelected = 'hn-a16';
+        const emitted = [];
+
+        const vestTriggerEl = {
+          __reactFiber$mock: {
+            memoizedState: {
+              // dI() useMemo tuple: [computedObject, deps]
+              memoizedState: [{
+                evalAccounts: [
+                  { id: 'uuid-108', capitalAccount: { name: 'Account 108', stage: 'instant', status: 'open' } },
+                  { id: 'uuid-110', capitalAccount: { name: 'Account 110', stage: 'instant', status: 'open' } },
+                  { id: 'uuid-111', capitalAccount: { name: 'Account 111', stage: 'instant', status: 'open' } }
+                ],
+                fundedAccounts: [],
+                mainAccount: null
+              }, []],
+              next: {
+                memoizedState: {
+                  activeAccountId: 'uuid-110',
+                  setActiveAccountId: (id) => { vestZustandActive = id; }
+                },
+                next: null
+              }
+            },
+            return: null
+          }
+        };
+
+        const hnTriggerEl = {
+          __reactFiber$mock: {
+            memoizedProps: {
+              triggerLabel: 'A16',
+              children: [
+                { props: { account: { tradingAccountId: 'hn-a16' }, label: 'A16', planLabel: '$5K', isSelected: true, onSelect: () => { hnSelected = 'hn-a16'; } } },
+                { props: { account: { tradingAccountId: 'hn-f1' }, label: 'F1', planLabel: '$10K', isSelected: false, onSelect: () => { hnSelected = 'hn-f1'; } } }
+              ]
+            },
+            return: null
+          }
+        };
+
+        const runFiberTest = (triggerSelector, triggerEl) => {
+          const fCtx = {
+            Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON,
+            window: {},
+            document: {
+              querySelector: (sel) => (sel === triggerSelector ? triggerEl : null),
+              querySelectorAll: (sel) => (sel === triggerSelector ? [triggerEl] : [])
+            },
+            postToIsolated: (m) => emitted.push(m)
+          };
+          fCtx.window.top = fCtx.window;
+          vm.runInNewContext(
+            `${fiberBlock}
+             this.scanVenueSwitcherAccountsFromFiber = scanVenueSwitcherAccountsFromFiber;
+             this.executeMainWorldAccountSwitch = executeMainWorldAccountSwitch;`,
+            fCtx
+          );
+          return fCtx;
+        };
+
+        const vestFiberCtx = runFiberTest('[data-testid="account-selector-trigger"]', vestTriggerEl);
+        const vDisc = vestFiberCtx.scanVenueSwitcherAccountsFromFiber(true);
+        assert.strictEqual(vDisc.accounts.length, 3, 'Vest Fiber scan must passively discover all 3 accounts without opening drawer');
+        const vSw = vestFiberCtx.executeMainWorldAccountSwitch({ id: 'uuid-111', normKey: 'account111', name: 'Account 111' });
+        assert.strictEqual(vSw.ok, true);
+        assert.strictEqual(vestZustandActive, 'uuid-111', 'Vest Fiber switcher must invoke setActiveAccountId directly');
+
+        const hnFiberCtx = runFiberTest('[data-testid="account-switcher-trigger"]', hnTriggerEl);
+        const hDisc = hnFiberCtx.scanVenueSwitcherAccountsFromFiber(true);
+        assert.strictEqual(hDisc.accounts.length, 2, 'Hypernova Fiber scan must passively discover A16 & F1 without opening popover');
+        const hSw = hnFiberCtx.executeMainWorldAccountSwitch({ id: 'hn-f1', badge: 'F1', normKey: 'f1' });
+        assert.strictEqual(hSw.ok, true);
+        assert.strictEqual(hnSelected, 'hn-f1', 'Hypernova Fiber switcher must invoke vO onSelect directly');
+
+        // Real Vest 2.0 selector-only dI() (no setActiveAccountId on hooks, mainAccount present, [text] UUID active mark,
+        // downward #root.__reactContainer$ fallback, AND mounted <a href="/portfolio"> vs <div role="menuitem"> defaultPrevented!)
+        let mobileCardSwitched = null;
+        let mobileCardDefaultPrevented = null;
+        let radixMenuSwitched = null;
+        let radixMenuDefaultPrevented = null;
+        const rootContainerEl = {
+          __reactContainer$mock: {
+            current: {
+              child: {
+                memoizedState: {
+                  memoizedState: [{
+                    evalAccounts: [
+                      { id: 'uuid-108', capitalAccount: { name: 'Account 108', stage: 'instant', status: 'open' } },
+                      { id: 'uuid-110', capitalAccount: { name: 'Account 110', stage: 'instant', status: 'open' } }
+                    ],
+                    fundedAccounts: [],
+                    mainAccount: { id: 'uuid-primary', capitalAccount: null }
+                  }, []],
+                  next: null
+                }
+              }
+            }
+          }
+        };
+        const trigWithCopy = {
+          querySelector: (s) => (s === '[text]' ? { getAttribute: (a) => (a === 'text' ? 'uuid-110' : null) } : null)
+        };
+        const mobileLinkNode = {
+          tagName: 'A',
+          getAttribute: (a) => (a === 'href' ? '/portfolio' : null),
+          __reactProps$mock: {
+            onClick: (ev) => {
+              mobileCardSwitched = 'uuid-108';
+              mobileCardDefaultPrevented = Boolean(ev && ev.defaultPrevented);
+            }
+          }
+        };
+        const mobileCardWrap = {
+          tagName: 'DIV',
+          innerText: 'Account 108 INSTANT',
+          getAttribute: (a) => (a === 'data-testid' ? 'account-item-eval' : null),
+          querySelector: (s) => (s === '[text]' ? { getAttribute: () => 'uuid-108' } : mobileLinkNode)
+        };
+        const radixItemWrap = {
+          tagName: 'DIV',
+          innerText: 'Account 110 INSTANT',
+          getAttribute: (a) => (a === 'role' ? 'menuitem' : (a === 'data-testid' ? 'account-item-eval' : null)),
+          querySelector: (s) => (s === '[text]' ? { getAttribute: () => 'uuid-110' } : null),
+          __reactProps$mock: {
+            onClick: (ev) => {
+              radixMenuSwitched = 'uuid-110';
+              radixMenuDefaultPrevented = Boolean(ev && ev.defaultPrevented);
+            }
+          }
+        };
+        const realVestCtx = {
+          Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON,
+          window: {},
+          document: {
+            querySelector: (sel) => (sel === '[data-testid="account-selector-trigger"]' ? trigWithCopy : null),
+            querySelectorAll: (sel) => {
+              if (sel === '#root' || sel === 'header, nav, #root, #__next') return [rootContainerEl];
+              if (sel === '[data-testid^="account-item-"]') return [mobileCardWrap, radixItemWrap];
+              return [];
+            }
+          },
+          postToIsolated: (m) => emitted.push(m)
+        };
+        realVestCtx.window.top = realVestCtx.window;
+        vm.runInNewContext(
+          `${fiberBlock}
+           this.scanVenueSwitcherAccountsFromFiber = scanVenueSwitcherAccountsFromFiber;
+           this.executeMainWorldAccountSwitch = executeMainWorldAccountSwitch;`,
+          realVestCtx
+        );
+        const rvDisc = realVestCtx.scanVenueSwitcherAccountsFromFiber(true);
+        assert.strictEqual(rvDisc.accounts.length, 3, 'Must discover evalAccounts + mainAccount ("Primary Account") via #root.__reactContainer$ BFS');
+        assert.ok(rvDisc.accounts.some(a => a.id === 'uuid-primary' && a.name === 'Primary Account'), 'mainAccount must resolve to "Primary Account"');
+        assert.ok(rvDisc.accounts.some(a => a.id === 'uuid-110' && a.isActive === true), 'Active UUID from trigger [text] must mark Account 110 active');
+
+        const mSw = realVestCtx.executeMainWorldAccountSwitch({ id: 'uuid-108', normKey: 'account108', name: 'Account 108' });
+        assert.strictEqual(mSw.ok, true);
+        assert.strictEqual(mobileCardSwitched, 'uuid-108');
+        assert.strictEqual(mobileCardDefaultPrevented, true, 'Mounted <a href="/portfolio"> reactProps.onClick MUST pass defaultPrevented=true to stay on Trade chart');
+
+        const rSw = realVestCtx.executeMainWorldAccountSwitch({ id: 'uuid-110', normKey: 'account110', name: 'Account 110' });
+        assert.strictEqual(rSw.ok, true);
+        assert.strictEqual(radixMenuSwitched, 'uuid-110');
+        assert.strictEqual(radixMenuDefaultPrevented, false, 'Mounted Radix [role="menuitem"] reactProps.onClick MUST keep defaultPrevented=false so Radix closes menu');
+        console.log('✓ Main-World React Fiber passive discovery & instant in-place switch (Vest 2.0 + Hypernova) verified');
+      }
     }
 
     console.log('ALL MOBILE USERSCRIPT & TOP DOCK TESTS PASSED');

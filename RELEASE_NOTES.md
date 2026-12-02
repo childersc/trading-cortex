@@ -1,3 +1,10 @@
+Trading Cortex v1.1.190 — Fixed Mobile & Desktop Account Switching End-to-End (Vest 2.0 React Fiber + Vaul Drawer / Radix Fixes & Hypernova)
+
+- **Fixed Account Discovery & 1-Tap Switching on Vest 2.0 & Hypernova (`v1.1.190`)**: Resolved all four root causes verified against Vest 2.0's live production bundle (`next.vestmarkets.com`) and Hypernova (`app.hypernova.xyz`):
+  1. Added **Main-World React Fiber passive discovery & instant switching** so every active account (`Account 108`, `Account 110`, `Account 111`, `Funded`, `Primary Account`, Hypernova `A16`/`F1`, etc.) loads immediately in the Cortex Top Bar switcher with exact UUIDs and zero drawer flash.
+  2. Fixed Vest 2.0's **mobile Vaul Drawer (`#mobile-account-selector`)** where full account cards (250–450 chars with stats) were previously discarded as too long, all evaluation accounts shared the identical `data-testid="account-item-eval"`, and the outer wrapper `<div>` was inert while the real switch handler lived on the inner `<a href="/portfolio">` (now clicked with navigation prevented so you stay right on your live Trade chart!).
+  3. Fixed Vest 2.0's **Radix `DropdownMenuTrigger`** to open via `pointerdown` / `ArrowDown` first (instead of ignored `.click()` calls).
+
 Trading Cortex v1.1.189 — Fixed Mobile Account Selector Names, Duplicates & Switching (Vest 2.0 / Hypernova / MFP)
 
 - **Fixed Mobile Account Selector (`v1.1.189`)**: Fixed garbled Vest 2.0 concatenated names (e.g. `110Account 110Instant` → clean **`Acc 110`** / **`Account 110`**), eliminated duplicate active rows and stale closed ghost accounts, and fixed Radix/iOS Safari toggle-bounce & outside-dismiss timing so tapping any account in the Cortex Mobile Top Bar switcher swaps cleanly on the first tap.

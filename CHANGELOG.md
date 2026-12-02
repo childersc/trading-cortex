@@ -1,6 +1,23 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.189`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.190`) are documented in this file.
+
+---
+
+## [v1.1.190] — 2026-12-02
+
+### 🔧 Fixed Mobile & Desktop Account Switching End-to-End (Vest 2.0 `next.vestmarkets.com` & Hypernova Live Bundle Fixes)
+- **Root-Cause Fixes Verified Against Live Production Bundles (`index-BQekG2V7.js` & `app-CuScjQCQ.js`)**:
+  - **Tier 1 — Main-World React Fiber Live Account Discovery & Instant In-Place Switcher (`content/content-main.js`)**:
+    - Added `scanVenueSwitcherAccountsFromFiber()` & `executeMainWorldAccountSwitch()` (with `VEST_TV_SCAN_LIVE_ACCOUNTS_MAIN` / `VEST_TV_SWITCH_ACCOUNT_MAIN` messaging) that passively reads live accounts directly from Vest 2.0's `dI()` `useMemo` hooks (`activeAccounts`, `fundedAccounts`, `evalAccounts`, `mainAccount`, custom `namesByAccount`, and `#root.__reactContainer$` BFS fallback) and Hypernova's `CO()`/`<bO>`/`<vO>` React fibers — discovering every active account cleanly with zero drawer flash!
+    - Supports instant in-place switching via Hypernova's `<vO>` `onSelect()` / `setSelectedAccount()`, Vest 2.0's mounted `[data-testid^="account-item-"]` inner `<a>`/`[role="menuitem"]` `__reactProps$.onClick` (passing `defaultPrevented: true` on `<a href="/portfolio">` so React Router runs `Do(id)` + closes the drawer without navigating away from the live Trade chart, while keeping `defaultPrevented: false` on Radix `menuitem` so Radix closes cleanly), and Vest's Zustand `setActiveAccountId()`.
+  - **Tier 2 — Fixed Isolated-World DOM Fallback (`content/content-isolated.js`)**:
+    - **Fixed Shared Category `data-testid="account-item-eval"` Collision**: Vest 2.0 assigns the category (`account-item-eval`, `account-item-funded`, `account-item-default`) rather than a unique account ID; Cortex now ignores generic category testIds via `GENERIC_ACCOUNT_TESTID_RE` and keys/matches accounts by exact UUID from `<Ar text={id} />` (`[text]`) + canonical `normKey`.
+    - **Fixed Mobile Vaul Drawer (`#mobile-account-selector`) 250–450 Char Cards & Inert Outer `<div>`**: Increased card text limit to `1500` chars for explicit `account-item-*` / `#mobile-account-selector` cards, scoped dangerous-action checks on cards to heading+testId only (so words like `"Close"` or `"Drawdown"` inside card stats never discard real accounts!), resolved clickable target to the inner `<a href="/portfolio">` (`resolveClickableAccountRowElement()`), and attached a one-shot `ev.preventDefault()` guard so switching never navigates away from the Trade chart.
+    - **Fixed Radix `DropdownMenuTrigger` (`data-slot="dropdown-menu-trigger"`)**: Opens Radix dropdown triggers via `pointerdown(button: 0, ctrlKey: false, pointerType: 'mouse')` first (falling back to `ArrowDown` keydown then `.click()`), while opening Vaul Drawer triggers (`data-slot="drawer-trigger"`) via `.click()` first.
+    - Upgraded mobile account cache to `cortex:mobile-dock-accounts:v3` to flush stale `v2` entries automatically.
+- **Bundle-Matched Integration Tests (`tests/mobile-userscript-and-topdock.test.js`)**:
+  - Added Sections **5C** (Vest 2.0 mobile Vaul Drawer `#mobile-account-selector` with shared `account-item-eval`, 350-char cards, inert outer `<div>`, inner `<a href="/portfolio">` click & navigation prevention), **5D** (Vest 2.0 Radix `DropdownMenuTrigger` ignoring `.click()` and opening strictly on `pointerdown`), and **5E** (Main-World React Fiber passive discovery, `mainAccount` / `#root.__reactContainer$` BFS, `<a href="/portfolio">` vs Radix `menuitem` `defaultPrevented` handling, and direct switching for Vest 2.0 & Hypernova).
 
 ---
 

@@ -5300,6 +5300,22 @@
         }
         break;
       }
+      case 'VEST_TV_SCAN_LIVE_ACCOUNTS_MAIN': {
+        if (window.top === window && typeof scanVenueSwitcherAccountsFromFiber === 'function') {
+          scanVenueSwitcherAccountsFromFiber(true);
+        }
+        break;
+      }
+      case 'VEST_TV_SWITCH_ACCOUNT_MAIN': {
+        if (window.top === window && typeof executeMainWorldAccountSwitch === 'function') {
+          const res = executeMainWorldAccountSwitch(payload || {});
+          postToIsolated({
+            type: 'VEST_TV_SWITCH_ACCOUNT_RESULT',
+            payload: { reqId: payload && payload.reqId, ...res }
+          });
+        }
+        break;
+      }
       case 'VEST_TV_GLOBAL_DRAWING_SCOPE_CONFIRMED': {
         if (payload && payload.entityId && payload.drawing) {
           applyConfirmedGlobalSyncForShape(payload.entityId, payload.drawing);
@@ -24576,6 +24592,422 @@
     return found;
   }
 
+  // === MAIN-WORLD REACT FIBER LIVE ACCOUNT DISCOVERY & INSTANT SWITCHER ===
+  let latestFiberSwitcherState = {
+    accounts: [],
+    activeId: '',
+    setActiveAccountId: null,
+    setSelectedAccount: null,
+    onSelectById: Object.create(null),
+    onSelectByBadge: Object.create(null),
+    onClickById: Object.create(null)
+  };
+  let lastEmittedFiberAccountsSig = '';
+
+  function getReactFiberFromElement(el) {
+    if (!el || typeof el !== 'object') return null;
+    try {
+      const keys = Object.keys(el);
+      const fiberKey = keys.find(key => key.startsWith('__reactFiber$') || key.startsWith('__reactInternalInstance$'));
+      if (fiberKey) return el[fiberKey];
+      const containerKey = keys.find(key => key.startsWith('__reactContainer$'));
+      if (containerKey && el[containerKey]) {
+        return el[containerKey].current || el[containerKey];
+      }
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function getReactPropsFromElement(el) {
+    if (!el || typeof el !== 'object') return null;
+    try {
+      const k = Object.keys(el).find(key => key.startsWith('__reactProps$'));
+      return k ? el[k] : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function scanVenueSwitcherAccountsFromFiber(forceEmit = false) {
+    if (window.top !== window) return latestFiberSwitcherState;
+    const accountsById = new Map();
+    const namesByAccount = Object.create(null);
+    const capitalById = Object.create(null);
+    let vestActiveId = '';
+    let vestPrimaryId = '';
+    let vestSetActiveFn = null;
+    let hnSetSelectedFn = null;
+    const onSelectById = Object.create(null);
+    const onSelectByBadge = Object.create(null);
+    const onClickById = Object.create(null);
+
+    const recordAccount = (entry) => {
+      if (!entry || !entry.id) return;
+      const id = String(entry.id).trim();
+      if (!id) return;
+      const prev = accountsById.get(id);
+      if (!prev) {
+        accountsById.set(id, {
+          id,
+          name: String(entry.name || '').trim(),
+          shortLabel: String(entry.shortLabel || '').trim(),
+          badge: String(entry.badge || '').trim(),
+          meta: String(entry.meta || '').trim(),
+          balance: Number.isFinite(Number(entry.balance)) ? Number(entry.balance) : null,
+          isActive: Boolean(entry.isActive)
+        });
+      } else {
+        if (!prev.name && entry.name) prev.name = String(entry.name).trim();
+        if (!prev.shortLabel && entry.shortLabel) prev.shortLabel = String(entry.shortLabel).trim();
+        if (!prev.badge && entry.badge) prev.badge = String(entry.badge).trim();
+        if (!prev.meta && entry.meta) prev.meta = String(entry.meta).trim();
+        if (prev.balance === null && Number.isFinite(Number(entry.balance))) prev.balance = Number(entry.balance);
+        if (entry.isActive) prev.isActive = true;
+      }
+    };
+
+    const inspectObject = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+
+      // 1. Vest 2.0 Zustand V store state ({ activeAccountId, setActiveAccountId, accounts, primaryAccountId })
+      if (typeof obj.setActiveAccountId === 'function') {
+        vestSetActiveFn = obj.setActiveAccountId;
+        if (obj.activeAccountId) vestActiveId = String(obj.activeAccountId);
+        if (obj.primaryAccountId) vestPrimaryId = String(obj.primaryAccountId);
+      }
+
+      // 2. Vest 2.0 custom account names store (yr: { namesByAccount })
+      if (obj.namesByAccount && typeof obj.namesByAccount === 'object' && !Array.isArray(obj.namesByAccount)) {
+        Object.keys(obj.namesByAccount).forEach(k => {
+          if (typeof obj.namesByAccount[k] === 'string' && obj.namesByAccount[k].trim()) {
+            namesByAccount[k] = obj.namesByAccount[k].trim();
+          }
+        });
+      }
+
+      // 3. Vest 2.0 dI() memoized output ({ activeAccounts, fundedAccounts, evalAccounts, mainAccount })
+      const vestLists = [];
+      if (Array.isArray(obj.activeAccounts)) vestLists.push(...obj.activeAccounts);
+      if (Array.isArray(obj.fundedAccounts)) vestLists.push(...obj.fundedAccounts);
+      if (Array.isArray(obj.evalAccounts)) vestLists.push(...obj.evalAccounts);
+      if (obj.mainAccount && typeof obj.mainAccount === 'object' && obj.mainAccount.id) {
+        vestPrimaryId = String(obj.mainAccount.id).trim();
+        vestLists.push(obj.mainAccount);
+      }
+      for (let i = 0; i < vestLists.length; i++) {
+        const it = vestLists[i];
+        if (!it || typeof it !== 'object' || !it.id) continue;
+        const id = String(it.id).trim();
+        const cap = it.capitalAccount && typeof it.capitalAccount === 'object' ? it.capitalAccount : null;
+        if (cap) capitalById[id] = cap;
+        // Match Vest 2.0 So(): custom namesByAccount (l2) takes priority over capitalAccount.name (Vle)
+        const capName = namesByAccount[id] || (cap && cap.name) || (cap && Number.isFinite(Number(cap.index)) ? `Account ${cap.index}` : (id === vestPrimaryId ? 'Primary Account' : ''));
+        const metaParts = [];
+        if (cap && cap.stage) metaParts.push(String(cap.stage).toUpperCase());
+        else if (cap && cap.type) metaParts.push(String(cap.type).toUpperCase());
+        if (cap && cap.status) metaParts.push(String(cap.status).toUpperCase());
+        recordAccount({
+          id,
+          name: capName,
+          meta: metaParts.join(' · '),
+          isActive: Boolean(vestActiveId && id === vestActiveId)
+        });
+      }
+
+      // 4. Hypernova CO() / It() hook state ({ tradingAccounts, selectedAccount, setSelectedAccount })
+      if (typeof obj.setSelectedAccount === 'function') {
+        hnSetSelectedFn = obj.setSelectedAccount;
+      }
+      if (Array.isArray(obj.tradingAccounts) && obj.selectedAccount && typeof obj.selectedAccount === 'object') {
+        const selId = String(obj.selectedAccount.tradingAccountId || '');
+        if (selId) vestActiveId = selId;
+      }
+
+      // 5. Hypernova <vO account={e} label="A16" isSelected={...} planLabel="$5K" onSelect={fn} />
+      if (obj.account && typeof obj.account === 'object' && obj.account.tradingAccountId && typeof obj.label === 'string' && typeof obj.onSelect === 'function') {
+        const id = String(obj.account.tradingAccountId);
+        const badge = String(obj.label).trim().toUpperCase();
+        const plan = obj.planLabel ? String(obj.planLabel).trim() : '';
+        onSelectById[id] = obj.onSelect;
+        if (badge) onSelectByBadge[badge] = obj.onSelect;
+        recordAccount({
+          id,
+          badge,
+          shortLabel: badge,
+          name: plan ? `${badge} · ${plan}` : badge,
+          meta: obj.openPnl ? String(obj.openPnl) : (plan || ''),
+          isActive: Boolean(obj.isSelected)
+        });
+      }
+
+      // 6. Hypernova bO props with children array of <vO> elements
+      if (Array.isArray(obj.children) && typeof obj.triggerLabel === 'string') {
+        for (let i = 0; i < obj.children.length; i++) {
+          const ch = obj.children[i];
+          if (ch && ch.props) inspectObject(ch.props);
+        }
+      }
+    };
+
+    try {
+      const startSelectors = [
+        '[data-testid="account-switcher-trigger"]',
+        '[data-testid="account-selector-trigger"]',
+        '#mobile-account-selector',
+        '[data-testid="account-switcher-list"]',
+        'header',
+        '#root',
+        '#__next'
+      ];
+      const visited = new Set();
+      const queue = [];
+
+      for (let s = 0; s < startSelectors.length; s++) {
+        const els = document.querySelectorAll(startSelectors[s]);
+        for (let e = 0; e < els.length; e++) {
+          let f = getReactFiberFromElement(els[e]);
+          if (!f) continue;
+          // Walk up ancestors from triggers (captures fSt, eft, CO, header stores immediately!)
+          let up = f;
+          for (let d = 0; up && d < 35; d++, up = up.return) {
+            if (!visited.has(up)) {
+              visited.add(up);
+              queue.push(up);
+            }
+          }
+          // Also inspect immediate subtree of account-item cards (captures lbe / AR onClick handlers!)
+          if (startSelectors[s] === '#mobile-account-selector' || startSelectors[s] === '[data-testid="account-switcher-list"]') {
+            let sub = f.child;
+            let cnt = 0;
+            const subQ = sub ? [sub] : [];
+            while (subQ.length && cnt < 160) {
+              const n = subQ.shift();
+              cnt++;
+              if (!n || visited.has(n)) continue;
+              visited.add(n);
+              queue.push(n);
+              if (n.child) subQ.push(n.child);
+              if (n.sibling) subQ.push(n.sibling);
+            }
+          }
+        }
+      }
+
+      // Inspect every queued fiber's props and hook chain (including Zustand useSyncExternalStore snapshots!)
+      const inspectFiberNode = (fiber) => {
+        if (!fiber) return;
+        if (fiber.memoizedProps && typeof fiber.memoizedProps === 'object') {
+          inspectObject(fiber.memoizedProps);
+          // Also capture direct React onClick on mounted Vest lbe/AR components
+          if (fiber.memoizedProps.accountId && typeof fiber.memoizedProps.onClick === 'function') {
+            onClickById[String(fiber.memoizedProps.accountId)] = fiber.memoizedProps.onClick;
+          }
+        }
+        let st = fiber.memoizedState;
+        let hDepth = 0;
+        while (st && hDepth < 30) {
+          hDepth++;
+          const v = st.memoizedState;
+          if (v && typeof v === 'object') {
+            inspectObject(v);
+            // Zustand useSyncExternalStore hook stores { value, getSnapshot } in hook.memoizedState or st.queue
+            if (typeof v.getSnapshot === 'function') {
+              try {
+                const snap = v.getSnapshot();
+                if (snap && typeof snap === 'object') inspectObject(snap);
+              } catch (e) {}
+            }
+            if (Array.isArray(v) && v.length > 0 && v[0] && typeof v[0] === 'object') {
+              inspectObject(v[0]);
+            }
+          }
+          if (st.queue && typeof st.queue.getSnapshot === 'function') {
+            try {
+              const snap = st.queue.getSnapshot();
+              if (snap && typeof snap === 'object') inspectObject(snap);
+            } catch (e) {}
+          }
+          st = st.next;
+        }
+      };
+
+      for (let i = 0; i < queue.length && i < 650; i++) {
+        inspectFiberNode(queue[i]);
+      }
+
+      // Bounded downward BFS fallback from header/nav/#root if no accounts were found walking up from triggers
+      if (accountsById.size === 0) {
+        const downRoots = document.querySelectorAll('header, nav, #root, #__next');
+        const downQ = [];
+        for (let r = 0; r < downRoots.length; r++) {
+          const rf = getReactFiberFromElement(downRoots[r]);
+          if (rf && !visited.has(rf)) {
+            visited.add(rf);
+            downQ.push(rf);
+          } else if (rf && rf.child && !visited.has(rf.child)) {
+            visited.add(rf.child);
+            downQ.push(rf.child);
+          }
+        }
+        let downSteps = 0;
+        while (downQ.length && downSteps < 350) {
+          const n = downQ.shift();
+          downSteps++;
+          inspectFiberNode(n);
+          if (n.child && !visited.has(n.child)) {
+            visited.add(n.child);
+            downQ.push(n.child);
+          }
+          if (n.sibling && !visited.has(n.sibling)) {
+            visited.add(n.sibling);
+            downQ.push(n.sibling);
+          }
+        }
+      }
+
+      // Capture Vest's active trigger UUID BEFORE marking isActive (Vest calls V(f=>f.activeAccountId) with scalar selector!)
+      if (!vestActiveId) {
+        const trig = document.querySelector('[data-testid="account-selector-trigger"]');
+        const copyAttr = trig && trig.querySelector ? trig.querySelector('[text]')?.getAttribute('text') : '';
+        if (copyAttr) vestActiveId = String(copyAttr).trim();
+      }
+
+      // Enrich names from namesByAccount / capitalById and mark active account accurately
+      const finalAccounts = [];
+      accountsById.forEach((acc, id) => {
+        if (namesByAccount[id]) acc.name = namesByAccount[id];
+        const cap = capitalById[id];
+        if (!acc.name && cap && cap.name) acc.name = String(cap.name);
+        if (!acc.name && id === vestPrimaryId) acc.name = 'Primary Account';
+        if (vestActiveId && id === vestActiveId) acc.isActive = true;
+        if (acc.name || acc.badge) finalAccounts.push(acc);
+      });
+
+      latestFiberSwitcherState = {
+        accounts: finalAccounts,
+        activeId: vestActiveId,
+        setActiveAccountId: vestSetActiveFn,
+        setSelectedAccount: hnSetSelectedFn,
+        onSelectById,
+        onSelectByBadge,
+        onClickById
+      };
+
+      const canDirectSwitch = Boolean(
+        vestSetActiveFn ||
+        hnSetSelectedFn ||
+        Object.keys(onSelectById).length > 0 ||
+        Object.keys(onClickById).length > 0
+      );
+
+      if (finalAccounts.length > 0 || forceEmit) {
+        const payload = {
+          accounts: finalAccounts,
+          activeId: vestActiveId,
+          canDirectSwitch
+        };
+        const sig = JSON.stringify(payload);
+        if (forceEmit || sig !== lastEmittedFiberAccountsSig) {
+          lastEmittedFiberAccountsSig = sig;
+          postToIsolated({
+            type: 'VEST_MOBILE_LIVE_ACCOUNTS_DISCOVERED',
+            payload
+          });
+        }
+      }
+    } catch (e) {}
+    return latestFiberSwitcherState;
+  }
+
+  function executeMainWorldAccountSwitch(payload = {}) {
+    const state = scanVenueSwitcherAccountsFromFiber(false);
+    const targetId = String(payload.id || '').trim();
+    const targetBadge = String(payload.badge || '').trim().toUpperCase();
+    const targetNormKey = String(payload.normKey || '').trim().toLowerCase();
+    const targetNameLower = String(payload.name || '').trim().toLowerCase();
+
+    // Resolve canonical UUID if caller passed name/normKey instead of UUID
+    let resolvedId = targetId;
+    if (state.accounts && state.accounts.length > 0) {
+      const hit = state.accounts.find(a => {
+        if (targetId && a.id === targetId) return true;
+        if (targetBadge && a.badge && a.badge.toUpperCase() === targetBadge) return true;
+        const aNorm = String(a.badge || a.shortLabel || a.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (targetNormKey && aNorm && aNorm === targetNormKey) return true;
+        if (targetNameLower && a.name && a.name.toLowerCase() === targetNameLower) return true;
+        return false;
+      });
+      if (hit && hit.id) resolvedId = hit.id;
+    }
+
+    // 1. Hypernova direct <vO> onSelect() or setSelectedAccount(id)
+    if (resolvedId && typeof state.onSelectById[resolvedId] === 'function') {
+      try {
+        state.onSelectById[resolvedId]();
+        return { ok: true, method: 'fiber_onSelect_id', activeId: resolvedId };
+      } catch (e) {}
+    }
+    if (targetBadge && typeof state.onSelectByBadge[targetBadge] === 'function') {
+      try {
+        state.onSelectByBadge[targetBadge]();
+        return { ok: true, method: 'fiber_onSelect_badge', activeId: resolvedId || targetBadge };
+      } catch (e) {}
+    }
+    if (resolvedId && typeof state.setSelectedAccount === 'function') {
+      try {
+        state.setSelectedAccount(resolvedId);
+        return { ok: true, method: 'fiber_setSelectedAccount', activeId: resolvedId };
+      } catch (e) {}
+    }
+
+    // 2. Vest 2.0 mounted account-item card React props onClick (runs Do(id) WITHOUT navigating to /portfolio!)
+    try {
+      const itemWrappers = document.querySelectorAll('[data-testid^="account-item-"]');
+      for (let i = 0; i < itemWrappers.length; i++) {
+        const wrap = itemWrappers[i];
+        const copyId = wrap.querySelector ? (wrap.querySelector('[text]')?.getAttribute('text') || '') : '';
+        const txt = String(wrap.innerText || wrap.textContent || '').toLowerCase();
+        const normTxt = txt.replace(/[^a-z0-9]/g, '');
+        const matches = (resolvedId && copyId && copyId === resolvedId) ||
+          (targetNameLower && txt.includes(targetNameLower)) ||
+          (targetNormKey && targetNormKey.length >= 4 && normTxt.includes(targetNormKey));
+        if (!matches) continue;
+        const innerTarget = (wrap.tagName === 'DIV' && wrap.getAttribute('role') !== 'menuitem' && wrap.querySelector('a, [role="menuitem"], button:not([text])')) || wrap;
+        const rProps = getReactPropsFromElement(innerTarget) || getReactPropsFromElement(wrap);
+        if (rProps && typeof rProps.onClick === 'function') {
+          // On Vest mobile <a href="/portfolio"> (React Router Link), pass defaultPrevented=true so user onClick (Do(id) + closeDrawer) runs WITHOUT navigating away from the Trade chart!
+          // On Radix DropdownMenuItem (<div role="menuitem">), keep defaultPrevented=false so Radix composeEventHandlers runs both onClick (Do(id)) and onSelect (close menu)!
+          const isPortfolioLink = String(innerTarget.tagName || '').toUpperCase() === 'A' &&
+            /\/portfolio\b/i.test(String((innerTarget.getAttribute && innerTarget.getAttribute('href')) || ''));
+          const synthEvt = {
+            defaultPrevented: isPortfolioLink,
+            isDefaultPrevented: () => synthEvt.defaultPrevented,
+            preventDefault() { synthEvt.defaultPrevented = true; },
+            stopPropagation() {},
+            button: 0,
+            target: innerTarget,
+            currentTarget: innerTarget
+          };
+          rProps.onClick(synthEvt);
+          return { ok: true, method: 'react_props_onClick', activeId: copyId || resolvedId };
+        }
+      }
+    } catch (e) {}
+
+    // 3. Vest 2.0 Zustand V store setActiveAccountId(uuid) — instant, zero-flash, stays right on Trade chart!
+    if (resolvedId && typeof state.setActiveAccountId === 'function') {
+      try {
+        state.setActiveAccountId(resolvedId);
+        return { ok: true, method: 'zustand_setActiveAccountId', activeId: resolvedId };
+      } catch (e) {}
+    }
+
+    return { ok: false, method: 'none', activeId: state.activeId || '' };
+  }
+  // === END MAIN-WORLD REACT FIBER LIVE ACCOUNT DISCOVERY & INSTANT SWITCHER ===
+
   function extractOpenPositionsFromApiPayload(payload, url = '') {
     const urlStr = String(url || '').toLowerCase();
     // Skip historical/closed/orderbook/candle endpoints so we never misread closed trades as active positions
@@ -24734,6 +25166,10 @@
       const fiberAccounts = scanReactFiberForAccounts();
       if (fiberAccounts.length > 0) {
         found.push(...fiberAccounts);
+      }
+
+      if (typeof scanVenueSwitcherAccountsFromFiber === 'function') {
+        scanVenueSwitcherAccountsFromFiber(false);
       }
 
       if (found.length > 0) {

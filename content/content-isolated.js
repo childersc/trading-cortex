@@ -4727,6 +4727,14 @@
       if (isTopWindow && typeof handleLiveMarketTelemetryForFloorGuard === 'function') {
         handleLiveMarketTelemetryForFloorGuard(event.data.payload || {});
       }
+    } else if (type === 'VEST_MOBILE_LIVE_ACCOUNTS_DISCOVERED') {
+      if (isTopWindow && typeof handleMainWorldLiveAccountsDiscovered === 'function') {
+        handleMainWorldLiveAccountsDiscovered(event.data.payload || {});
+      }
+    } else if (type === 'VEST_TV_SWITCH_ACCOUNT_RESULT') {
+      if (isTopWindow && typeof handleMainWorldSwitchAccountResult === 'function') {
+        handleMainWorldSwitchAccountResult(event.data.payload || {});
+      }
     } else if (type === 'VEST_TV_CHART_PRICE_ALERT_UPSERT') {
       if (isTopWindow && isExtensionValid() && event.data.payload && typeof event.data.payload === 'object') {
         const p = event.data.payload;
@@ -7697,13 +7705,100 @@
   // === CORTEX MOBILE TOP BAR QUICK ACCOUNT SELECTOR ===
   const CORTEX_MOBILE_ACCT_BTN_ID = 'vest-mobile-dock-acct-btn';
   const CORTEX_MOBILE_ACCT_MENU_ID = 'vest-mobile-acct-menu';
-  const CORTEX_MOBILE_ACCT_CACHE_KEY = 'cortex:mobile-dock-accounts:v2';
+  const CORTEX_MOBILE_ACCT_CACHE_KEY = 'cortex:mobile-dock-accounts:v3';
+  const GENERIC_ACCOUNT_TESTID_RE = /^account-item-(eval|funded|passed|failed|default|other)$/i;
   const DANGEROUS_MOBILE_ACCT_ACTION_RE = /disconnect|logout|log out|sign out|exit|leave|unlink|switch wallet|revoke|remove|delete|deposit|withdraw|buy\b|purchase|new assessment|get funded|add funded|add account|create account|settings|notification|profile|support|docs|terms|help|close\b|claim/i;
   let mobileDiscoveredAccountsByFirm = null;
   let mobileAcctMenuOpen = false;
   let mobileAcctMenuDismissHandler = null;
   let mobileAcctMenuKeyHandler = null;
   let mobileAcctSwitchingInProgress = false;
+  let mobileAcctMainWorldCanDirectSwitch = false;
+  const pendingMainWorldAccountSwitches = new Map();
+  let mainWorldSwitchSeq = 0;
+
+  function handleMainWorldSwitchAccountResult(payload = {}) {
+    const reqId = payload && payload.reqId;
+    if (!reqId || !pendingMainWorldAccountSwitches.has(reqId)) return;
+    const resolver = pendingMainWorldAccountSwitches.get(reqId);
+    pendingMainWorldAccountSwitches.delete(reqId);
+    try { resolver(payload); } catch (e) {}
+  }
+
+  function requestMainWorldAccountSwitch(targetAcc, timeoutMs = 450) {
+    if (typeof postToMainWorlds !== 'function' || !targetAcc) {
+      return Promise.resolve({ ok: false, method: 'no_bridge' });
+    }
+    const reqId = `acct_sw_${++mainWorldSwitchSeq}_${Date.now()}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (pendingMainWorldAccountSwitches.has(reqId)) {
+          pendingMainWorldAccountSwitches.delete(reqId);
+          resolve({ ok: false, method: 'timeout' });
+        }
+      }, timeoutMs);
+      pendingMainWorldAccountSwitches.set(reqId, (res) => {
+        clearTimeout(timer);
+        resolve(res || { ok: false });
+      });
+      try {
+        postToMainWorlds({
+          type: 'VEST_TV_SWITCH_ACCOUNT_MAIN',
+          payload: {
+            reqId,
+            id: targetAcc.id || '',
+            badge: targetAcc.badge || '',
+            normKey: targetAcc.normKey || '',
+            name: targetAcc.name || '',
+            shortLabel: targetAcc.shortLabel || ''
+          }
+        });
+      } catch (e) {
+        clearTimeout(timer);
+        pendingMainWorldAccountSwitches.delete(reqId);
+        resolve({ ok: false, method: 'post_err' });
+      }
+    });
+  }
+
+  function handleMainWorldLiveAccountsDiscovered(payload = {}) {
+    if (!payload || typeof payload !== 'object') return;
+    mobileAcctMainWorldCanDirectSwitch = Boolean(payload.canDirectSwitch);
+    const list = Array.isArray(payload.accounts) ? payload.accounts : [];
+    if (!list.length) return;
+    const activeInfo = getMobileDockActiveAccountInfo();
+    const firmId = activeInfo.firmId || 'default';
+    const normalized = [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (!a || (!a.name && !a.badge)) continue;
+      const cleaned = cleanMobileAccountLabelInfo(a.name || a.badge);
+      const normKey = cleaned.normKey || String(a.badge || a.shortLabel || a.name).toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!normKey || seen.has(normKey)) continue;
+      seen.add(normKey);
+      normalized.push({
+        key: String(a.id || normKey),
+        normKey,
+        id: String(a.id || cleaned.name),
+        name: cleaned.name || String(a.name || ''),
+        shortLabel: a.badge || cleaned.shortLabel || String(a.shortLabel || ''),
+        badge: String(a.badge || cleaned.badge || ''),
+        meta: String(a.meta || cleaned.tier || ''),
+        testId: '',
+        isActive: Boolean(a.isActive || (payload.activeId && a.id === payload.activeId)),
+        updatedAt: Date.now()
+      });
+    }
+    if (normalized.length > 0) {
+      saveMobileAccountsCache(firmId, normalized);
+      syncMobileDockAccountSelector();
+      if (mobileAcctMenuOpen) {
+        const refreshedInfo = getMobileDockActiveAccountInfo();
+        renderMobileDockAccountMenu(refreshedInfo, collectMobileDockAccountsList(firmId, refreshedInfo));
+      }
+    }
+  }
 
   function cleanMobileAccountLabelInfo(rawInput) {
     let s = String(rawInput || '').split(/\r?\n/)[0].replace(/[↕▼⌄▾]/g, '').replace(/\s+/g, ' ').trim();
@@ -7979,15 +8074,21 @@
     if (!el) return el;
     const tag = String(el.tagName || '').toUpperCase();
     const role = String((el.getAttribute && el.getAttribute('role')) || '').toLowerCase();
-    const testId = String((el.getAttribute && el.getAttribute('data-testid')) || '');
-    if (testId.startsWith('account-item-') || role === 'menuitem' || role === 'option' || tag === 'BUTTON' || tag === 'A') {
+    // Desktop Radix DropdownMenuItem (`<div role="menuitem" data-testid="account-item-...">`) or native button/link: click directly!
+    if (role === 'menuitem' || role === 'option' || tag === 'BUTTON' || tag === 'A') {
       return el;
     }
-    // If wrapper <li> contains a single row-wide interactive button/menuitem/anchor, target that instead
+    // Vest 2.0 Mobile Vaul Drawer (`#mobile-account-selector`):
+    // `<div data-testid="account-item-eval"><a href="/portfolio" onClick={() => { Do(id); closeDrawer(); }}>...</a></div>`
+    // Outer wrapper <div> has NO onClick! Always target the inner <a>, [role="menuitem"], or row-wide <button> inside!
     if (el.querySelectorAll) {
-      const inner = Array.from(el.querySelectorAll('[data-testid^="account-item-"], [role="menuitem"], [role="option"], button, a'))
+      const innerLink = el.querySelector('a[href], a');
+      if (innerLink && !innerLink.disabled && !isCopyOrUtilityButton(innerLink)) {
+        return innerLink;
+      }
+      const inner = Array.from(el.querySelectorAll('[role="menuitem"], [role="option"], button, a'))
         .filter(c => c !== el && !c.disabled && !isCopyOrUtilityButton(c));
-      if (inner.length === 1) return inner[0];
+      if (inner.length >= 1) return inner[0];
     }
     return el;
   }
@@ -7998,7 +8099,7 @@
     const items = [];
     const seenNormKeys = new Set();
 
-    // Prioritize explicit account/menu items first, then generic buttons/rows inside open popovers
+    // Prioritize explicit account/menu items (including Vest 2.0 #mobile-account-selector cards & Hypernova account-switcher-list!)
     const orderedCandidates = [];
     const seenEls = new Set();
     const pushEl = (el) => {
@@ -8008,19 +8109,19 @@
     };
 
     try {
-      const directSel = '[data-testid^="account-item-"], [data-testid*="account-option"], [role="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="select-item"], [class*="account-item"], [class*="DropdownMenuItem"]';
+      const directSel = '#mobile-account-selector [data-testid^="account-item-"], [data-testid="account-switcher-list"] > *, [data-testid^="account-item-"], [data-testid*="account-option"], [role="menuitem"], [role="option"], [data-slot="dropdown-menu-item"], [data-slot="select-item"], [class*="account-item"], [class*="DropdownMenuItem"]';
       document.querySelectorAll(directSel).forEach(pushEl);
 
-      // Also inspect clickable rows inside open Radix / Base UI popovers, menus, listboxes, or sheets
+      // Also inspect clickable rows inside open Radix / Base UI / Vaul popovers, menus, listboxes, or drawers
       const openContainers = document.querySelectorAll(
-        '[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-content"], [role="dialog"]'
+        '#mobile-account-selector, [data-testid="account-switcher-list"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="drawer-content"], [data-slot="dialog-content"], [role="dialog"]'
       );
       openContainers.forEach(container => {
         if (!container || isElementInsideCortexMobileUi(container)) return;
         if (container.getAttribute && container.getAttribute('data-state') === 'closed') return;
         const cr = typeof container.getBoundingClientRect === 'function' ? container.getBoundingClientRect() : null;
         if (cr && (cr.width <= 0 || cr.height <= 0)) return;
-        container.querySelectorAll('[role="menuitem"], [role="option"], button, [role="button"], li, a').forEach(pushEl);
+        container.querySelectorAll('[data-testid^="account-item-"], [role="menuitem"], [role="option"], button, [role="button"], li, a').forEach(pushEl);
       });
     } catch (e) {}
 
@@ -8030,24 +8131,34 @@
       const r = typeof rawEl.getBoundingClientRect === 'function' ? rawEl.getBoundingClientRect() : null;
       if (r && (r.width <= 0 || r.height <= 0)) continue;
 
-      const rawText = String(rawEl.innerText || rawEl.textContent || '').trim();
-      if (!rawText || rawText.length > 220) continue;
-      if (DANGEROUS_MOBILE_ACCT_ACTION_RE.test(rawText)) continue;
-
       const testId = (rawEl.getAttribute && rawEl.getAttribute('data-testid')) || '';
-      const lines = rawText.split(/\r?\n/).map(s => s.replace(/[↕▼⌄▾]/g, '').trim()).filter(Boolean);
-      const hnBadgeMatch = rawText.match(/\b([AFD]\d+)\b/i);
       const isAccountTestId = /account[-_ ]?(item|option|row|card|switch)/i.test(testId);
+      const isInMobileSelector = Boolean(rawEl.closest && rawEl.closest('#mobile-account-selector, [data-testid="account-switcher-list"]'));
+
+      const rawText = String(rawEl.innerText || rawEl.textContent || '').trim();
+      const maxLen = (isAccountTestId || isInMobileSelector) ? 1500 : 240;
+      if (!rawText || rawText.length > maxLen) continue;
+
+      const lines = rawText.split(/\r?\n/).map(s => s.replace(/[↕▼⌄▾]/g, '').trim()).filter(Boolean);
+      const firstLineCheck = `${testId} ${lines[0] || ''}`;
+      // For explicit account-item cards (e.g. Vest mobile card with stats/drawdown), guard only against dangerous heading/testId
+      if (isAccountTestId) {
+        if (DANGEROUS_MOBILE_ACCT_ACTION_RE.test(firstLineCheck)) continue;
+      } else {
+        if (DANGEROUS_MOBILE_ACCT_ACTION_RE.test(rawText)) continue;
+      }
+
+      const hnBadgeMatch = rawText.match(/\b([AFD]\d+)\b/i);
       const looksLikeAccount = isAccountTestId ||
         Boolean(hnBadgeMatch && (firmId === 'hypernova' || /assessment|funded|demo|eval|\$/i.test(rawText))) ||
-        /\b(account\s*#?\d+|subaccount|evaluation|funded\s*\d*|assessment|challenge|phase\s*\d)\b/i.test(rawText);
+        /\b(account\s*#?\d+|primary\s*account|subaccount|evaluation|funded\s*\d*|assessment|challenge|phase\s*\d)\b/i.test(rawText);
 
       if (!looksLikeAccount) continue;
 
       // Pick the best name line (e.g. if line 0 is badge "110" and line 1 is "Account 110", prefer "Account 110")
       let chosenNameLine = lines[0] || '';
       let restLines = lines.slice(1);
-      if (/^\d{1,6}$/.test(chosenNameLine) && lines.length > 1 && /\b(account|funded|eval|subaccount)/i.test(lines[1])) {
+      if (/^\d{1,6}$/.test(chosenNameLine) && lines.length > 1 && /\b(account|funded|eval|subaccount|primary)/i.test(lines[1])) {
         chosenNameLine = lines[1];
         restLines = lines.slice(2);
       }
@@ -8061,7 +8172,9 @@
       const shortLabel = badge || cleaned.shortLabel || formatMobileCompactAccountLabel(displayName);
       const normKey = cleaned.normKey || String(badge || shortLabel || displayName).toLowerCase().replace(/[^a-z0-9]/g, '');
       const copyAttr = rawEl.querySelector ? (rawEl.querySelector('[text]')?.getAttribute('text') || '') : '';
-      const keyBase = (testId || copyAttr || normKey || displayName).toLowerCase().replace(/\s+/g, ' ').trim();
+      // Never treat Vest's shared category testId ("account-item-eval" / "account-item-funded") as a unique account identifier!
+      const uniqueTestId = (testId && !GENERIC_ACCOUNT_TESTID_RE.test(testId)) ? testId : '';
+      const keyBase = (copyAttr || uniqueTestId || normKey || displayName).toLowerCase().replace(/\s+/g, ' ').trim();
       if (!normKey || seenNormKeys.has(normKey)) continue;
       seenNormKeys.add(normKey);
 
@@ -8069,25 +8182,25 @@
       if (cleaned.tier && !restLines.some(l => l.toLowerCase().includes(cleaned.tier.toLowerCase()))) {
         metaParts.push(cleaned.tier);
       }
-      restLines.forEach(l => {
-        if (l && l.toLowerCase() !== displayName.toLowerCase()) metaParts.push(l);
+      restLines.slice(0, 4).forEach(l => {
+        if (l && l.toLowerCase() !== displayName.toLowerCase() && l.length <= 42) metaParts.push(l);
       });
       const restText = metaParts.join(' · ').trim();
 
       const isActive = Boolean(
         (rawEl.getAttribute && (rawEl.getAttribute('aria-selected') === 'true' || rawEl.getAttribute('aria-checked') === 'true' || rawEl.getAttribute('data-state') === 'checked' || rawEl.getAttribute('data-active') === 'true')) ||
-        (/\bactive\b/i.test(rawText) && firmId !== 'hypernova')
+        (/\bactive\b/i.test(rawText) && firmId !== 'hypernova' && !isInMobileSelector)
       );
 
       items.push({
         key: keyBase,
         normKey,
-        id: copyAttr || testId || badge || displayName,
+        id: copyAttr || uniqueTestId || badge || displayName,
         name: displayName,
         shortLabel,
         badge,
         meta: restText.slice(0, 72),
-        testId,
+        testId: uniqueTestId,
         isActive,
         el: resolveClickableAccountRowElement(rawEl),
         updatedAt: Date.now()
@@ -8249,10 +8362,20 @@
     const clientX = rect.left + rect.width / 2;
     const clientY = rect.top + rect.height / 2;
     try {
-      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX, clientY, pointerType: 'mouse', isPrimary: true }));
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, ctrlKey: false, clientX, clientY, pointerType: 'mouse', isPrimary: true }));
     } catch (e) {}
     try {
-      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX, clientY, pointerType: 'mouse', isPrimary: true }));
+      el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, ctrlKey: false, clientX, clientY, pointerType: 'mouse', isPrimary: true }));
+    } catch (e) {}
+  }
+
+  function fireRadixArrowDownOpen(el) {
+    if (!el) return;
+    try {
+      if (typeof el.focus === 'function') el.focus({ preventScroll: true });
+    } catch (e) {}
+    try {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, bubbles: true, cancelable: true }));
     } catch (e) {}
   }
 
@@ -8262,35 +8385,55 @@
     const alreadyOpen = scrapeNativeAccountMenuItems(firmId);
     if (alreadyOpen.length > 0) return alreadyOpen;
 
-    // Strategy 1: Native .click() (standard React & Vest Markets button handler)
-    try {
-      if (typeof trigger.click === 'function') {
-        trigger.click();
-      } else {
-        dispatchHypernovaClick(trigger);
-      }
-    } catch (e) {}
-    let items = await waitForHypernovaCondition(() => {
-      const found = scrapeNativeAccountMenuItems(firmId);
-      return found.length > 0 ? found : null;
-    }, 280, 35);
-    if (items && items.length > 0) return items;
+    const slot = String((trigger.getAttribute && trigger.getAttribute('data-slot')) || '').toLowerCase();
+    const isRadixDropdownTrigger = slot === 'dropdown-menu-trigger' ||
+      (trigger.getAttribute && trigger.getAttribute('aria-haspopup') === 'menu');
 
-    // Strategy 2: Radix UI DropdownMenuTrigger listens specifically to pointerdown (without redundant .click())
-    fireSinglePointerTap(trigger);
-    items = await waitForHypernovaCondition(() => {
-      const found = scrapeNativeAccountMenuItems(firmId);
-      return found.length > 0 ? found : null;
-    }, 320, 35);
-    if (items && items.length > 0) return items;
+    const tryClick = async () => {
+      try {
+        if (typeof trigger.click === 'function') trigger.click();
+        else dispatchHypernovaClick(trigger);
+      } catch (e) {}
+      return await waitForHypernovaCondition(() => {
+        const found = scrapeNativeAccountMenuItems(firmId);
+        return found.length > 0 ? found : null;
+      }, 280, 35);
+    };
 
-    // Strategy 3: Full mouse event sequence fallback
+    const tryPointer = async () => {
+      fireSinglePointerTap(trigger);
+      return await waitForHypernovaCondition(() => {
+        const found = scrapeNativeAccountMenuItems(firmId);
+        return found.length > 0 ? found : null;
+      }, 320, 35);
+    };
+
+    const tryArrowDown = async () => {
+      fireRadixArrowDownOpen(trigger);
+      return await waitForHypernovaCondition(() => {
+        const found = scrapeNativeAccountMenuItems(firmId);
+        return found.length > 0 ? found : null;
+      }, 280, 35);
+    };
+
+    // Radix DropdownMenuTrigger opens on pointerdown (button=0) or ArrowDown (ignores .click()!),
+    // whereas Vaul DrawerTrigger & standard React buttons open on .click()!
+    const strategies = isRadixDropdownTrigger
+      ? [tryPointer, tryArrowDown, tryClick]
+      : [tryClick, tryPointer, tryArrowDown];
+
+    for (let i = 0; i < strategies.length; i++) {
+      const items = await strategies[i]();
+      if (items && items.length > 0) return items;
+    }
+
+    // Final full mouse sequence fallback
     dispatchHypernovaClick(trigger);
-    items = await waitForHypernovaCondition(() => {
+    const finalItems = await waitForHypernovaCondition(() => {
       const found = scrapeNativeAccountMenuItems(firmId);
       return found.length > 0 ? found : null;
     }, 260, 35);
-    return items || [];
+    return finalItems || [];
   }
 
   async function probeNativeAccountMenuForMobile(firmId, triggerElArg = null) {
@@ -8325,31 +8468,65 @@
       return true;
     }
 
-    const trigger = findMobileVenueAccountSwitcherTrigger();
-    if (!trigger) {
-      mobileAcctSwitchingInProgress = false;
-      showToast(`Account switcher not found on ${activeInfo.firmName}`);
-      return false;
-    }
-
     try {
+      const prevNormKey = activeInfo.normKey || '';
+      const targetPayload = {
+        ...targetAcc,
+        normKey: targetAcc.normKey || cleanedTarget.normKey,
+        badge: targetAcc.badge || cleanedTarget.badge,
+        name: cleanedTarget.name || targetAcc.name,
+        shortLabel: labelStr
+      };
+
+      const schedulePostSwitchRefresh = () => {
+        setTimeout(() => {
+          syncMobileDockAccountSelector();
+          if (typeof syncMobileTopDockAccountMetrics === 'function') syncMobileTopDockAccountMetrics();
+          if (typeof syncHypernovaPositionsToMainWorld === 'function') syncHypernovaPositionsToMainWorld(true);
+        }, 220);
+        setTimeout(() => {
+          syncMobileDockAccountSelector();
+          if (typeof applyHypernovaWorkspacePanelsLayout === 'function') applyHypernovaWorkspacePanelsLayout();
+          if (typeof syncHypernovaPositionsToMainWorld === 'function') syncHypernovaPositionsToMainWorld(true);
+        }, 850);
+        setTimeout(() => {
+          syncMobileDockAccountSelector();
+          if (typeof applyHypernovaWorkspacePanelsLayout === 'function') applyHypernovaWorkspacePanelsLayout();
+        }, 1700);
+      };
+
+      // TIER 1: Instant, zero-flash Main-World React Fiber / Zustand switch (Vest 2.0 setActiveAccountId / Hypernova onSelect — stays right on live Trade chart!)
+      const directRes = await requestMainWorldAccountSwitch(targetPayload, 420);
+      if (directRes && directRes.ok) {
+        showToast(`Switched account → ${labelStr}`);
+        schedulePostSwitchRefresh();
+        return true;
+      }
+
+      const trigger = findMobileVenueAccountSwitcherTrigger();
+      if (!trigger) {
+        showToast(`Account switcher not found on ${activeInfo.firmName}`);
+        return false;
+      }
+
+      // TIER 2: Fixed DOM fallback (Vest mobile Vaul Drawer `#mobile-account-selector > div > a`, Vest desktop Radix Dropdown, Hypernova, MFP)
       // Wait 1 short tick so the user's tap on Cortex's menu finishes bubbling before Radix's DismissableLayer mounts!
       await new Promise(resolve => setTimeout(resolve, 45));
 
-      const prevNormKey = activeInfo.normKey || '';
       const liveItems = await openNativeAccountSwitcherTrigger(trigger, firmId);
-      const targetTestId = String(targetAcc.testId || '').trim();
-      const targetNormKey = String(targetAcc.normKey || cleanedTarget.normKey || '').trim().toLowerCase();
+      const rawTargetTestId = String(targetAcc.testId || '').trim();
+      const targetTestId = (rawTargetTestId && !GENERIC_ACCOUNT_TESTID_RE.test(rawTargetTestId)) ? rawTargetTestId : '';
+      const targetNormKey = String(targetPayload.normKey || '').trim().toLowerCase();
       const targetId = String(targetAcc.id || '').trim().toLowerCase();
-      const targetBadge = String(targetAcc.badge || cleanedTarget.badge || '').trim().toUpperCase();
-      const targetShort = String(cleanedTarget.shortLabel || targetAcc.shortLabel || '').trim().toLowerCase();
-      const targetName = String(cleanedTarget.name || targetAcc.name || '').trim().toLowerCase();
+      const targetBadge = String(targetPayload.badge || '').trim().toUpperCase();
+      const targetShort = String(labelStr || '').trim().toLowerCase();
+      const targetName = String(targetPayload.name || '').trim().toLowerCase();
 
       const findTargetIn = (list) => (list || []).find(it => {
+        if (targetId && it.id && it.id.toLowerCase() === targetId && targetId.length >= 6) return true;
         if (targetTestId && it.testId && it.testId === targetTestId) return true;
         if (targetNormKey && it.normKey && it.normKey === targetNormKey) return true;
         if (targetBadge && it.badge && it.badge.toUpperCase() === targetBadge) return true;
-        if (targetId && it.id && it.id.toLowerCase() === targetId) return true;
         if (targetName && it.name && it.name.toLowerCase() === targetName) return true;
         if (targetShort && it.shortLabel && it.shortLabel.toLowerCase() === targetShort) return true;
         if (targetName && it.name && it.name.toLowerCase().includes(targetName)) return true;
@@ -8362,8 +8539,28 @@
       }
 
       if (matched && matched.el) {
+        // Now that the native drawer/dropdown IS mounted, try Main-World React onClick first (calls Do(id) + closes drawer WITHOUT navigating to /portfolio!)
+        const mountedDirectRes = await requestMainWorldAccountSwitch({ ...targetPayload, id: matched.id || targetPayload.id }, 260);
+        if (mountedDirectRes && mountedDirectRes.ok) {
+          showToast(`Switched account → ${labelStr}`);
+          schedulePostSwitchRefresh();
+          return true;
+        }
+
         const clickEl = resolveClickableAccountRowElement(matched.el);
-        // Step 1: Clean native .click() (standard React & Radix menuitem click)
+        // Prevent React Router <a href="/portfolio"> from navigating away from the live Trade chart while still firing React onClick!
+        const isPortfolioAnchor = Boolean(
+          clickEl &&
+          String(clickEl.tagName || '').toUpperCase() === 'A' &&
+          /\/portfolio\b/i.test(String((clickEl.getAttribute && clickEl.getAttribute('href')) || ''))
+        );
+        if (isPortfolioAnchor && typeof clickEl.addEventListener === 'function') {
+          clickEl.addEventListener('click', (ev) => {
+            if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          }, { once: true });
+        }
+
+        // Clean native .click() on the true clickable inner element (<a> / [role="menuitem"] / <button>)
         if (typeof clickEl.click === 'function') {
           clickEl.click();
         } else {
@@ -8376,7 +8573,7 @@
           if (nowNorm && prevNormKey && nowNorm !== prevNormKey) return true;
           if (scrapeNativeAccountMenuItems(firmId).length === 0) return true;
           return false;
-        }, 240, 40);
+        }, 260, 40);
 
         if (!confirmed) {
           dispatchHypernovaClick(clickEl);
@@ -8394,21 +8591,7 @@
         } else {
           showToast(`Tap ${labelStr} in the open switcher`);
         }
-
-        setTimeout(() => {
-          syncMobileDockAccountSelector();
-          if (typeof syncMobileTopDockAccountMetrics === 'function') syncMobileTopDockAccountMetrics();
-          if (typeof syncHypernovaPositionsToMainWorld === 'function') syncHypernovaPositionsToMainWorld(true);
-        }, 260);
-        setTimeout(() => {
-          syncMobileDockAccountSelector();
-          if (typeof applyHypernovaWorkspacePanelsLayout === 'function') applyHypernovaWorkspacePanelsLayout();
-          if (typeof syncHypernovaPositionsToMainWorld === 'function') syncHypernovaPositionsToMainWorld(true);
-        }, 900);
-        setTimeout(() => {
-          syncMobileDockAccountSelector();
-          if (typeof applyHypernovaWorkspacePanelsLayout === 'function') applyHypernovaWorkspacePanelsLayout();
-        }, 1800);
+        schedulePostSwitchRefresh();
         return Boolean(finalOk);
       }
 
@@ -8529,6 +8712,11 @@
 
   async function openMobileDockAccountMenu(forceRefresh = false) {
     if (typeof closeStudioDropdown === 'function') closeStudioDropdown();
+    // Ask Main-World React Fiber to scan live venue accounts passively first (zero drawer flash!)
+    if (typeof postToMainWorlds === 'function') {
+      try { postToMainWorlds({ type: 'VEST_TV_SCAN_LIVE_ACCOUNTS_MAIN' }); } catch (e) {}
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
     const activeInfo = getMobileDockActiveAccountInfo();
     const cache = loadMobileAccountsCache();
     const cachedForFirm = Array.isArray(cache[activeInfo.firmId]) ? cache[activeInfo.firmId] : [];
