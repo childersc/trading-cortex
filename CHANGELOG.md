@@ -1,6 +1,18 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.184`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.185`) are documented in this file.
+
+---
+
+## [v1.1.185] — 2026-12-02
+
+### 🔝 Top-Most Stacking Fix for Pulled-Out Order Entry Drawer
+- **Always Top-Most Over Chart Overlays & Bottom Panels (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Raised the pulled-out Order Entry drawer (`#rail-right`, `.trade-right-column`, `.vest-cortex-oe-drawer`) from `z-index: 44` → `2147483500 !important` (with the protruding `ORDER` tab at `2147483501 !important`) and made its background 100% solid opaque with `isolation: isolate`.
+  - Automatically tags all ancestors between the Order Entry drawer and `<body>` with `.vest-cortex-oe-drawer-ancestor` inside `applyVenueWorkspaceDomTags()` (cleaned up in `clearVenueWorkspaceDomTags()`), breaking the pulled-out drawer out of lower `z-index` / `isolation` layout containers so bottom positions panels and third-party chart overlays (e.g. `WHAT IF` / companion bars) can never paint over it.
+  - Preserved full interactivity for popovers, selects, and modals opened from inside the drawer (e.g. Leverage modal, TIF dropdown, Cortex Settings) by elevating real Radix/dialog portals cleanly above the open drawer (`z-index: 2147483600 !important`).
+- **Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Verified `.vest-cortex-oe-drawer-ancestor` ancestor-chain tagging and top-most drawer / Radix portal `z-index` CSS rules.
 
 ---
 

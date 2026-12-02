@@ -2254,6 +2254,7 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(wsClasses.has('vest-hn-hide-bottom-ticker'), true);
       assert.strictEqual(vestBookCardMock._classes.has('vest-cortex-ob-panel'), true, 'Vest must tag Book/Trades card');
       assert.strictEqual(vestOrderColMock._classes.has('vest-cortex-oe-drawer'), true, 'Vest must tag Order Entry + Account Health column');
+      assert.strictEqual(vestWorkspaceMock._classes.has('vest-cortex-oe-drawer-ancestor'), true, 'Vest must tag Order Entry drawer ancestor chain to break out of lower stacking contexts');
       assert.strictEqual(vestFooterMock._classes.has('vest-cortex-bottom-ticker'), true, 'Vest must tag bottom marquee footer');
       assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '53px');
       const vestInjected = vestStatsStripMock.querySelectorAll('[data-vest-hn-topbar-node]');
@@ -2513,6 +2514,9 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(cssSrc.includes('html.vest-hn-hide-bottom-ticker .trade-page .bottom-bar'), true);
       assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled [data-testid="rail-right"]'), true);
       assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled .vest-cortex-oe-drawer'), true);
+      assert.strictEqual(cssSrc.includes('html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .vest-cortex-oe-drawer-ancestor'), true, 'Open Order Entry drawer must lift ancestor stacking contexts');
+      assert.strictEqual(cssSrc.includes('z-index: 2147483500 !important;'), true, 'Order Entry drawer must render strictly top-most when pulled out');
+      assert.strictEqual(cssSrc.includes('z-index: 2147483600 !important;'), true, 'Real Radix popovers/modals must still render cleanly above the pulled-out drawer');
       console.log('✓ Multi-Venue Workspace Panels (Hypernova, MFP, Vest: Order Book, Order Drawer, Ticker, TV Bottom Bar, Desktop & Mobile Top-Bar Account Stats & Anti-Lockup Guards) verified');
       console.log('All Hypernova Chart Visuals tests passed!');
     });

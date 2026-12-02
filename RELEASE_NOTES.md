@@ -1,3 +1,7 @@
+Trading Cortex v1.1.185 — Pulled-Out Order Entry Drawer Always Top-Most Over Overlays & Bottom Panels
+
+- **Order Entry Pull-Out Drawer Strictly Top-Most (`v1.1.185`)**: Fixed stacking-context layering across **Vest Markets**, **Hypernova**, and **My Funded Perps** so pulling out the right-hand Order Entry box renders 100% solid and strictly on top of chart overlays, companion extension pills, and the bottom Positions panel (while keeping real modals & dropdowns like Leverage, TIF, and Cortex Settings cleanly clickable on top of the drawer).
+
 Trading Cortex v1.1.184 — Standalone Auto-Trail (AT) Pill Next to External Position Pills (Vest Markets & Multi-Venue)
 
 - **Compact Standalone `AT` Pill (`v1.1.184`)**: Added a dedicated compact Cortex **`AT`** pill right next to external/third-party on-chart position pills (e.g. when another app renders its own `LONG / BE TP SL` pill on **Vest Markets**, or whenever Cortex's own Position Entry overlay is disabled). It auto-snaps `6px` to the left of the active position pill with live armed/waiting glow + dotted Auto-Trail preview line, supports horizontal drag-to-nudge (right-click to reset), and never duplicates the `AT` button when Cortex's full Entry Box is already shown.

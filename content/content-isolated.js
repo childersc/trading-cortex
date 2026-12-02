@@ -7766,6 +7766,7 @@
       document.querySelectorAll('.vest-cortex-ob-panel').forEach(el => el.classList.remove('vest-cortex-ob-panel'));
       document.querySelectorAll('.vest-cortex-ob-splitter').forEach(el => el.classList.remove('vest-cortex-ob-splitter'));
       document.querySelectorAll('.vest-cortex-oe-drawer').forEach(el => el.classList.remove('vest-cortex-oe-drawer'));
+      document.querySelectorAll('.vest-cortex-oe-drawer-ancestor').forEach(el => el.classList.remove('vest-cortex-oe-drawer-ancestor'));
       document.querySelectorAll('.vest-cortex-oe-splitter').forEach(el => el.classList.remove('vest-cortex-oe-splitter'));
       document.querySelectorAll('.vest-cortex-bottom-ticker').forEach(el => el.classList.remove('vest-cortex-bottom-ticker'));
     } catch (e) {}
@@ -7864,9 +7865,33 @@
     };
     syncTag('ob', domInfo.orderBookEl, 'vest-cortex-ob-panel');
     syncTag('obSplit', domInfo.orderBookSplitterEl, 'vest-cortex-ob-splitter');
+    const prevOe = lastTaggedWorkspaceEls.oe;
     syncTag('oe', domInfo.orderEntryEl, 'vest-cortex-oe-drawer');
     syncTag('oeSplit', domInfo.orderEntrySplitterEl, 'vest-cortex-oe-splitter');
     syncTag('ticker', domInfo.bottomTickerEl, 'vest-cortex-bottom-ticker');
+
+    // Tag all ancestors between the Order Entry drawer and <body> so opening the drawer breaks out of any
+    // lower z-index / isolation stacking context and sits strictly top-most over overlays & bottom panels!
+    try {
+      const wantAncestors = new Set();
+      let anc = domInfo.orderEntryEl ? domInfo.orderEntryEl.parentElement : null;
+      let depth = 0;
+      while (anc && anc !== document.body && anc !== document.documentElement && depth < 16) {
+        wantAncestors.add(anc);
+        anc = anc.parentElement;
+        depth++;
+      }
+      if (prevOe !== domInfo.orderEntryEl && typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('.vest-cortex-oe-drawer-ancestor').forEach(el => {
+          if (!wantAncestors.has(el) && el.classList) el.classList.remove('vest-cortex-oe-drawer-ancestor');
+        });
+      }
+      wantAncestors.forEach(el => {
+        if (el && el.classList && !el.classList.contains('vest-cortex-oe-drawer-ancestor')) {
+          el.classList.add('vest-cortex-oe-drawer-ancestor');
+        }
+      });
+    } catch (e) {}
   }
 
   function syncHypernovaOrderDrawerBounds(firmId = null, domInfoOverride = null) {
