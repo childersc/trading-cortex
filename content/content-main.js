@@ -4917,7 +4917,7 @@
         if (activeHypernovaDrag || activePriceAlertDrag) return;
         const target = e.target;
         if (!target || target.tagName !== 'CANVAS') return;
-        if (target.closest && target.closest('.vest-hn-position-box, .vest-hn-tpsl-box, .vest-hn-price-alert-box, .vest-cortex-standalone-at-pill, #vest-tv-mobile-price-menu, #overlap-manager-root')) {
+        if (target.closest && target.closest('.vest-hn-position-box, .vest-hn-tpsl-box, .vest-hn-price-alert-box, .vest-cortex-standalone-at-pill, .vest-cortex-spike-guard-pill, #vest-tv-mobile-price-menu, #overlap-manager-root')) {
           return;
         }
         const touch = e.touches[0];
@@ -5281,6 +5281,23 @@
       case 'VEST_TV_GLOBAL_DRAWINGS_UPDATE': {
         updateGlobalDrawingsSnapshot(payload && payload.drawings);
         restoreGlobalDrawings();
+        break;
+      }
+      case 'VEST_TV_SPIKE_GUARD_TOGGLE_PAUSE': {
+        if (typeof toggleSpikeGuardArmedForSymbol === 'function') {
+          const sym = (payload && payload.symbol) || latestHypernovaSymbolKey || '';
+          const nowArmed = toggleSpikeGuardArmedForSymbol(sym);
+          const sgCfg = getSpikeGuardConfig();
+          try {
+            window.top.postMessage({
+              type: 'VEST_TV_SHOW_TOAST',
+              message: nowArmed
+                ? `⚡ Spike Guard ARMED for ${sym || 'active trade'} (≥${sgCfg.sizeMultiplier}x bar → ${sgCfg.pullbackPct}% pullback flatten)`
+                : `Spike Guard PAUSED for ${sym || 'active trade'} (tap pill to re-arm)`
+            }, '*');
+          } catch (e) {}
+          scheduleIctSessionsRender(false);
+        }
         break;
       }
       case 'VEST_TV_GLOBAL_DRAWING_SCOPE_CONFIRMED': {
@@ -12471,6 +12488,98 @@
           font-size: 10px !important;
           gap: 4px !important;
         }
+        /* Rapid Bar Pullback Auto-Flatten Guard Pill (Desktop & Mobile) */
+        @keyframes vestSpikeGuardPulse {
+          0%, 100% { box-shadow: 0 0 8px rgba(249, 115, 22, 0.55), inset 0 1px 0 rgba(255, 237, 213, 0.28); }
+          50% { box-shadow: 0 0 18px rgba(249, 115, 22, 0.95), inset 0 1px 0 rgba(255, 237, 213, 0.42); }
+        }
+        .vest-cortex-spike-guard-pill {
+          position: absolute !important;
+          top: 8px !important;
+          right: 12px !important;
+          z-index: 31 !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          gap: 5px !important;
+          height: 24px !important;
+          min-height: 24px !important;
+          padding: 0 9px !important;
+          margin: 0 !important;
+          border-radius: 999px !important;
+          border: 1px solid rgba(56, 189, 248, 0.58) !important;
+          background: linear-gradient(180deg, rgba(10, 22, 38, 0.95), rgba(7, 14, 26, 0.95)) !important;
+          color: #e0f2fe !important;
+          font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
+          font-size: 10.5px !important;
+          font-weight: 800 !important;
+          letter-spacing: 0.35px !important;
+          font-variant-numeric: tabular-nums !important;
+          line-height: 1 !important;
+          white-space: nowrap !important;
+          cursor: pointer !important;
+          pointer-events: auto !important;
+          user-select: none !important;
+          -webkit-user-select: none !important;
+          touch-action: manipulation !important;
+          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55) !important;
+          -webkit-appearance: none !important;
+          appearance: none !important;
+        }
+        .vest-cortex-spike-guard-pill .vest-sg-dot {
+          width: 6px !important;
+          height: 6px !important;
+          border-radius: 50% !important;
+          background: #38bdf8 !important;
+          box-shadow: 0 0 7px rgba(56, 189, 248, 0.9) !important;
+          flex-shrink: 0 !important;
+        }
+        .vest-cortex-spike-guard-pill.is-building {
+          border-color: rgba(250, 204, 21, 0.72) !important;
+          color: #fef9c3 !important;
+        }
+        .vest-cortex-spike-guard-pill.is-building .vest-sg-dot {
+          background: #facc15 !important;
+          box-shadow: 0 0 8px rgba(250, 204, 21, 0.95) !important;
+        }
+        .vest-cortex-spike-guard-pill.is-spike {
+          border-color: rgba(249, 115, 22, 0.98) !important;
+          background: linear-gradient(180deg, rgba(124, 45, 18, 0.97), rgba(67, 20, 7, 0.97)) !important;
+          color: #ffedd5 !important;
+          animation: vestSpikeGuardPulse 1.1s ease-in-out infinite !important;
+        }
+        .vest-cortex-spike-guard-pill.is-spike .vest-sg-dot {
+          background: #fb923c !important;
+          box-shadow: 0 0 9px rgba(251, 146, 60, 1) !important;
+        }
+        .vest-cortex-spike-guard-pill.is-paused {
+          border-color: rgba(148, 163, 184, 0.42) !important;
+          background: rgba(15, 23, 42, 0.85) !important;
+          color: #94a3b8 !important;
+          opacity: 0.82 !important;
+        }
+        .vest-cortex-spike-guard-pill.is-paused .vest-sg-dot {
+          background: #64748b !important;
+          box-shadow: none !important;
+        }
+        .vest-cortex-spike-guard-pill.is-triggered {
+          border-color: rgba(16, 185, 129, 0.92) !important;
+          background: linear-gradient(180deg, rgba(6, 78, 59, 0.97), rgba(4, 47, 46, 0.97)) !important;
+          color: #d1fae5 !important;
+        }
+        .vest-cortex-spike-guard-pill.is-triggered .vest-sg-dot {
+          background: #34d399 !important;
+          box-shadow: 0 0 8px rgba(52, 211, 153, 1) !important;
+        }
+        .vest-cortex-spike-guard-pill.is-mobile-compact {
+          top: 6px !important;
+          right: 6px !important;
+          height: 22px !important;
+          min-height: 22px !important;
+          padding: 0 7px !important;
+          font-size: 9.5px !important;
+          gap: 4px !important;
+        }
       `;
       doc.head.appendChild(style);
     } catch (e) {}
@@ -13984,11 +14093,26 @@
       removeHypernovaPriceAlertWidgets(keepAlertIds);
     }
 
-    // 2. Active Position Overlay + Live Drag Preview for TP & SL + Auto-Trail Stop Engine
+    // 2. Active Position Overlay + Live Drag Preview for TP & SL + Auto-Trail Stop + Spike Flatten Guard
     if (!pos) {
       clearAutoTrailStateForSymbol(symbolKey);
+      clearSpikeGuardStateForSymbol(symbolKey);
       removeHypernovaOverlayWidgets();
       return;
+    }
+
+    const spikeGuardCfg = getSpikeGuardConfig();
+    const spikeGuardEval = spikeGuardCfg.enabled
+      ? runSpikeGuardForActivePosition({
+          pos,
+          symbolKey,
+          bars: latestAutoTrailChartBars,
+          livePrice: latestChartMarketPrice
+        })
+      : (removeSpikeGuardPill(), postSpikeGuardStatusToTop({ active: false }), null);
+    if (spikeGuardEval) {
+      drawSpikeGuardTriggerLine(ctx, spikeGuardCfg, spikeGuardEval, priceToY, cssWidth, cssHeight, isCompactMobileChart);
+      renderSpikeGuardPill({ targetCanvas, pos, symbolKey, cssWidth, cfg: spikeGuardCfg, evalRes: spikeGuardEval });
     }
 
     const autoTrailCfg = getAutoTrailConfig();
@@ -15260,6 +15384,583 @@
     };
   }
   // === END CORTEX AUTO-TRAIL STOP ENGINE ===
+
+  // === CORTEX SPIKE FLATTEN GUARD ENGINE ===
+  // Monitors active trades in real time on Desktop & Mobile: detects a rapid large bar
+  // expanding in your trade direction (>= sizeMultiplier x avg recent bar range within speedWindowSec)
+  // and immediately flattens the open position (no confirmation prompt) on a pullbackPct (default 10%) pullback.
+  const spikeGuardStateByKey = {};
+  let spikeGuardPillEl = null;
+  let lastSpikeGuardStatusSig = '';
+
+  function getSpikeGuardConfig() {
+    const raw = (currentSettings && currentSettings.spikeGuard && typeof currentSettings.spikeGuard === 'object')
+      ? currentSettings.spikeGuard
+      : {};
+    const clamp = (v, min, max, fallback) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+    return {
+      enabled: Boolean(raw.enabled),
+      autoArmOnOpenTrade: raw.autoArmOnOpenTrade !== false,
+      direction: raw.direction === 'both' ? 'both' : 'in_favor',
+      sizeMultiplier: Math.round(clamp(raw.sizeMultiplier, 1.1, 10, 2.0) * 100) / 100,
+      lookbackBars: Math.round(clamp(raw.lookbackBars, 3, 100, 14)),
+      speedWindowSec: Math.round(clamp(raw.speedWindowSec, 0, 300, 15)),
+      pullbackPct: Math.round(clamp(raw.pullbackPct, 1, 50, 10) * 10) / 10,
+      onlyWhenInProfit: Boolean(raw.onlyWhenInProfit),
+      showChartPill: raw.showChartPill !== false,
+      showTriggerLine: raw.showTriggerLine !== false,
+      voiceAlert: raw.voiceAlert !== false
+    };
+  }
+
+  function isSpikeGuardActiveMainWorldHost() {
+    if (typeof isAutoTrailSupportedMainWorldHost === 'function' && !isAutoTrailSupportedMainWorldHost()) return false;
+    const cfg = getSpikeGuardConfig();
+    return Boolean(cfg.enabled);
+  }
+
+  function computeRecentAverageBarRange(bars, lookbackBars = 14) {
+    if (!Array.isArray(bars) || bars.length < 4) return null;
+    const endIdx = bars.length - 1; // exclude live forming bar
+    const startIdx = Math.max(0, endIdx - Math.max(3, Math.round(Number(lookbackBars) || 14)));
+    let sum = 0;
+    let count = 0;
+    for (let i = startIdx; i < endIdx; i++) {
+      const b = bars[i];
+      if (!b) continue;
+      const hi = Number(b.high);
+      const lo = Number(b.low);
+      if (Number.isFinite(hi) && Number.isFinite(lo) && hi >= lo) {
+        const r = hi - lo;
+        if (r > 0) {
+          sum += r;
+          count++;
+        }
+      }
+    }
+    if (count < 3 || sum <= 0) return null;
+    return sum / count;
+  }
+
+  function evaluateSpikeGuardTick({ cfg, pos, state, bars, livePrice, nowMs }) {
+    const out = {
+      active: false,
+      armed: Boolean(state && state.armed),
+      triggered: Boolean(state && state.triggered),
+      shouldFlatten: false,
+      avgBarRange: null,
+      minSpikeSize: null,
+      currentRatio: 0,
+      spikeDetected: false,
+      spikeDirection: null,
+      spikeBase: null,
+      spikePeak: null,
+      spikeRange: 0,
+      spikeRatio: 0,
+      pullbackPctNow: 0,
+      triggerPrice: null,
+      livePrice: null
+    };
+    if (!cfg || !cfg.enabled || !pos || !state || !Array.isArray(bars) || bars.length < 4) {
+      return out;
+    }
+
+    const avgBarRange = computeRecentAverageBarRange(bars, cfg.lookbackBars);
+    if (!Number.isFinite(avgBarRange) || avgBarRange <= 0) {
+      return out;
+    }
+    const minSpikeSize = avgBarRange * cfg.sizeMultiplier;
+    const liveBar = bars[bars.length - 1];
+    if (!liveBar) return out;
+    const barTimeSec = Number(liveBar.timeSec ?? liveBar.time ?? 0);
+    const barOpen = Number(liveBar.open);
+    const barHigh = Number(liveBar.high);
+    const barLow = Number(liveBar.low);
+    const px = (Number.isFinite(Number(livePrice)) && Number(livePrice) > 0)
+      ? Number(livePrice)
+      : Number(liveBar.close);
+    if (!Number.isFinite(px) || px <= 0) return out;
+
+    const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    out.active = true;
+    out.avgBarRange = avgBarRange;
+    out.minSpikeSize = minSpikeSize;
+    out.livePrice = px;
+
+    if (state.triggered) {
+      out.triggered = true;
+      out.spikeDetected = Boolean(state.spikeDetected);
+      out.spikeDirection = state.spikeDirection;
+      out.spikeBase = state.spikeBase;
+      out.spikePeak = state.spikePeak;
+      out.spikeRange = state.spikeRange || 0;
+      out.spikeRatio = state.spikeRatio || 0;
+      out.triggerPrice = state.lastTriggerPrice || null;
+      return out;
+    }
+
+    let newHiPrinted = false;
+    let newLoPrinted = false;
+
+    // Candle rollover or first tick on this position
+    if (state.barTimeSec !== barTimeSec) {
+      const hadPrevBar = state.barTimeSec !== null && state.barTimeSec !== undefined;
+      state.barTimeSec = barTimeSec;
+      state.barFirstSeenAt = ts;
+      state.hadPrevBarOnThisTrade = hadPrevBar;
+      state.samples = [];
+      state.spikeDetected = false;
+      state.spikeDirection = null;
+      state.spikeBase = null;
+      state.spikePeak = null;
+      state.spikeRange = 0;
+      state.spikeRatio = 0;
+      state.spikeDetectedAt = 0;
+      state.lastTriggerPrice = null;
+      state.maxSeenBarHigh = Number.isFinite(barHigh) && barHigh > 0 ? barHigh : px;
+      state.minSeenBarLow = Number.isFinite(barLow) && barLow > 0 ? barLow : px;
+
+      // On a NEW candle opening while already in the trade, anchor at the candle's open and capture
+      // any intra-poll wick extreme so a sub-second flash-spike + 10% pullback is caught immediately!
+      // When first entering mid-candle, anchor ONLY at current live price (never retroactively trigger on pre-entry wicks!).
+      if (hadPrevBar && Number.isFinite(barOpen) && barOpen > 0) {
+        state.samples.push({ t: ts, price: barOpen });
+        const hasHi = Number.isFinite(barHigh) && barHigh > Math.max(barOpen, px);
+        const hasLo = Number.isFinite(barLow) && barLow > 0 && barLow < Math.min(barOpen, px);
+        if (px >= barOpen) {
+          if (hasLo) state.samples.push({ t: ts, price: barLow });
+          if (hasHi) state.samples.push({ t: ts, price: barHigh });
+        } else {
+          if (hasHi) state.samples.push({ t: ts, price: barHigh });
+          if (hasLo) state.samples.push({ t: ts, price: barLow });
+        }
+      }
+      state.samples.push({ t: ts, price: px });
+    } else {
+      // Capture any brand-new intra-poll high/low wick made AFTER our previous poll (works for both new-bar and post-entry mid-bar moves!)
+      const prevMaxHi = Number.isFinite(state.maxSeenBarHigh) ? state.maxSeenBarHigh : px;
+      const prevMinLo = Number.isFinite(state.minSeenBarLow) ? state.minSeenBarLow : px;
+      newHiPrinted = Number.isFinite(barHigh) && barHigh > prevMaxHi;
+      newLoPrinted = Number.isFinite(barLow) && barLow > 0 && barLow < prevMinLo;
+      if (newHiPrinted) state.maxSeenBarHigh = barHigh;
+      if (newLoPrinted) state.minSeenBarLow = barLow;
+      if (newHiPrinted && barHigh > px) {
+        state.samples.push({ t: ts, price: barHigh });
+      }
+      if (newLoPrinted && barLow < px) {
+        state.samples.push({ t: ts, price: barLow });
+      }
+      const lastS = state.samples.length ? state.samples[state.samples.length - 1] : null;
+      if (!lastS || lastS.price !== px || (ts - lastS.t) >= 250) {
+        state.samples.push({ t: ts, price: px });
+      }
+    }
+
+    const windowMs = cfg.speedWindowSec > 0 ? cfg.speedWindowSec * 1000 : 0;
+    if (windowMs > 0 && state.samples.length > 2) {
+      const cutoff = ts - windowMs;
+      // Keep at least the latest 2 samples so a jump across ticks is preserved
+      while (state.samples.length > 2 && state.samples[0].t < cutoff) {
+        state.samples.shift();
+      }
+    }
+    if (state.samples.length > 240) {
+      state.samples.splice(0, state.samples.length - 240);
+    }
+
+    const isShort = pos.side === 'short';
+    const allowUp = (!isShort) || cfg.direction === 'both';
+    const allowDown = isShort || cfg.direction === 'both';
+
+    // Single forward pass over rolling speed-window samples to detect true directional rapid expansion
+    let minSoFar = Infinity;
+    let maxSoFar = -Infinity;
+    let bestUp = { range: 0, base: px, peak: px };
+    let bestDown = { range: 0, base: px, peak: px };
+
+    // When speedWindowSec === 0 (size-only mode) on a new bar formed during the trade, also include bar open/wick
+    const scanSamples = state.samples;
+    if (windowMs === 0 && state.hadPrevBarOnThisTrade && Number.isFinite(barOpen) && barOpen > 0) {
+      minSoFar = Math.min(barOpen, Number.isFinite(barLow) ? barLow : barOpen);
+      maxSoFar = Math.max(barOpen, Number.isFinite(barHigh) ? barHigh : barOpen);
+    }
+    for (let i = 0; i < scanSamples.length; i++) {
+      const sp = scanSamples[i].price;
+      if (!Number.isFinite(sp) || sp <= 0) continue;
+      if (sp < minSoFar) minSoFar = sp;
+      if (sp > maxSoFar) maxSoFar = sp;
+      const upR = sp - minSoFar;
+      if (upR > bestUp.range) {
+        bestUp = { range: upR, base: minSoFar, peak: sp };
+      }
+      const downR = maxSoFar - sp;
+      if (downR > bestDown.range) {
+        bestDown = { range: downR, base: maxSoFar, peak: sp };
+      }
+    }
+
+    const activeDirRatio = Math.max(
+      allowUp ? (bestUp.range / avgBarRange) : 0,
+      allowDown ? (bestDown.range / avgBarRange) : 0
+    );
+    out.currentRatio = Math.round(activeDirRatio * 100) / 100;
+
+    // Latch rapid spike once expansion hits sizeMultiplier x avgBarRange within the speed window
+    if (!state.spikeDetected) {
+      if (allowUp && bestUp.range >= minSpikeSize && (!allowDown || bestUp.range >= bestDown.range)) {
+        state.spikeDetected = true;
+        state.spikeDirection = 'up';
+        state.spikeBase = bestUp.base;
+        state.spikePeak = Math.max(bestUp.peak, px);
+        state.spikeRange = state.spikePeak - state.spikeBase;
+        state.spikeRatio = state.spikeRange / avgBarRange;
+        state.spikeDetectedAt = ts;
+      } else if (allowDown && bestDown.range >= minSpikeSize) {
+        state.spikeDetected = true;
+        state.spikeDirection = 'down';
+        state.spikeBase = bestDown.base;
+        state.spikePeak = Math.min(bestDown.peak, px);
+        state.spikeRange = state.spikeBase - state.spikePeak;
+        state.spikeRatio = state.spikeRange / avgBarRange;
+        state.spikeDetectedAt = ts;
+      }
+    }
+
+    if (state.spikeDetected) {
+      // Dynamically ratchet peak/trough (including any fresh post-poll wick extreme) if the rapid bar extends further before pulling back
+      const upCandidate = (newHiPrinted && Number.isFinite(barHigh)) ? Math.max(px, barHigh) : px;
+      const downCandidate = (newLoPrinted && Number.isFinite(barLow) && barLow > 0) ? Math.min(px, barLow) : px;
+      if (state.spikeDirection === 'up' && upCandidate > state.spikePeak) {
+        state.spikePeak = upCandidate;
+        state.spikeRange = state.spikePeak - state.spikeBase;
+        state.spikeRatio = state.spikeRange / avgBarRange;
+      } else if (state.spikeDirection === 'down' && downCandidate < state.spikePeak) {
+        state.spikePeak = downCandidate;
+        state.spikeRange = state.spikeBase - state.spikePeak;
+        state.spikeRatio = state.spikeRange / avgBarRange;
+      }
+
+      const pullbackFraction = cfg.pullbackPct / 100;
+      const triggerPrice = state.spikeDirection === 'up'
+        ? state.spikePeak - state.spikeRange * pullbackFraction
+        : state.spikePeak + state.spikeRange * pullbackFraction;
+      const pullbackPctNow = state.spikeRange > 0
+        ? Math.max(0, ((state.spikeDirection === 'up' ? (state.spikePeak - px) : (px - state.spikePeak)) / state.spikeRange) * 100)
+        : 0;
+      state.lastTriggerPrice = triggerPrice;
+
+      out.spikeDetected = true;
+      out.spikeDirection = state.spikeDirection;
+      out.spikeBase = state.spikeBase;
+      out.spikePeak = state.spikePeak;
+      out.spikeRange = state.spikeRange;
+      out.spikeRatio = Math.round(state.spikeRatio * 100) / 100;
+      out.currentRatio = out.spikeRatio;
+      out.pullbackPctNow = Math.round(pullbackPctNow * 10) / 10;
+      out.triggerPrice = triggerPrice;
+
+      const isInProfit = isShort
+        ? (px < Number(pos.entryPrice) || (Number.isFinite(pos.unrealizedPnl) && pos.unrealizedPnl > 0))
+        : (px > Number(pos.entryPrice) || (Number.isFinite(pos.unrealizedPnl) && pos.unrealizedPnl > 0));
+      const passesProfitGate = !cfg.onlyWhenInProfit || isInProfit;
+
+      if (state.armed && !state.triggered && passesProfitGate && pullbackPctNow >= cfg.pullbackPct) {
+        state.triggered = true;
+        state.triggeredAt = ts;
+        out.triggered = true;
+        out.shouldFlatten = true;
+      }
+    }
+
+    return out;
+  }
+
+  function makeSpikeGuardKey(symbolKey) {
+    const resolvedFirm = (typeof getAutoTrailMainWorldFirmId === 'function' ? getAutoTrailMainWorldFirmId() : null) ||
+      (typeof getChartVisualsMainWorldFirmId === 'function' ? getChartVisualsMainWorldFirmId() : null) ||
+      'hypernova';
+    const accId = (activeTradingAccount && activeTradingAccount.accountId) || 'default';
+    const sym = normalizeHypernovaMainSymbol(symbolKey || '');
+    return `${resolvedFirm}::${accId}::${sym}`;
+  }
+
+  function getOrInitSpikeGuardState(pos, cfg) {
+    if (!pos) return null;
+    const key = makeSpikeGuardKey(pos.symbol);
+    const posKey = makeAutoTrailPositionKey(pos);
+    let st = spikeGuardStateByKey[key];
+    if (!st || st.positionKey !== posKey) {
+      st = {
+        key,
+        positionKey: posKey,
+        symbol: normalizeHypernovaMainSymbol(pos.symbol),
+        side: pos.side === 'short' ? 'short' : 'long',
+        armed: Boolean(cfg && cfg.enabled && cfg.autoArmOnOpenTrade !== false),
+        userPausedLocally: false,
+        barTimeSec: null,
+        barFirstSeenAt: 0,
+        hadPrevBarOnThisTrade: false,
+        samples: [],
+        spikeDetected: false,
+        spikeDirection: null,
+        spikeBase: null,
+        spikePeak: null,
+        spikeRange: 0,
+        spikeRatio: 0,
+        spikeDetectedAt: 0,
+        lastTriggerPrice: null,
+        triggered: false,
+        triggeredAt: 0
+      };
+      spikeGuardStateByKey[key] = st;
+    } else if (cfg && cfg.enabled && cfg.autoArmOnOpenTrade !== false && !st.armed && !st.userPausedLocally) {
+      st.armed = true;
+    }
+    return st;
+  }
+
+  function toggleSpikeGuardArmedForSymbol(symbolKey) {
+    const key = makeSpikeGuardKey(symbolKey || latestHypernovaSymbolKey || '');
+    const st = spikeGuardStateByKey[key];
+    if (!st) return false;
+    st.armed = !st.armed;
+    st.userPausedLocally = !st.armed;
+    if (st.armed && st.triggered) {
+      // Allow manual re-arming if user explicitly taps after a prior attempt
+      st.triggered = false;
+      st.spikeDetected = false;
+    }
+    return st.armed;
+  }
+
+  function clearSpikeGuardStateForSymbol(symbolKey) {
+    const key = makeSpikeGuardKey(symbolKey || '');
+    if (spikeGuardStateByKey[key]) {
+      delete spikeGuardStateByKey[key];
+    }
+    removeSpikeGuardPill();
+    postSpikeGuardStatusToTop({ active: false });
+  }
+
+  function postSpikeGuardStatusToTop(statusObj) {
+    try {
+      const payload = statusObj && statusObj.active
+        ? {
+            active: true,
+            symbol: statusObj.symbol || '',
+            armed: Boolean(statusObj.armed),
+            spikeDetected: Boolean(statusObj.spikeDetected),
+            triggered: Boolean(statusObj.triggered),
+            currentRatio: Number(statusObj.currentRatio || 0),
+            pullbackPctNow: Number(statusObj.pullbackPctNow || 0),
+            targetPullbackPct: Number(statusObj.targetPullbackPct || 10),
+            triggerPrice: Number.isFinite(Number(statusObj.triggerPrice)) ? Number(statusObj.triggerPrice) : null
+          }
+        : { active: false };
+      const sig = JSON.stringify(payload);
+      if (sig === lastSpikeGuardStatusSig) return;
+      lastSpikeGuardStatusSig = sig;
+      window.top.postMessage({ type: 'VEST_TV_SPIKE_GUARD_STATUS', payload }, '*');
+    } catch (e) {}
+  }
+
+  function removeSpikeGuardPill() {
+    if (spikeGuardPillEl && spikeGuardPillEl.isConnected) {
+      try { spikeGuardPillEl.remove(); } catch (e) {}
+    }
+    spikeGuardPillEl = null;
+  }
+
+  function runSpikeGuardForActivePosition({ pos, symbolKey, bars, livePrice, nowMs = Date.now() }) {
+    const cfg = getSpikeGuardConfig();
+    if (!cfg.enabled || !pos) {
+      removeSpikeGuardPill();
+      postSpikeGuardStatusToTop({ active: false });
+      return null;
+    }
+    const st = getOrInitSpikeGuardState(pos, cfg);
+    if (!st) return null;
+    const evalRes = evaluateSpikeGuardTick({ cfg, pos, state: st, bars, livePrice, nowMs });
+
+    postSpikeGuardStatusToTop({
+      active: true,
+      symbol: pos.symbol,
+      armed: evalRes.armed,
+      spikeDetected: evalRes.spikeDetected,
+      triggered: evalRes.triggered,
+      currentRatio: evalRes.currentRatio,
+      pullbackPctNow: evalRes.pullbackPctNow,
+      targetPullbackPct: cfg.pullbackPct,
+      triggerPrice: evalRes.triggerPrice
+    });
+
+    if (evalRes.shouldFlatten) {
+      // Immediately execute zero-prompt flatten: fire native close bridge if available AND dispatch instant isolated-world close!
+      let closedViaNative = false;
+      try {
+        if (typeof pos.nativeCloseFn === 'function') {
+          closedViaNative = Boolean(pos.nativeCloseFn());
+        }
+      } catch (e) {}
+      try {
+        window.top.postMessage({
+          type: 'VEST_TV_SPIKE_GUARD_FLATTEN',
+          payload: {
+            symbol: pos.symbol,
+            side: pos.side,
+            entryPrice: pos.entryPrice,
+            livePrice: evalRes.livePrice,
+            spikeBase: evalRes.spikeBase,
+            spikePeak: evalRes.spikePeak,
+            spikeRatio: evalRes.spikeRatio,
+            pullbackPctNow: evalRes.pullbackPctNow,
+            targetPullbackPct: cfg.pullbackPct,
+            triggerPrice: evalRes.triggerPrice,
+            closedViaNative
+          }
+        }, '*');
+      } catch (e) {}
+    }
+
+    return evalRes;
+  }
+
+  function drawSpikeGuardTriggerLine(ctx, cfg, evalRes, priceToY, cssWidth, cssHeight, isCompactMobileChart) {
+    if (
+      !cfg ||
+      !cfg.enabled ||
+      !cfg.showTriggerLine ||
+      !evalRes ||
+      !evalRes.armed ||
+      !evalRes.spikeDetected ||
+      !Number.isFinite(evalRes.triggerPrice) ||
+      evalRes.triggerPrice <= 0
+    ) {
+      return;
+    }
+    const y = priceToY(evalRes.triggerPrice);
+    if (y === null || !Number.isFinite(y) || y < -4 || y > cssHeight + 4) return;
+    const clampedY = Math.max(4, Math.min(cssHeight - 4, y));
+    ctx.save();
+    ctx.strokeStyle = '#f97316';
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(0, clampedY);
+    ctx.lineTo(cssWidth, clampedY);
+    ctx.stroke();
+
+    const tagText = `⚡ FLATTEN ${cfg.pullbackPct}% · $${formatHypernovaDisplayPrice(evalRes.triggerPrice)}`;
+    const tagFs = isCompactMobileChart ? 9 : 10.5;
+    ctx.setLineDash([]);
+    ctx.font = `800 ${tagFs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+    const padX = isCompactMobileChart ? 5 : 7;
+    const pillH = isCompactMobileChart ? 16 : 19;
+    const pillW = ctx.measureText(tagText).width + padX * 2;
+    const pillX = isCompactMobileChart ? 6 : 10;
+    const pillY = Math.max(4, Math.min(cssHeight - pillH - 4, clampedY - pillH / 2));
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+    ctx.fillStyle = 'rgba(67, 20, 7, 0.94)';
+    ctx.fill();
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffedd5';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tagText, pillX + padX, pillY + pillH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  function renderSpikeGuardPill({ targetCanvas, pos, symbolKey, cssWidth, cfg, evalRes }) {
+    if (!targetCanvas || !targetCanvas.parentElement || !pos || !cfg || !cfg.enabled || !cfg.showChartPill || !evalRes) {
+      removeSpikeGuardPill();
+      return;
+    }
+    const ownerDoc = targetCanvas.ownerDocument || document;
+    const parentEl = targetCanvas.parentElement;
+    ensureHypernovaOverlayStyles(ownerDoc);
+    try {
+      const parentPos = ownerDoc.defaultView ? ownerDoc.defaultView.getComputedStyle(parentEl).position : '';
+      if (!parentPos || parentPos === 'static') {
+        parentEl.style.position = 'relative';
+      }
+    } catch (e) {}
+
+    let pill = spikeGuardPillEl;
+    if (!pill || !pill.isConnected || pill.parentElement !== parentEl) {
+      removeSpikeGuardPill();
+      pill = ownerDoc.createElement('button');
+      pill.id = 'vest-cortex-spike-guard-pill';
+      pill.type = 'button';
+      pill.className = 'vest-cortex-spike-guard-pill';
+      pill.innerHTML = '<span class="vest-sg-dot"></span><span class="vest-sg-text"></span>';
+      ['mousedown', 'pointerdown'].forEach(evt => {
+        pill.addEventListener(evt, ev => ev.stopPropagation());
+      });
+      parentEl.appendChild(pill);
+      spikeGuardPillEl = pill;
+    }
+
+    const isCompactMobile = cssWidth <= 560;
+    const isTriggered = Boolean(evalRes.triggered);
+    const isSpike = Boolean(evalRes.armed && evalRes.spikeDetected && !isTriggered);
+    const isBuilding = Boolean(evalRes.armed && !isSpike && !isTriggered && evalRes.currentRatio >= Math.max(1.0, cfg.sizeMultiplier * 0.6));
+    const isPaused = !evalRes.armed && !isTriggered;
+
+    pill.classList.toggle('is-mobile-compact', isCompactMobile);
+    pill.classList.toggle('is-triggered', isTriggered);
+    pill.classList.toggle('is-spike', isSpike);
+    pill.classList.toggle('is-building', isBuilding);
+    pill.classList.toggle('is-paused', isPaused);
+
+    let textStr;
+    if (isTriggered) {
+      textStr = '✓ FLATTENED';
+    } else if (isPaused) {
+      textStr = isCompactMobile ? 'SG OFF' : 'SG PAUSED';
+    } else if (isSpike) {
+      textStr = `⚡ SG ${evalRes.spikeRatio.toFixed(1)}x · ${evalRes.pullbackPctNow.toFixed(0)}%/${cfg.pullbackPct}%`;
+    } else if (isBuilding) {
+      textStr = `SG ${evalRes.currentRatio.toFixed(1)}x/${cfg.sizeMultiplier}x`;
+    } else {
+      textStr = isCompactMobile ? `SG ${cfg.pullbackPct}%` : `SG ${cfg.sizeMultiplier}x → ${cfg.pullbackPct}%`;
+    }
+
+    const txtEl = pill.querySelector('.vest-sg-text');
+    if (txtEl && txtEl.textContent !== textStr) {
+      txtEl.textContent = textStr;
+    }
+
+    const dirDesc = cfg.direction === 'both' ? 'either direction' : 'in-favor';
+    const spdDesc = cfg.speedWindowSec > 0 ? ` within ${cfg.speedWindowSec}s` : '';
+    const trigDesc = (isSpike && Number.isFinite(evalRes.triggerPrice))
+      ? ` · Flatten at $${formatHypernovaDisplayPrice(evalRes.triggerPrice)}`
+      : '';
+    pill.title = isPaused
+      ? `Spike Flatten Guard PAUSED for ${pos.symbol} · Click to re-arm`
+      : `Spike Flatten Guard ARMED (${dirDesc} ≥${cfg.sizeMultiplier}x avg bar${spdDesc} → instant flatten on ${cfg.pullbackPct}% pullback)${trigDesc} · Click to pause for this trade`;
+
+    pill.onclick = (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      const nowArmed = toggleSpikeGuardArmedForSymbol(pos.symbol || symbolKey);
+      try {
+        window.top.postMessage({
+          type: 'VEST_TV_SHOW_TOAST',
+          message: nowArmed
+            ? `⚡ Spike Guard ARMED for ${pos.symbol} (≥${cfg.sizeMultiplier}x bar → ${cfg.pullbackPct}% pullback flatten)`
+            : `Spike Guard PAUSED for ${pos.symbol} (click pill to re-arm)`
+        }, '*');
+      } catch (e) {}
+      scheduleIctSessionsRender(false);
+    };
+  }
+  // === END CORTEX SPIKE FLATTEN GUARD ENGINE ===
 
   const nyDateFormatter = (() => {
     try {
@@ -21226,8 +21927,13 @@
     const accountsRiskEnabled = Boolean(accountsRiskConfig && accountsRiskConfig.enabled);
     const hypernovaVisualsEnabled = isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled;
     const autoTrailEnabled = isAutoTrailActiveMainWorldHost();
+    const spikeGuardEnabled = isSpikeGuardActiveMainWorldHost();
     if (!failLinesEnabled) removeFailPriceLineButtons();
     if (!cortexIndicatorEnabled) syncCortexManualBuyButton(false, '', null);
+    if (!spikeGuardEnabled) {
+      removeSpikeGuardPill();
+      postSpikeGuardStatusToTop({ active: false });
+    }
     if (!hypernovaVisualsEnabled) {
       if (autoTrailEnabled) {
         removeHypernovaOverlayWidgets('entry');
@@ -21266,10 +21972,12 @@
       clearIctPriceScaleBadges();
       removeFailPriceLineButtons();
       removeHypernovaOverlayWidgets();
+      removeSpikeGuardPill();
+      postSpikeGuardStatusToTop({ active: false });
       syncCortexManualBuyButton(false, '', null);
     };
 
-    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !autoTrailEnabled) {
+    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !autoTrailEnabled && !spikeGuardEnabled) {
       clearAllChartOverlays();
       return;
     }
@@ -22585,7 +23293,7 @@
       removeHypernovaOverlayWidgets('entry');
       removeHypernovaOverlayWidgets('tp');
       removeHypernovaOverlayWidgets('sl');
-      if (autoTrailEnabled) {
+      if (autoTrailEnabled || spikeGuardEnabled) {
         const ownerDoc = targetCanvas.ownerDocument || document;
         const paneRect = typeof targetCanvas.getBoundingClientRect === 'function'
           ? targetCanvas.getBoundingClientRect()
@@ -22606,34 +23314,57 @@
           }
         }
         if (bgPos) {
-          const autoTrailCfg = getAutoTrailConfig();
-          const autoTrailEval = runAutoTrailForActivePosition({
-            pos: bgPos,
-            symbolKey,
-            mainSeries,
-            bars,
-            barIntervalSec,
-            livePrice: latestChartMarketPrice
-          });
-          drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, bgPos.slPrice, priceToY, cssWidth, cssHeight, 11, cssWidth <= 560);
-          renderStandaloneAutoTrailPill({
-            targetCanvas,
-            pos: bgPos,
-            symbolKey,
-            mainSeries,
-            priceToY,
-            cssWidth,
-            cssHeight,
-            autoTrailCfg,
-            autoTrailEval,
-            externalPillInfo: extPillInfo
-          });
+          if (autoTrailEnabled) {
+            const autoTrailCfg = getAutoTrailConfig();
+            const autoTrailEval = runAutoTrailForActivePosition({
+              pos: bgPos,
+              symbolKey,
+              mainSeries,
+              bars,
+              barIntervalSec,
+              livePrice: latestChartMarketPrice
+            });
+            drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, bgPos.slPrice, priceToY, cssWidth, cssHeight, 11, cssWidth <= 560);
+            renderStandaloneAutoTrailPill({
+              targetCanvas,
+              pos: bgPos,
+              symbolKey,
+              mainSeries,
+              priceToY,
+              cssWidth,
+              cssHeight,
+              autoTrailCfg,
+              autoTrailEval,
+              externalPillInfo: extPillInfo
+            });
+          } else {
+            removeStandaloneAutoTrailPill();
+          }
+          if (spikeGuardEnabled) {
+            const sgCfg = getSpikeGuardConfig();
+            const sgEval = runSpikeGuardForActivePosition({
+              pos: bgPos,
+              symbolKey,
+              bars,
+              livePrice: latestChartMarketPrice
+            });
+            if (sgEval) {
+              drawSpikeGuardTriggerLine(ctx, sgCfg, sgEval, priceToY, cssWidth, cssHeight, cssWidth <= 560);
+              renderSpikeGuardPill({ targetCanvas, pos: bgPos, symbolKey, cssWidth, cfg: sgCfg, evalRes: sgEval });
+            }
+          } else {
+            removeSpikeGuardPill();
+            postSpikeGuardStatusToTop({ active: false });
+          }
         } else {
           clearAutoTrailStateForSymbol(symbolKey);
           removeStandaloneAutoTrailPill();
+          clearSpikeGuardStateForSymbol(symbolKey);
         }
       } else {
         removeStandaloneAutoTrailPill();
+        removeSpikeGuardPill();
+        postSpikeGuardStatusToTop({ active: false });
       }
     }
 
@@ -24350,7 +25081,8 @@
         (currentSettings.cortexIndicator && currentSettings.cortexIndicator.enabled) ||
         (currentSettings.orderBlocks && currentSettings.orderBlocks.enabled) ||
         (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
-        isAutoTrailActiveMainWorldHost())
+        isAutoTrailActiveMainWorldHost() ||
+        isSpikeGuardActiveMainWorldHost())
     ) {
       setupIctSessionIndicators();
     }

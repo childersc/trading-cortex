@@ -962,6 +962,56 @@
     return `${rule}. ${act}. ${arm} · Remembers account & instrument across refreshes · ${cfg.minUpdateIntervalSec}s cooldown${cfg.onlyTighten ? ' · Tighten only' : ''}.`;
   }
 
+  const DEFAULT_SPIKE_GUARD = {
+    enabled: false,
+    autoArmOnOpenTrade: true,
+    direction: 'in_favor', // 'in_favor' | 'both'
+    sizeMultiplier: 2.0,
+    lookbackBars: 14,
+    speedWindowSec: 15,
+    pullbackPct: 10,
+    onlyWhenInProfit: false,
+    showChartPill: true,
+    showTriggerLine: true,
+    voiceAlert: true
+  };
+
+  function normalizeSpikeGuardConfig(rawCfg) {
+    const src = rawCfg && typeof rawCfg === 'object' ? rawCfg : {};
+    const clamp = (v, min, max, fallback) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+    return {
+      enabled: Boolean(src.enabled),
+      autoArmOnOpenTrade: src.autoArmOnOpenTrade !== false,
+      direction: src.direction === 'both' ? 'both' : 'in_favor',
+      sizeMultiplier: Math.round(clamp(src.sizeMultiplier, 1.1, 10, DEFAULT_SPIKE_GUARD.sizeMultiplier) * 100) / 100,
+      lookbackBars: Math.round(clamp(src.lookbackBars, 3, 100, DEFAULT_SPIKE_GUARD.lookbackBars)),
+      speedWindowSec: Math.round(clamp(src.speedWindowSec, 0, 300, DEFAULT_SPIKE_GUARD.speedWindowSec)),
+      pullbackPct: Math.round(clamp(src.pullbackPct, 1, 50, DEFAULT_SPIKE_GUARD.pullbackPct) * 10) / 10,
+      onlyWhenInProfit: Boolean(src.onlyWhenInProfit),
+      showChartPill: src.showChartPill !== false,
+      showTriggerLine: src.showTriggerLine !== false,
+      voiceAlert: src.voiceAlert !== false
+    };
+  }
+
+  function formatSpikeGuardBadge(rawCfg) {
+    const cfg = normalizeSpikeGuardConfig(rawCfg);
+    if (!cfg.enabled) return 'OFF';
+    return `${cfg.sizeMultiplier}x · ${cfg.pullbackPct}%`;
+  }
+
+  function formatSpikeGuardSummary(rawCfg) {
+    const cfg = normalizeSpikeGuardConfig(rawCfg);
+    const dir = cfg.direction === 'both' ? 'either-direction rapid bar' : 'in-favor rapid surge bar';
+    const spd = cfg.speedWindowSec > 0 ? ` formed within ≤ ${cfg.speedWindowSec}s` : '';
+    const arm = cfg.autoArmOnOpenTrade ? 'Auto-arms on every open trade' : 'Manual per-trade arm via chart pill';
+    const profit = cfg.onlyWhenInProfit ? ' · Only while in profit' : '';
+    return `${arm} · Watches for an ${dir} ≥ ${cfg.sizeMultiplier}× the ${cfg.lookbackBars}-bar average${spd} · Immediately Market-Closes (no confirmation prompt) on a ${cfg.pullbackPct}% pullback from its peak${profit}.`;
+  }
+
   const DEFAULT_ORDER_BLOCKS = {
     enabled: false,
     swingLookback: 5,
@@ -2390,6 +2440,7 @@
     rangeDetector: JSON.parse(JSON.stringify(DEFAULT_RANGE_DETECTOR)),
     autoTrail: JSON.parse(JSON.stringify(DEFAULT_AUTO_TRAIL)),
     autoTrailRecords: {},
+    spikeGuard: JSON.parse(JSON.stringify(DEFAULT_SPIKE_GUARD)),
     chartPriceAlerts: [],
     debugMode: false,
     dialogGlassEffect: false,
@@ -3023,6 +3074,9 @@
       }
       if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
         applyHypernovaWorkspacePanelsLayout();
+      }
+      if (typeof syncMobileDockSpikeGuardChip === 'function') {
+        syncMobileDockSpikeGuardChip();
       }
     } catch (e) {}
 
@@ -4608,6 +4662,14 @@
       if (isTopWindow && isChartVisualsHost()) {
         const noticePayload = event.data.payload || {};
         markHypernovaManualCloseRequested(noticePayload.symbol || currentInstrument);
+      }
+    } else if (type === 'VEST_TV_SPIKE_GUARD_FLATTEN') {
+      if (isTopWindow && isAutoTrailSupportedHost() && typeof executeInstantSpikeGuardFlatten === 'function') {
+        executeInstantSpikeGuardFlatten(event.data.payload || {});
+      }
+    } else if (type === 'VEST_TV_SPIKE_GUARD_STATUS') {
+      if (isTopWindow && typeof handleSpikeGuardStatusUpdate === 'function') {
+        handleSpikeGuardStatusUpdate(event.data.payload || {});
       }
     } else if (type === 'VEST_TV_CHART_PRICE_ALERT_UPSERT') {
       if (isTopWindow && isExtensionValid() && event.data.payload && typeof event.data.payload === 'object') {
@@ -7358,6 +7420,219 @@
       await collapseAutoExpandedMobilePositionCard(symbol, savedScrollY);
     }
     showToast(`Use ${venueLabel}'s Close button to exit ${symbol || 'position'}`);
+  }
+
+  let latestSpikeGuardStatus = { active: false };
+  let lastSpikeGuardFlattenAt = 0;
+
+  async function autoConfirmAnyExchangeCloseDialog(timeoutMs = 950) {
+    const confirmBtn = await waitForHypernovaCondition(() => {
+      const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], div[class*="modal" i]'));
+      for (let i = 0; i < dialogs.length; i++) {
+        const d = dialogs[i];
+        if (!d || (d.id && d.id.startsWith('vest-'))) continue;
+        if (d.getAttribute && d.getAttribute('data-state') === 'closed') continue;
+        const r = typeof d.getBoundingClientRect === 'function' ? d.getBoundingClientRect() : null;
+        if (r && (r.width < 120 || r.height < 60)) continue;
+        const btns = Array.from(d.querySelectorAll('button, [role="button"]'));
+        const hit = btns.find(b => {
+          if (!b || b.disabled) return false;
+          const t = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          return /^(confirm|market\s*close|close\s*position|close|flatten|yes|proceed)$/.test(t) ||
+            (t.includes('confirm') && !t.includes('cancel')) ||
+            t.includes('close position');
+        });
+        if (hit) return hit;
+      }
+      return null;
+    }, timeoutMs, 35);
+    if (confirmBtn) {
+      dispatchHypernovaClick(confirmBtn);
+      return true;
+    }
+    return false;
+  }
+
+  function findThirdPartyCompanionCloseButton(symbol) {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+    const normSym = normalizeHypernovaBaseSymbol(symbol || '');
+    const winH = window.innerHeight || 900;
+    try {
+      // 1. Companion bottom position bar (e.g. TV Copier / Vela: "NVDA LONG 20.231 ... [50%] [Close]")
+      const candidates = document.querySelectorAll('div, section, footer, li');
+      for (let i = 0; i < candidates.length && i < 600; i++) {
+        const el = candidates[i];
+        if (!el || el.nodeType !== 1) continue;
+        if (typeof isCortexOwnedElement === 'function' && isCortexOwnedElement(el)) continue;
+        const txt = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (txt.length < 18 || txt.length > 420) continue;
+        if (!/\b(LONG|SHORT)\b/i.test(txt) || !/\bEntry\b/i.test(txt)) continue;
+        if (normSym && !txt.toUpperCase().includes(normSym)) continue;
+        const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        if (!r || r.width < 160 || r.height < 20 || r.height > 160 || r.top < winH * 0.4) continue;
+        const btns = Array.from(el.querySelectorAll('button, [role="button"]'));
+        const closeBtn = btns.find(b => /^(close|market\s*close|flatten|exit)$/i.test((b.innerText || b.textContent || '').trim()));
+        if (closeBtn && !closeBtn.disabled) return closeBtn;
+      }
+      // 2. Active symbol floating quick-trade bar FLAT button (e.g. "NVDA-USD ... FLAT")
+      const allBtns = Array.from(document.querySelectorAll('button, [role="button"]'));
+      for (let i = 0; i < allBtns.length && i < 400; i++) {
+        const b = allBtns[i];
+        if (!b || b.disabled) continue;
+        if (typeof isCortexOwnedElement === 'function' && isCortexOwnedElement(b)) continue;
+        const t = (b.innerText || b.textContent || '').trim();
+        if (!/^flat(ten)?$/i.test(t)) continue;
+        const br = typeof b.getBoundingClientRect === 'function' ? b.getBoundingClientRect() : null;
+        if (!br || br.width <= 0 || br.height <= 0) continue;
+        const barParent = b.closest('div, section');
+        const barTxt = barParent ? String(barParent.textContent || '').toUpperCase() : '';
+        if (!normSym || barTxt.includes(normSym)) return b;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function executeInstantSpikeGuardFlatten(payload = {}) {
+    const now = Date.now();
+    if (now - lastSpikeGuardFlattenAt < 1200) return false;
+    lastSpikeGuardFlattenAt = now;
+
+    const symbol = String(payload.symbol || currentInstrument || '').trim();
+    const side = String(payload.side || 'long').toUpperCase();
+    const venueLabel = getChartVisualsHostDisplayName();
+    const ratioStr = Number.isFinite(Number(payload.spikeRatio)) ? `${Number(payload.spikeRatio).toFixed(1)}x` : 'rapid';
+    const pbStr = Number.isFinite(Number(payload.pullbackPctNow)) ? `${Number(payload.pullbackPctNow).toFixed(1)}%` : `${payload.targetPullbackPct || 10}%`;
+    const peakStr = Number.isFinite(Number(payload.spikePeak)) ? `$${formatHypernovaOrderPrice(payload.spikePeak)}` : '';
+    const liveStr = Number.isFinite(Number(payload.livePrice)) ? `$${formatHypernovaOrderPrice(payload.livePrice)}` : '';
+    const priceSuffix = (peakStr && liveStr) ? ` (${peakStr} → ${liveStr})` : '';
+
+    if (isChartVisualsHost() && typeof markHypernovaManualCloseRequested === 'function') {
+      markHypernovaManualCloseRequested(symbol);
+    }
+
+    const sgCfg = normalizeSpikeGuardConfig(settings.spikeGuard);
+    if (sgCfg.voiceAlert && typeof speakCortexVoicePhrase === 'function') {
+      try {
+        speakCortexVoicePhrase(`Spike guard flattened ${symbol || 'active position'}`);
+      } catch (e) {}
+    }
+
+    let didAutoExpandMobileCard = false;
+    const savedScrollY = (typeof window !== 'undefined' && Number.isFinite(window.scrollY)) ? window.scrollY : null;
+    let triggered = Boolean(payload.closedViaNative);
+
+    try {
+      if (triggered) {
+        await autoConfirmAnyExchangeCloseDialog(750);
+      } else {
+        await ensureHypernovaPositionsTabActive();
+        let rowInfo = findHypernovaPositionRowBySymbol(symbol);
+        if (rowInfo && rowInfo.isMobileCard && !rowInfo.closeTrigger && rowInfo.mobileExpandBtn) {
+          didAutoExpandMobileCard = true;
+          dispatchHypernovaClick(rowInfo.mobileExpandBtn);
+          rowInfo = await waitForHypernovaCondition(() => {
+            const next = findHypernovaPositionRowBySymbol(symbol);
+            return next && next.closeTrigger ? next : null;
+          }, 650, 40) || rowInfo;
+        }
+
+        if (rowInfo && rowInfo.closeTrigger) {
+          dispatchHypernovaClick(rowInfo.closeTrigger);
+          const marketItem = await waitForHypernovaCondition(() => {
+            const items = Array.from(document.querySelectorAll('[role="menuitem"], [data-slot="dropdown-menu-item"]'));
+            return items.find(it => /market/i.test((it.innerText || it.textContent || '').trim())) || null;
+          }, 500, 35);
+          if (marketItem) {
+            dispatchHypernovaClick(marketItem);
+          }
+          await autoConfirmAnyExchangeCloseDialog(950);
+          triggered = true;
+        } else {
+          const companionClose = findThirdPartyCompanionCloseButton(symbol);
+          if (companionClose) {
+            dispatchHypernovaClick(companionClose);
+            await autoConfirmAnyExchangeCloseDialog(950);
+            triggered = true;
+          } else if (typeof executeTopWindowFlatten === 'function') {
+            executeTopWindowFlatten({ symbol });
+            await autoConfirmAnyExchangeCloseDialog(950);
+            triggered = true;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[TradingCortex:SpikeGuardFlatten]', e);
+    } finally {
+      if (didAutoExpandMobileCard) {
+        setTimeout(() => collapseAutoExpandedMobilePositionCard(symbol, savedScrollY), 250);
+      }
+    }
+
+    showToast(
+      `⚡ Spike Guard FLATTENED ${side} ${symbol} on ${venueLabel} — ${ratioStr} bar pulled back ${pbStr}${priceSuffix}`,
+      5000
+    );
+    setTimeout(() => syncHypernovaPositionsToMainWorld(true), 350);
+    setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1000);
+    setTimeout(() => syncHypernovaPositionsToMainWorld(true), 2200);
+    return triggered;
+  }
+
+  function syncMobileDockSpikeGuardChip() {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    const dockId = typeof CORTEX_MOBILE_DOCK_ID !== 'undefined' ? CORTEX_MOBILE_DOCK_ID : 'vest-cortex-mobile-dock';
+    const dock = document.getElementById(dockId);
+    if (!dock || dock.isConnected === false) return;
+    const rightSlot = dock.querySelector ? dock.querySelector('.vest-mobile-dock-right') : null;
+    if (!rightSlot) return;
+
+    const sgCfg = normalizeSpikeGuardConfig(settings && settings.spikeGuard);
+    const st = latestSpikeGuardStatus || { active: false };
+    const shouldShow = Boolean(sgCfg.enabled && sgCfg.showChartPill && st.active);
+    let chip = dock.querySelector('#vest-mobile-dock-sg-btn');
+
+    if (!shouldShow) {
+      if (chip && chip.remove) chip.remove();
+      return;
+    }
+
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.type = 'button';
+      chip.id = 'vest-mobile-dock-sg-btn';
+      chip.className = 'vest-mobile-dock-sg-btn';
+      chip.addEventListener('click', (ev) => {
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        const sym = (latestSpikeGuardStatus && latestSpikeGuardStatus.symbol) || currentInstrument || '';
+        postToMainWorlds({ type: 'VEST_TV_SPIKE_GUARD_TOGGLE_PAUSE', payload: { symbol: sym } });
+      });
+      const settingsBtn = rightSlot.querySelector('#vest-mobile-dock-settings-btn');
+      if (settingsBtn && settingsBtn.parentElement === rightSlot) {
+        rightSlot.insertBefore(chip, settingsBtn);
+      } else {
+        rightSlot.appendChild(chip);
+      }
+    }
+
+    const isTriggered = Boolean(st.triggered);
+    const isSpike = Boolean(st.armed && st.spikeDetected && !isTriggered);
+    const isPaused = !st.armed && !isTriggered;
+    chip.classList.toggle('is-spike', isSpike);
+    chip.classList.toggle('is-paused', isPaused);
+    chip.classList.toggle('is-triggered', isTriggered);
+
+    const nextText = isTriggered
+      ? '✓FLAT'
+      : (isPaused ? 'SG OFF' : (isSpike ? `⚡${Number(st.currentRatio || 0).toFixed(1)}x` : `⚡SG`));
+    if (chip.textContent !== nextText) chip.textContent = nextText;
+    chip.title = isPaused
+      ? 'Spike Guard PAUSED — tap to re-arm'
+      : `Spike Guard ARMED (${sgCfg.sizeMultiplier}x → ${sgCfg.pullbackPct}% pullback) — tap to pause for this trade`;
+  }
+
+  function handleSpikeGuardStatusUpdate(payload = {}) {
+    latestSpikeGuardStatus = payload && payload.active ? { ...payload, active: true } : { active: false };
+    syncMobileDockSpikeGuardChip();
   }
 
   async function executeHypernovaReversePositionAction(payload) {
@@ -10652,6 +10927,9 @@
     if (typeof syncMobileTopDockAccountMetrics === 'function') {
       syncMobileTopDockAccountMetrics();
     }
+    if (typeof syncMobileDockSpikeGuardChip === 'function') {
+      syncMobileDockSpikeGuardChip();
+    }
 
     const measuredH = Math.max(
       CORTEX_MOBILE_DOCK_DEFAULT_HEIGHT,
@@ -11278,6 +11556,15 @@
           </div>
           <span class="vest-sdm-badge-pill ${settings.autoTrail && settings.autoTrail.enabled ? 'on' : ''}">${escapeHtml(formatAutoTrailBadge(settings.autoTrail))}</span>
         </div>
+        <div class="vest-sdm-menu-item" id="vest-sdm-open-spikeguard-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(249,115,22,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(251,146,60,0.40);">
+          <div class="vest-sdm-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#fb923c;">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
+            <span style="font-weight:700; color:#ffedd5;">Spike Flatten Guard...</span>
+          </div>
+          <span class="vest-sdm-badge-pill ${settings.spikeGuard && settings.spikeGuard.enabled ? 'on' : ''}">${escapeHtml(formatSpikeGuardBadge(settings.spikeGuard))}</span>
+        </div>
         ` : ''}
         ${isChartVisualsHost() ? `
         <div class="vest-sdm-menu-item" id="vest-sdm-open-hypernova-visuals-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(14,165,233,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(56,189,248,0.35);">
@@ -11584,6 +11871,12 @@
       openStudioSettingsModal('autotrail');
     });
 
+    // Spike Flatten Guard Button -> opens Settings Dialog directly on Spike Flatten Guard tab
+    menuEl.querySelector('#vest-sdm-open-spikeguard-btn')?.addEventListener('click', () => {
+      closeStudioDropdown();
+      openStudioSettingsModal('spikeguard');
+    });
+
     // Hypernova Chart Visuals Button -> opens Perp Firm Settings on Hypernova
     menuEl.querySelector('#vest-sdm-open-hypernova-visuals-btn')?.addEventListener('click', () => {
       closeStudioDropdown();
@@ -11771,7 +12064,7 @@
       initialTab = 'chartingindicators';
     }
 
-    let activeTab = ['about', 'chartingindicators', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
+    let activeTab = ['about', 'chartingindicators', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'spikeguard', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
     let voicesChangedHandler = null;
 
     // Working draft so "Cancel" discards or "Save Settings" commits
@@ -11796,6 +12089,8 @@
     draftSettings.diagnosticsBox = normalizeDiagnosticsBoxConfig(draftSettings.diagnosticsBox);
     draftSettings.accountsRiskBox = normalizeAccountsRiskBoxConfig(draftSettings.accountsRiskBox);
     draftSettings.perpFirms = normalizePerpFirmsConfig(draftSettings.perpFirms);
+    draftSettings.autoTrail = normalizeAutoTrailConfig(draftSettings.autoTrail);
+    draftSettings.spikeGuard = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
     const activeFirmInitial = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
     let selectedFirmId = activeFirmInitial ? activeFirmInitial.id : (draftSettings.perpFirms[0]?.id || 'myfundedperpetuals');
     let selectedFirmSubTab = 'workspace';
@@ -11912,6 +12207,11 @@
         icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>`
       },
       {
+        id: 'spikeguard',
+        label: 'Spike Flatten Guard',
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
+      },
+      {
         id: 'diagnostics',
         label: 'Diagnostics & Debug',
         icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`
@@ -11968,6 +12268,9 @@
       if (draftSettings.autoTrail) {
         settings.autoTrail = normalizeAutoTrailConfig(draftSettings.autoTrail);
       }
+      if (draftSettings.spikeGuard) {
+        settings.spikeGuard = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
+      }
       queueSettingsSave({
         sessionIndicators: settings.sessionIndicators,
         autoFvg: settings.autoFvg,
@@ -11981,6 +12284,7 @@
         marketStructure: settings.marketStructure,
         rangeDetector: settings.rangeDetector,
         autoTrail: settings.autoTrail,
+        spikeGuard: settings.spikeGuard,
         diagnosticsBox: settings.diagnosticsBox,
         accountsRiskBox: settings.accountsRiskBox,
         debugMode: settings.debugMode,
@@ -11988,6 +12292,9 @@
         perpFirms: settings.perpFirms
       });
       renderStudioHeaderPill();
+      if (typeof syncMobileDockSpikeGuardChip === 'function') {
+        syncMobileDockSpikeGuardChip();
+      }
       if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
         applyHypernovaWorkspacePanelsLayout();
       }
@@ -13301,6 +13608,154 @@
               ${escapeHtml(formatAutoTrailSummary(at))}
             </div>
             <button type="button" class="vest-tvs-action-btn" id="vest-at-reset-btn" style="height:28px; padding:0 10px; font-size:11px; flex-shrink:0;">Reset Defaults</button>
+          </div>
+        `;
+      }
+
+      if (activeTab === 'spikeguard') {
+        const sg = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
+        draftSettings.spikeGuard = sg;
+        const dimStyle = sg.enabled ? '' : 'opacity:0.45; pointer-events:none;';
+
+        return `
+          <div class="vest-tvs-section-title">SPIKE FLATTEN GUARD (INSTANT ZERO-PROMPT EXIT)</div>
+          <p style="font-size:12px;color:#a1a1aa;line-height:1.55;margin:0 0 14px;">
+            Continuously measures the live active candle on <strong style="color:#e2e8f0;">Desktop &amp; Mobile</strong> whenever you hold an open position. If a rapid large bar forms and then pulls back by your trigger %, Cortex <strong style="color:#fb923c;">immediately Market-Closes your position without asking for confirmation</strong>.
+          </p>
+
+          <!-- Master Enable & Auto-Arm -->
+          <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(251,146,60,0.42); border-radius:10px; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+              <div>
+                <div style="font-size:13px; font-weight:700; color:#f8fafc;">Enable Spike Flatten Guard</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Monitors your active trade on Hypernova, My Funded Perps, Kalshi Pro, and Vest Markets and executes an instant Market Close on rapid-bar pullback.</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-sg-enabled" ${sg.enabled ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07); ${dimStyle}" id="vest-sg-autoarm-row">
+              <div>
+                <div style="font-size:12px; font-weight:600; color:#f1f5f9;">Auto-Arm Automatically on Every Open Trade</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Recommended — starts guarding as soon as a position opens. You can still 1-tap pause or re-arm per trade directly from the live chart pill or mobile top bar chip.</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-sg-auto-arm" ${sg.autoArmOnOpenTrade ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div id="vest-sg-config-body" style="${dimStyle}">
+            <!-- Section 1: Rapid Large Bar Detection -->
+            <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:10px; margin-bottom:12px;">
+              <div style="font-size:11px; font-weight:700; color:#fb923c; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
+                1. Rapid Large Bar Detection
+              </div>
+
+              <div class="vest-ed-field" style="margin-bottom:12px;">
+                <label class="vest-ed-label">Spike Direction</label>
+                <select class="vest-ed-select" id="vest-sg-direction">
+                  <option value="in_favor" ${sg.direction === 'in_favor' ? 'selected' : ''}>In-Favor Surge Only — Lock in rapid profit spikes (Recommended)</option>
+                  <option value="both" ${sg.direction === 'both' ? 'selected' : ''}>Both Directions — Trigger on rapid in-favor or adverse spikes</option>
+                </select>
+              </div>
+
+              <div class="vest-ed-grid-2" style="margin-bottom:10px;">
+                <div class="vest-ed-field">
+                  <label class="vest-ed-label">Bar Size Multiplier (× Avg Bar)</label>
+                  <input type="number" class="vest-ed-input" id="vest-sg-size-mult" min="1.1" max="10" step="0.1" value="${sg.sizeMultiplier}" />
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Default <strong style="color:#e2e8f0;">2.0×</strong> — spike arms when rapid leg reaches 2× recent bar range.</div>
+                </div>
+                <div class="vest-ed-field">
+                  <label class="vest-ed-label">Average Bar Lookback (Bars)</label>
+                  <input type="number" class="vest-ed-input" id="vest-sg-lookback" min="3" max="100" step="1" value="${sg.lookbackBars}" />
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Number of recent completed candles used to measure normal bar size.</div>
+                </div>
+              </div>
+
+              <div class="vest-ed-field">
+                <label class="vest-ed-label">Rapid Formation Speed Window (Seconds — 0 = Any Speed)</label>
+                <input type="number" class="vest-ed-input" id="vest-sg-speed-sec" min="0" max="300" step="1" value="${sg.speedWindowSec}" />
+                <div style="font-size:10.5px; color:#94a3b8; margin-top:4px;">Default <strong style="color:#e2e8f0;">15s</strong> — ignores slow grinds and only arms when the bar expands rapidly within this window. Set to <code style="color:#cbd5e1;">0</code> to arm on any bar reaching the size multiplier regardless of speed.</div>
+              </div>
+            </div>
+
+            <!-- Section 2: Pullback Flatten Trigger -->
+            <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:10px; margin-bottom:12px;">
+              <div style="font-size:11px; font-weight:700; color:#f97316; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
+                2. Instant Flatten Pullback Trigger (Zero Confirmation Prompt)
+              </div>
+
+              <div class="vest-ed-field" style="margin-bottom:10px;">
+                <label class="vest-ed-label">Pullback % From Spike Peak to Flatten Immediately</label>
+                <input type="number" class="vest-ed-input" id="vest-sg-pullback-pct" min="1" max="50" step="0.5" value="${sg.pullbackPct}" />
+                <div style="font-size:10.5px; color:#94a3b8; margin-top:4px;">Default <strong style="color:#fdba74;">10%</strong> — measured dynamically as the bar extends to new highs/lows. The instant price pulls back by this % of the spike leg, Cortex fires an immediate <strong style="color:#fca5a5;">Market Close</strong> with zero confirmation prompt.</div>
+              </div>
+
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                <div>
+                  <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Only Trigger While Position Is In Profit</div>
+                  <div style="font-size:10.5px; color:#94a3b8;">When ON, prevents Spike Flatten Guard from closing a trade that is still below your entry price.</div>
+                </div>
+                <label class="vest-tvs-switch">
+                  <input type="checkbox" id="vest-sg-only-profit" ${sg.onlyWhenInProfit ? 'checked' : ''} />
+                  <span class="vest-tvs-switch-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <!-- Section 3: Chart Pill, Trigger Line & Voice -->
+            <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:10px; margin-bottom:12px;">
+              <div style="font-size:11px; font-weight:700; color:#fbbf24; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
+                3. Live Pill, Trigger Line &amp; Alerts
+              </div>
+
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                  <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Show Live Status &amp; 1-Tap Pause Pill (Chart &amp; Mobile Top Bar)</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Shows live bar expansion ratio (e.g. <code style="color:#fdba74;">⚡ SG 2.4x · 10%</code>) and lets you pause or re-arm the guard in 1 tap.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-sg-show-pill" ${sg.showChartPill ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                  <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Draw Live Orange Pullback Trigger Line on Chart</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Displays a dashed orange <code style="color:#fdba74;">⚡ FLATTEN ${sg.pullbackPct}%</code> price line as soon as a rapid spike latches.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-sg-show-line" ${sg.showTriggerLine ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                  <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Spoken Voice Alert When Spike Flatten Fires</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Announces the instant flatten via your configured Cortex Voice.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-sg-voice-alert" ${sg.voiceAlert ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Plain-English Rule Summary -->
+          <div style="padding:10px 12px; border-radius:8px; background:rgba(249,115,22,0.12); border:1px solid rgba(251,146,60,0.36); display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div id="vest-sg-summary-text" style="font-size:11.5px; color:#fed7aa; line-height:1.45; flex:1; min-width:200px;">
+              ${escapeHtml(formatSpikeGuardSummary(sg))}
+            </div>
+            <button type="button" class="vest-tvs-action-btn" id="vest-sg-reset-btn" style="height:28px; padding:0 10px; font-size:11px; flex-shrink:0;">Reset Defaults</button>
           </div>
         `;
       }
@@ -16591,6 +17046,28 @@
         if (q('#vest-at-show-preview')) at.showPreviewLine = Boolean(q('#vest-at-show-preview').checked);
         draftSettings.autoTrail = normalizeAutoTrailConfig(at);
       }
+
+      // Sync Spike Flatten Guard Engine
+      const sgEnabledEl = overlay.querySelector('#vest-sg-enabled');
+      if (sgEnabledEl || overlay.querySelector('#vest-sg-direction')) {
+        const sg = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
+        const q = (sel) => overlay.querySelector(sel);
+        if (sgEnabledEl) sg.enabled = Boolean(sgEnabledEl.checked);
+        if (q('#vest-sg-auto-arm')) sg.autoArmOnOpenTrade = Boolean(q('#vest-sg-auto-arm').checked);
+        if (q('#vest-sg-direction')) sg.direction = q('#vest-sg-direction').value;
+        if (q('#vest-sg-size-mult')) sg.sizeMultiplier = Number(q('#vest-sg-size-mult').value);
+        if (q('#vest-sg-lookback')) sg.lookbackBars = Number(q('#vest-sg-lookback').value);
+        if (q('#vest-sg-speed-sec')) {
+          const rawSpd = q('#vest-sg-speed-sec').value;
+          sg.speedWindowSec = rawSpd === '' ? 0 : Number(rawSpd);
+        }
+        if (q('#vest-sg-pullback-pct')) sg.pullbackPct = Number(q('#vest-sg-pullback-pct').value);
+        if (q('#vest-sg-only-profit')) sg.onlyWhenInProfit = Boolean(q('#vest-sg-only-profit').checked);
+        if (q('#vest-sg-show-pill')) sg.showChartPill = Boolean(q('#vest-sg-show-pill').checked);
+        if (q('#vest-sg-show-line')) sg.showTriggerLine = Boolean(q('#vest-sg-show-line').checked);
+        if (q('#vest-sg-voice-alert')) sg.voiceAlert = Boolean(q('#vest-sg-voice-alert').checked);
+        draftSettings.spikeGuard = normalizeSpikeGuardConfig(sg);
+      }
     }
 
     function commitDraftAndClose() {
@@ -16624,6 +17101,7 @@
         });
       }
       renderStudioHeaderPill();
+      if (typeof syncMobileDockSpikeGuardChip === 'function') syncMobileDockSpikeGuardChip();
       if (typeof renderChartNewsBox === 'function') renderChartNewsBox();
       if (typeof renderChartTradesBox === 'function') renderChartTradesBox();
       if (typeof renderChartRangeBox === 'function') renderChartRangeBox();
@@ -18329,6 +18807,46 @@
           renderDialog();
           broadcastLiveSessionDraft();
           showToast('Reset Auto-Trail settings to defaults');
+        });
+      }
+      if (activeTab === 'spikeguard') {
+        const updateSgSummary = () => {
+          syncCurrentPaneToDraft();
+          const summaryEl = overlay.querySelector('#vest-sg-summary-text');
+          if (summaryEl) summaryEl.textContent = formatSpikeGuardSummary(draftSettings.spikeGuard);
+          broadcastLiveSessionDraft();
+        };
+
+        const syncSgDimState = () => {
+          const on = Boolean(overlay.querySelector('#vest-sg-enabled')?.checked);
+          const sgBody = overlay.querySelector('#vest-sg-config-body');
+          const sgAutoArmRow = overlay.querySelector('#vest-sg-autoarm-row');
+          if (sgBody) {
+            sgBody.style.opacity = on ? '1' : '0.45';
+            sgBody.style.pointerEvents = on ? 'auto' : 'none';
+          }
+          if (sgAutoArmRow) {
+            sgAutoArmRow.style.opacity = on ? '1' : '0.45';
+            sgAutoArmRow.style.pointerEvents = on ? 'auto' : 'none';
+          }
+          updateSgSummary();
+        };
+
+        overlay.querySelector('#vest-sg-enabled')?.addEventListener('change', syncSgDimState);
+
+        overlay.querySelectorAll('[id^="vest-sg-"]').forEach(el => {
+          if (['vest-sg-enabled', 'vest-sg-reset-btn'].includes(el.id)) return;
+          const evtName = (el.tagName === 'INPUT' && (el.type === 'number' || el.type === 'range' || el.type === 'text')) ? 'input' : 'change';
+          el.addEventListener(evtName, updateSgSummary);
+          if (evtName === 'input') el.addEventListener('change', updateSgSummary);
+        });
+
+        overlay.querySelector('#vest-sg-reset-btn')?.addEventListener('click', () => {
+          const keepEnabled = Boolean(draftSettings.spikeGuard && draftSettings.spikeGuard.enabled);
+          draftSettings.spikeGuard = { ...JSON.parse(JSON.stringify(DEFAULT_SPIKE_GUARD)), enabled: keepEnabled };
+          renderDialog();
+          broadcastLiveSessionDraft();
+          showToast('Reset Spike Flatten Guard settings to defaults');
         });
       }
 if (activeTab === 'diagnostics') {
@@ -26123,6 +26641,7 @@ if (activeTab === 'diagnostics') {
           marketStructure: normalizeMarketStructureConfig(data.settings.marketStructure),
           autoTrail: normalizeAutoTrailConfig(data.settings.autoTrail),
           autoTrailRecords: normalizeAutoTrailRecords(data.settings.autoTrailRecords),
+          spikeGuard: normalizeSpikeGuardConfig(data.settings.spikeGuard),
           chartPriceAlerts: normalizeChartPriceAlerts(data.settings.chartPriceAlerts),
           diagnosticsBox: normalizeDiagnosticsBoxConfig(data.settings.diagnosticsBox),
           accountsRiskBox: normalizeAccountsRiskBoxConfig(data.settings.accountsRiskBox),
@@ -26150,6 +26669,7 @@ if (activeTab === 'diagnostics') {
         settings.cortexIndicator = normalizeCortexIndicatorConfig(settings.cortexIndicator);
         settings.autoTrail = normalizeAutoTrailConfig(settings.autoTrail);
         settings.autoTrailRecords = normalizeAutoTrailRecords(settings.autoTrailRecords);
+        settings.spikeGuard = normalizeSpikeGuardConfig(settings.spikeGuard);
         settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);
         settings.diagnosticsBox = normalizeDiagnosticsBoxConfig(settings.diagnosticsBox);
         settings.accountsRiskBox = normalizeAccountsRiskBoxConfig(settings.accountsRiskBox);

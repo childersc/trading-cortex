@@ -1,3 +1,8 @@
+Trading Cortex v1.1.186 — Spike Flatten Guard (Instant Rapid-Bar Pullback Auto-Flatten on Desktop & Mobile)
+
+- **Automatic Rapid-Bar Pullback Flatten (`v1.1.186`)**: Added **Spike Flatten Guard** across **Hypernova**, **My Funded Perps**, **Kalshi Pro**, and **Vest Markets** on **Desktop & Mobile**. When enabled, Cortex auto-arms on every open trade, monitors the active candle in real time, and when a rapid large bar (`>= 2.0×` recent 14-bar average within `<= 15s`, fully configurable) forms in your trade direction and pulls back `10%` from its peak, Cortex **immediately Market-Closes your position with zero confirmation prompt** (automatically confirming any exchange close modal and announcing via Cortex Voice).
+- **Live On-Chart Pill, Trigger Line & Mobile Top Bar Chip (`v1.1.186`)**: Displays live bar expansion ratio (`⚡ SG 2.4x · 4%/10%`) and a dashed orange **`⚡ FLATTEN 10%`** trigger line on the chart, plus a 1-tap pause/re-arm **`⚡SG`** chip right inside the **Mobile Top Bar** and full configuration under **Cortex → Spike Flatten Guard...**.
+
 Trading Cortex v1.1.185 — Pulled-Out Order Entry Drawer Always Top-Most Over Overlays & Bottom Panels
 
 - **Order Entry Pull-Out Drawer Strictly Top-Most (`v1.1.185`)**: Fixed stacking-context layering across **Vest Markets**, **Hypernova**, and **My Funded Perps** so pulling out the right-hand Order Entry box renders 100% solid and strictly on top of chart overlays, companion extension pills, and the bottom Positions panel (while keeping real modals & dropdowns like Leverage, TIF, and Cortex Settings cleanly clickable on top of the drawer).

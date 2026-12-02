@@ -1,6 +1,24 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.185`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.186`) are documented in this file.
+
+---
+
+## [v1.1.186] — 2026-12-02
+
+### ⚡ Spike Flatten Guard — Rapid Large Bar Pullback Auto-Flatten (Desktop & Mobile)
+- **Real-Time Rapid Bar Detector & Pullback Flatten Engine (`content/content-main.js`)**:
+  - Continuously measures the live forming candle while you hold an active trade on **Hypernova**, **My Funded Perps**, **Kalshi Pro**, and **Vest Markets** (**Desktop & Mobile**).
+  - Detects when a rapid large bar expands `>= 2.0×` the average range of the last `14` completed bars within `<= 15s` (all thresholds configurable; `0s` disables speed cap), defaults to **in-favor surges** to lock in profit (or **Both Directions** in Settings), dynamically ratchets the peak/trough (including sub-poll flash-wick extremes), and immediately triggers a **zero-prompt Market Close** once price pulls back `10%` (configurable `1–50%`) from the spike peak.
+  - Built-in safeguards: **anti-retroactive mid-candle entry guard** (never fires on pre-entry wicks), **one-shot flatten lock** (prevents duplicate close attempts while the fill settles), **new-candle rollover reset**, and optional **Only Trigger While In Profit** gate.
+- **Instant Zero-Prompt Market Close Execution (`content/content-isolated.js`)**:
+  - Added `executeInstantSpikeGuardFlatten()` + `autoConfirmAnyExchangeCloseDialog()` so when the pullback triggers, Cortex immediately executes a Market Close and automatically clicks through any exchange confirmation modal without pausing to ask.
+  - Full venue coverage across Desktop & Mobile: native TradingView close bridge, Hypernova/MFP/Kalshi native Close & Market Close dropdown (with Hypernova mobile card auto-expand & collapse), and Vest Markets / third-party companion `Close` / `FLAT` bar fallback, plus optional Cortex Voice alert.
+- **Live On-Chart Pill, Orange Trigger Line, Mobile Top Bar Chip & Settings Tab (`content/content-main.js`, `content/content-isolated.js`, `content/template-bar.css`)**:
+  - Auto-arms on every open trade when enabled, with a compact live chart status pill (`#vest-cortex-spike-guard-pill`), live dashed orange **`⚡ FLATTEN 10% · $XXX.XX`** chart trigger line once a rapid bar latches, and a compact **`⚡SG`** quick chip in the **Mobile Top Dock (`#vest-mobile-dock-sg-btn`)** for 1-tap pause/re-arm per trade.
+  - Added **Spike Flatten Guard...** shortcut in the Cortex dropdown menu and a dedicated **Spike Flatten Guard** tab in Cortex Settings with live plain-English rule summary and cross-tab storage sync.
+- **Tests (`tests/spike-flatten-guard.test.js`)**:
+  - Added 10-part VM test suite covering defaults/clamping, LONG surge + peak ratcheting + 10% flatten + one-shot lock, SHORT flush + 10% bounce flatten, sub-poll flash-wick capture, anti-retroactive mid-candle entry guard, slow-grind rejection vs `speedWindowSec = 0`, direction/profit/rollover/pause gates, zero-prompt Market Close + exchange modal auto-confirm, Mobile Top Dock chip, and Settings UI structure.
 
 ---
 

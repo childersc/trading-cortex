@@ -5379,6 +5379,46 @@ body.vest-mobile-top-dock-active {
   color: #f8fafc;
 }
 
+.vest-mobile-dock-sg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.16);
+  color: #e0f2fe;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vest-mobile-dock-sg-btn.is-spike {
+  border-color: rgba(249, 115, 22, 0.96);
+  background: rgba(194, 65, 12, 0.42);
+  color: #ffedd5;
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.65);
+}
+
+.vest-mobile-dock-sg-btn.is-paused {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.05);
+  color: #94a3b8;
+}
+
+.vest-mobile-dock-sg-btn.is-triggered {
+  border-color: rgba(16, 185, 129, 0.85);
+  background: rgba(16, 185, 129, 0.25);
+  color: #d1fae5;
+}
+
 /* Mobile Top Bar Live Account Stats Ribbon (Hypernova, MFP & Vest Markets) */
 #vest-cortex-mobile-dock .vest-mobile-dock-stats {
   display: flex !important;
