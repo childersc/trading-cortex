@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Trading Cortex",
-  "version": "1.1.195",
+  "version": "1.1.196",
   "description": "Smart chart memory, drawing tool persistence, ICT/SMC templates, and workspace enhancements for TradingView-powered exchanges.",
   "icons": {
     "16": "icons/icon16.png",
@@ -58,6 +58,7 @@
         "https://hypernova.xyz/*"
       ],
       "js": [
+        "content/pine-runtime.js",
         "content/content-main.js"
       ],
       "world": "MAIN",
@@ -79,6 +80,7 @@
       ],
       "js": [
         "content/cortex-execution.js",
+        "content/pine-runtime.js",
         "content/content-isolated.js"
       ],
       "css": [

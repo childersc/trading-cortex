@@ -58,18 +58,20 @@ function ConvertTo-JsStringLiteral {
 }
 
 $CssPath = Join-Path $ProjectRoot "content\template-bar.css"
+$PinePath = Join-Path $ProjectRoot "content\pine-runtime.js"
 $MainPath = Join-Path $ProjectRoot "content\content-main.js"
 $ExecPath = Join-Path $ProjectRoot "content\cortex-execution.js"
 $IsolatedPath = Join-Path $ProjectRoot "content\content-isolated.js"
 
-foreach ($p in @($CssPath, $MainPath, $ExecPath, $IsolatedPath)) {
+foreach ($p in @($CssPath, $PinePath, $MainPath, $ExecPath, $IsolatedPath)) {
     if (!(Test-Path $p)) {
         throw "Required source file missing: $p"
     }
 }
 
 $CssSource = [System.IO.File]::ReadAllText($CssPath, [System.Text.Encoding]::UTF8)
-$MainSource = [System.IO.File]::ReadAllText($MainPath, [System.Text.Encoding]::UTF8)
+$PineSource = [System.IO.File]::ReadAllText($PinePath, [System.Text.Encoding]::UTF8)
+$MainSource = $PineSource + "`n" + [System.IO.File]::ReadAllText($MainPath, [System.Text.Encoding]::UTF8)
 $ExecSource = [System.IO.File]::ReadAllText($ExecPath, [System.Text.Encoding]::UTF8)
 $IsolatedSource = [System.IO.File]::ReadAllText($IsolatedPath, [System.Text.Encoding]::UTF8)
 
@@ -714,11 +716,15 @@ $RuntimeBootstrap = @'
     startSameOriginIframeBridge();
 
     const chrome = createUserscriptChromeShim();
-    // Execute cortex-execution.js and content-isolated.js with the local chrome compatibility shim
+    // Execute cortex-execution.js, pine-runtime.js and content-isolated.js with the local chrome compatibility shim
     (function (chrome) {
 __EXEC_SOURCE__
       if (!window.TradingCortexExecution && typeof globalThis !== 'undefined' && globalThis.TradingCortexExecution) {
         window.TradingCortexExecution = globalThis.TradingCortexExecution;
+      }
+__PINE_SOURCE__
+      if (!window.CortexPineRuntime && typeof globalThis !== 'undefined' && globalThis.CortexPineRuntime) {
+        window.CortexPineRuntime = globalThis.CortexPineRuntime;
       }
 __ISOLATED_SOURCE__
     })(chrome);
@@ -737,6 +743,7 @@ $Body = $Body.Replace('__EXT_NAME_LITERAL__', $NameJsLiteral)
 $Body = $Body.Replace('__CSS_LITERAL__', $CssJsLiteral)
 $Body = $Body.Replace('__MAIN_WORLD_LITERAL__', $MainJsLiteral)
 $Body = $Body.Replace('__EXEC_SOURCE__', $ExecSource)
+$Body = $Body.Replace('__PINE_SOURCE__', $PineSource)
 $Body = $Body.Replace('__ISOLATED_SOURCE__', $IsolatedSource)
 
 $FullOutput = ($Header + "`n" + $Body).Replace("`r`n", "`n")

@@ -5484,7 +5484,8 @@
         syncExtendedRectangleTextHooks();
         if (
           (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
-          (typeof hasActiveOrderTicketTpSlPreview === 'function' && hasActiveOrderTicketTpSlPreview())
+          (typeof hasActiveOrderTicketTpSlPreview === 'function' && hasActiveOrderTicketTpSlPreview()) ||
+          (typeof hasEnabledPineScripts === 'function' && hasEnabledPineScripts())
         ) {
           setupIctSessionIndicators();
         }
@@ -10794,6 +10795,943 @@
     return renderedRects;
   }
   // === END ORDER-TICKET TP & SL PREVIEW LINES & DASHED-OUTLINE PILLS ===
+
+  // === PINE SCRIPT OVERLAY & SUB-PANE CANVAS RENDERER ===
+  const pineScriptExecCache = new Map();
+  const pineScriptFiredAlertKeys = new Set();
+  let lastPineStatusBroadcastSig = '';
+
+  function getPineScriptsConfig() {
+    const raw = (currentSettings && currentSettings.pineScripts && typeof currentSettings.pineScripts === 'object')
+      ? currentSettings.pineScripts
+      : {};
+    const scripts = Array.isArray(raw.scripts)
+      ? raw.scripts.filter(s => s && typeof s === 'object' && typeof s.code === 'string')
+      : [];
+    const subPaneHeightPx = Number.isFinite(Number(raw.subPaneHeightPx))
+      ? Math.max(76, Math.min(260, Math.round(Number(raw.subPaneHeightPx))))
+      : 126;
+    return {
+      enabled: raw.enabled !== false,
+      subPaneHeightPx,
+      scripts
+    };
+  }
+
+  function hasEnabledPineScripts() {
+    const cfg = getPineScriptsConfig();
+    if (!cfg.enabled) return false;
+    return cfg.scripts.some(s => s && s.enabled && s.code && s.code.trim().length > 0);
+  }
+
+  function getPineRuntimeApi() {
+    if (typeof window !== 'undefined' && window.CortexPineRuntime) return window.CortexPineRuntime;
+    if (typeof globalThis !== 'undefined' && globalThis.CortexPineRuntime) return globalThis.CortexPineRuntime;
+    return null;
+  }
+
+  function computePineQuickHash(str) {
+    let h = 2166136261;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function executePineScriptCached(script, bars, symbolKey, resolutionKey, barIntervalSec) {
+    const rt = getPineRuntimeApi();
+    if (!rt || !script || !Array.isArray(bars) || bars.length === 0) return null;
+    const lastBar = bars[bars.length - 1];
+    const inputsJson = JSON.stringify(script.inputs || {});
+    const codeHash = computePineQuickHash(script.code);
+    const dataSig = `${symbolKey}|${resolutionKey}|${bars.length}|${lastBar.timeSec}|${lastBar.open}|${lastBar.high}|${lastBar.low}|${lastBar.close}|${lastBar.volume || 0}`;
+    const fullSig = `${codeHash}|${inputsJson}|${dataSig}`;
+
+    const cached = pineScriptExecCache.get(script.id);
+    if (cached && cached.fullSig === fullSig) {
+      return cached.result;
+    }
+
+    let parsedAst = cached && cached.codeHash === codeHash ? cached.ast : null;
+    let parsedAnalysis = cached && cached.codeHash === codeHash ? cached.analysis : null;
+    if (!parsedAst) {
+      parsedAnalysis = rt.analyzePineScript(script.code);
+      parsedAst = parsedAnalysis.ok ? parsedAnalysis.ast : null;
+    }
+
+    let result;
+    if (!parsedAst) {
+      result = {
+        ok: false,
+        error: parsedAnalysis.error,
+        meta: parsedAnalysis.meta,
+        inputs: parsedAnalysis.inputs || [],
+        warnings: parsedAnalysis.warnings || [],
+        outputs: null
+      };
+    } else {
+      result = rt.runPineScript(parsedAst, bars, script.inputs || {}, {
+        symbol: symbolKey,
+        barIntervalSec: barIntervalSec || 60,
+        meta: parsedAnalysis.meta,
+        inputs: parsedAnalysis.inputs
+      });
+    }
+
+    pineScriptExecCache.set(script.id, {
+      codeHash,
+      ast: parsedAst,
+      analysis: parsedAnalysis,
+      fullSig,
+      result
+    });
+
+    // Fire live alerts cleanly (deduped per script + bar timestamp + message)
+    if (result && result.ok && result.outputs && Array.isArray(result.outputs.alerts) && result.outputs.alerts.length > 0) {
+      for (const al of result.outputs.alerts) {
+        const alertKey = `${script.id}|${symbolKey}|${al.barTimeSec}|${al.message}`;
+        if (!pineScriptFiredAlertKeys.has(alertKey)) {
+          pineScriptFiredAlertKeys.add(alertKey);
+          if (pineScriptFiredAlertKeys.size > 400) {
+            const firstKey = pineScriptFiredAlertKeys.values().next().value;
+            pineScriptFiredAlertKeys.delete(firstKey);
+          }
+          try {
+            window.top.postMessage({
+              type: 'VEST_PINE_SCRIPT_ALERT',
+              payload: {
+                scriptId: script.id,
+                scriptName: script.name || (result.meta && result.meta.title) || 'Pine Script',
+                symbol: symbolKey,
+                title: al.title || script.name || 'Pine Alert',
+                message: al.message,
+                voiceAlerts: script.voiceAlerts !== false
+              }
+            }, '*');
+          } catch (e) {}
+        }
+      }
+    }
+
+    return result;
+  }
+
+  function applyPineLineStyle(ctx, style) {
+    if (style === 'dotted') ctx.setLineDash([2, 4]);
+    else if (style === 'dashed') ctx.setLineDash([6, 4]);
+    else ctx.setLineDash([]);
+  }
+
+  function pineSizeToPx(size) {
+    if (size === 'tiny') return 9;
+    if (size === 'small') return 10;
+    if (size === 'large') return 13;
+    if (size === 'huge') return 15;
+    return 11;
+  }
+
+  function drawPineShapeGlyph(ctx, style, cx, cy, r, color) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    switch (style) {
+      case 'triangleup':
+      case 'arrowup':
+      case 'labelup':
+        ctx.moveTo(cx, cy - r);
+        ctx.lineTo(cx - r * 0.9, cy + r * 0.85);
+        ctx.lineTo(cx + r * 0.9, cy + r * 0.85);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      case 'triangledown':
+      case 'arrowdown':
+      case 'labeldown':
+        ctx.moveTo(cx, cy + r);
+        ctx.lineTo(cx - r * 0.9, cy - r * 0.85);
+        ctx.lineTo(cx + r * 0.9, cy - r * 0.85);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      case 'diamond':
+        ctx.moveTo(cx, cy - r);
+        ctx.lineTo(cx + r, cy);
+        ctx.lineTo(cx, cy + r);
+        ctx.lineTo(cx - r, cy);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      case 'square':
+        ctx.fillRect(cx - r * 0.8, cy - r * 0.8, r * 1.6, r * 1.6);
+        break;
+      case 'cross':
+        ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy);
+        ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r);
+        ctx.stroke();
+        break;
+      case 'xcross':
+        ctx.moveTo(cx - r * 0.8, cy - r * 0.8); ctx.lineTo(cx + r * 0.8, cy + r * 0.8);
+        ctx.moveTo(cx + r * 0.8, cy - r * 0.8); ctx.lineTo(cx - r * 0.8, cy + r * 0.8);
+        ctx.stroke();
+        break;
+      case 'flag':
+        ctx.moveTo(cx - r * 0.5, cy + r);
+        ctx.lineTo(cx - r * 0.5, cy - r);
+        ctx.lineTo(cx + r, cy - r * 0.4);
+        ctx.lineTo(cx - r * 0.5, cy + r * 0.15);
+        ctx.fill();
+        ctx.stroke();
+        break;
+      case 'circle':
+      default:
+        ctx.arc(cx, cy, r * 0.78, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+    }
+    ctx.restore();
+  }
+
+  function renderPineSeriesSet({ ctx, outputs, bars, barToX, valToY, barSpacing, leftX, rightX, topY, bottomY, isSubPane }) {
+    const barCount = bars.length;
+    if (!outputs || barCount === 0) return;
+
+    const idxToX = (idx) => {
+      if (!Number.isFinite(idx)) return null;
+      const ri = Math.round(idx);
+      if (ri >= 0 && ri < barCount) {
+        return barToX(bars[ri].barIndex, bars[ri].timeSec);
+      }
+      if (barCount >= 1) {
+        const last = bars[barCount - 1];
+        const lastX = barToX(last.barIndex, last.timeSec);
+        if (lastX !== null && Number.isFinite(lastX)) {
+          return lastX + (idx - (barCount - 1)) * barSpacing;
+        }
+      }
+      return null;
+    };
+
+    const resolveDrawX = (xVal, xloc) => {
+      if (!Number.isFinite(xVal)) return null;
+      if (xloc === 'bar_time') {
+        const tSec = xVal > 1e11 ? Math.floor(xVal / 1000) : xVal;
+        return barToX(null, tSec);
+      }
+      return idxToX(xVal);
+    };
+
+    // Precompute visible bar range so loops stay O(visibleBars)
+    let firstVis = 0;
+    let lastVis = barCount - 1;
+    const xCoords = new Array(barCount);
+    let foundFirst = false;
+    for (let i = 0; i < barCount; i++) {
+      const x = barToX(bars[i].barIndex, bars[i].timeSec);
+      xCoords[i] = x;
+      if (x !== null && Number.isFinite(x)) {
+        if (!foundFirst && x >= leftX - barSpacing * 3) {
+          firstVis = Math.max(0, i - 1);
+          foundFirst = true;
+        }
+        if (x <= rightX + barSpacing * 3) {
+          lastVis = Math.min(barCount - 1, i + 1);
+        }
+      }
+    }
+
+    // 1. bgcolor vertical bar shading
+    if (Array.isArray(outputs.bgColors) && outputs.bgColors.length) {
+      const halfW = Math.max(1, barSpacing * 0.5);
+      ctx.save();
+      for (let i = firstVis; i <= lastVis; i++) {
+        const col = outputs.bgColors[i];
+        const x = xCoords[i];
+        if (!col || x === null || !Number.isFinite(x)) continue;
+        ctx.fillStyle = col;
+        ctx.fillRect(x - halfW, topY, halfW * 2, bottomY - topY);
+      }
+      ctx.restore();
+    }
+
+    // 2. box.new rectangles
+    if (!isSubPane && Array.isArray(outputs.boxes) && outputs.boxes.length) {
+      for (const box of outputs.boxes) {
+        let bx1 = resolveDrawX(box.left, box.xloc);
+        let bx2 = resolveDrawX(box.right, box.xloc);
+        const by1 = valToY(box.top);
+        const by2 = valToY(box.bottom);
+        if (bx1 === null || bx2 === null || by1 === null || by2 === null) continue;
+        if (box.extend === 'right' || box.extend === 'both') bx2 = Math.max(bx2, rightX);
+        if (box.extend === 'left' || box.extend === 'both') bx1 = Math.min(bx1, leftX);
+        const rx = Math.min(bx1, bx2);
+        const rw = Math.max(2, Math.abs(bx2 - bx1));
+        const ry = Math.min(by1, by2);
+        const rh = Math.max(1, Math.abs(by2 - by1));
+        if (rx + rw < leftX || rx > rightX) continue;
+        ctx.save();
+        if (box.bgcolor) {
+          ctx.fillStyle = box.bgcolor;
+          ctx.fillRect(rx, ry, rw, rh);
+        }
+        if (box.border_width > 0 && box.border_color) {
+          ctx.strokeStyle = box.border_color;
+          ctx.lineWidth = box.border_width;
+          applyPineLineStyle(ctx, box.border_style);
+          ctx.strokeRect(rx, ry, rw, rh);
+        }
+        if (box.text) {
+          const fs = pineSizeToPx(box.text_size);
+          ctx.setLineDash([]);
+          ctx.font = `600 ${fs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+          ctx.fillStyle = box.text_color || '#f8fafc';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = box.text_halign === 'left' ? 'left' : (box.text_halign === 'right' ? 'right' : 'center');
+          const tx = box.text_halign === 'left' ? rx + 6 : (box.text_halign === 'right' ? rx + rw - 6 : rx + rw / 2);
+          const ty = box.text_valign === 'top' ? ry + fs : (box.text_valign === 'bottom' ? ry + rh - fs : ry + rh / 2);
+          ctx.fillText(box.text, tx, ty);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 3. fill(p1, p2) / fill(h1, h2) cloud fills
+    if (Array.isArray(outputs.fills) && outputs.fills.length) {
+      for (const fl of outputs.fills) {
+        if (!fl || !fl.p1 || !fl.p2) continue;
+        const p1 = fl.p1;
+        const p2 = fl.p2;
+        if (p1.__pineType === 'hline' && p2.__pineType === 'hline') {
+          const y1 = valToY(p1.price);
+          const y2 = valToY(p2.price);
+          const fillCol = fl.colors[barCount - 1] || fl.colors.find(Boolean);
+          if (y1 !== null && y2 !== null && fillCol) {
+            ctx.save();
+            ctx.fillStyle = fillCol;
+            ctx.fillRect(leftX, Math.min(y1, y2), rightX - leftX, Math.abs(y2 - y1));
+            ctx.restore();
+          }
+          continue;
+        }
+        if (p1.__pineType === 'plot' && p2.__pineType === 'plot') {
+          ctx.save();
+          for (let i = Math.max(firstVis, 1); i <= lastVis; i++) {
+            const col = fl.colors[i];
+            if (!col) continue;
+            const v1a = p1.values[i - 1], v1b = p1.values[i];
+            const v2a = p2.values[i - 1], v2b = p2.values[i];
+            const xa = xCoords[i - 1], xb = xCoords[i];
+            if (v1a === null || v1b === null || v2a === null || v2b === null || xa === null || xb === null) continue;
+            const y1a = valToY(v1a), y1b = valToY(v1b), y2a = valToY(v2a), y2b = valToY(v2b);
+            if (y1a === null || y1b === null || y2a === null || y2b === null) continue;
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            ctx.moveTo(xa, y1a);
+            ctx.lineTo(xb, y1b);
+            ctx.lineTo(xb, y2b);
+            ctx.lineTo(xa, y2a);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+      }
+    }
+
+    // 4. hline(...) horizontal reference lines
+    if (Array.isArray(outputs.hlines) && outputs.hlines.length) {
+      for (const hl of outputs.hlines) {
+        if (!hl || hl.display === 'none' || !Number.isFinite(hl.price)) continue;
+        const y = valToY(hl.price);
+        if (y === null || !Number.isFinite(y) || y < topY - 2 || y > bottomY + 2) continue;
+        ctx.save();
+        ctx.strokeStyle = hl.color || '#787b86';
+        ctx.lineWidth = hl.linewidth || 1;
+        applyPineLineStyle(ctx, hl.linestyle || 'dashed');
+        ctx.beginPath();
+        ctx.moveTo(leftX, y);
+        ctx.lineTo(rightX, y);
+        ctx.stroke();
+        if (isSubPane) {
+          ctx.setLineDash([]);
+          ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = hl.color || '#94a3b8';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'right';
+          ctx.fillText(String(hl.price), rightX - 6, y - 6);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 5. plot(...) series (line, linebr, stepline, histogram, columns, circles, cross, area)
+    if (Array.isArray(outputs.plots) && outputs.plots.length) {
+      for (const pl of outputs.plots) {
+        if (!pl || pl.display === 'none') continue;
+        const style = pl.style || 'line';
+        const lw = pl.linewidth || 1.5;
+        const off = pl.offset || 0;
+
+        if (style === 'histogram' || style === 'columns') {
+          const baseY = valToY(Number.isFinite(pl.histbase) ? pl.histbase : 0);
+          if (baseY === null || !Number.isFinite(baseY)) continue;
+          const colW = style === 'columns' ? Math.max(2, Math.min(18, barSpacing * 0.68)) : Math.max(1.5, lw);
+          ctx.save();
+          for (let i = firstVis; i <= lastVis; i++) {
+            const v = pl.values[i];
+            const col = pl.colors[i];
+            const x = off === 0 ? xCoords[i] : idxToX(i + off);
+            if (v === null || col === null || x === null || !Number.isFinite(x)) continue;
+            const y = valToY(v);
+            if (y === null || !Number.isFinite(y)) continue;
+            ctx.fillStyle = col;
+            ctx.fillRect(x - colW / 2, Math.min(y, baseY), colW, Math.max(1, Math.abs(baseY - y)));
+          }
+          ctx.restore();
+          continue;
+        }
+
+        if (style === 'circles' || style === 'cross') {
+          ctx.save();
+          const rad = Math.max(2, lw + 1);
+          for (let i = firstVis; i <= lastVis; i++) {
+            const v = pl.values[i];
+            const col = pl.colors[i];
+            const x = off === 0 ? xCoords[i] : idxToX(i + off);
+            if (v === null || col === null || x === null || !Number.isFinite(x)) continue;
+            const y = valToY(v);
+            if (y === null || !Number.isFinite(y)) continue;
+            drawPineShapeGlyph(ctx, style === 'circles' ? 'circle' : 'cross', x, y, rad, col);
+          }
+          ctx.restore();
+          continue;
+        }
+
+        // Line / linebr / stepline / area (draws segment-by-segment so dynamic per-bar colors work seamlessly!)
+        ctx.save();
+        ctx.lineWidth = lw;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        const isStep = style === 'stepline' || style === 'steplinebr' || style === 'stepline_diamond';
+        const isArea = style === 'area' || style === 'areabr';
+        const areaBaseY = isArea ? (valToY(Number.isFinite(pl.histbase) ? pl.histbase : 0) ?? bottomY) : bottomY;
+
+        let prevX = null;
+        let prevY = null;
+        for (let i = firstVis; i <= lastVis; i++) {
+          const v = pl.values[i];
+          const col = pl.colors[i];
+          const x = off === 0 ? xCoords[i] : idxToX(i + off);
+          if (v === null || col === null || x === null || !Number.isFinite(x)) {
+            prevX = null;
+            prevY = null;
+            continue;
+          }
+          const y = valToY(v);
+          if (y === null || !Number.isFinite(y)) {
+            prevX = null;
+            prevY = null;
+            continue;
+          }
+          if (prevX !== null && prevY !== null) {
+            if (isArea) {
+              ctx.save();
+              ctx.globalAlpha = 0.22;
+              ctx.fillStyle = col;
+              ctx.beginPath();
+              ctx.moveTo(prevX, prevY);
+              ctx.lineTo(x, y);
+              ctx.lineTo(x, Math.min(bottomY, Math.max(topY, areaBaseY)));
+              ctx.lineTo(prevX, Math.min(bottomY, Math.max(topY, areaBaseY)));
+              ctx.closePath();
+              ctx.fill();
+              ctx.restore();
+            }
+            ctx.strokeStyle = col;
+            ctx.beginPath();
+            ctx.moveTo(prevX, prevY);
+            if (isStep) {
+              ctx.lineTo(x, prevY);
+              ctx.lineTo(x, y);
+            } else {
+              ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+          }
+          prevX = x;
+          prevY = y;
+        }
+        ctx.restore();
+      }
+    }
+
+    // 6. plotcandle / plotbar / barcolor overlays
+    if (!isSubPane && Array.isArray(outputs.candles) && outputs.candles.length) {
+      const bodyW = Math.max(2, Math.min(18, barSpacing * 0.68));
+      ctx.save();
+      for (const cSet of outputs.candles) {
+        for (let i = firstVis; i <= lastVis; i++) {
+          const cb = cSet.bars[i];
+          const x = xCoords[i];
+          if (!cb || x === null || !Number.isFinite(x)) continue;
+          const yo = valToY(cb.open), yh = valToY(cb.high), yl = valToY(cb.low), yc = valToY(cb.close);
+          if (yo === null || yh === null || yl === null || yc === null) continue;
+          ctx.strokeStyle = cb.wickcolor;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x, yh);
+          ctx.lineTo(x, yl);
+          ctx.stroke();
+          ctx.fillStyle = cb.color;
+          ctx.fillRect(x - bodyW / 2, Math.min(yo, yc), bodyW, Math.max(1, Math.abs(yc - yo)));
+        }
+      }
+      ctx.restore();
+    }
+
+    if (!isSubPane && Array.isArray(outputs.barColors) && outputs.barColors.length) {
+      const bodyW = Math.max(2, Math.min(18, barSpacing * 0.68));
+      ctx.save();
+      for (let i = firstVis; i <= lastVis; i++) {
+        const col = outputs.barColors[i];
+        const x = xCoords[i];
+        if (!col || x === null || !Number.isFinite(x)) continue;
+        const b = bars[i];
+        const yo = valToY(b.open), yh = valToY(b.high), yl = valToY(b.low), yc = valToY(b.close);
+        if (yo === null || yh === null || yl === null || yc === null) continue;
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(x, yh);
+        ctx.lineTo(x, yl);
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.fillRect(x - bodyW / 2, Math.min(yo, yc), bodyW, Math.max(1, Math.abs(yc - yo)));
+      }
+      ctx.restore();
+    }
+
+    // 7. line.new lines (solid, dashed, dotted, extend left/right/both, arrows)
+    if (!isSubPane && Array.isArray(outputs.lines) && outputs.lines.length) {
+      for (const ln of outputs.lines) {
+        let x1 = resolveDrawX(ln.x1, ln.xloc);
+        let x2 = resolveDrawX(ln.x2, ln.xloc);
+        let y1 = valToY(ln.y1);
+        let y2 = valToY(ln.y2);
+        if (x1 === null || x2 === null || y1 === null || y2 === null) continue;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        if (ln.extend === 'right' || ln.extend === 'both') {
+          if (Math.abs(dx) > 0.001) {
+            const slope = dy / dx;
+            const targetX = dx >= 0 ? rightX : leftX;
+            y2 = y1 + slope * (targetX - x1);
+            x2 = targetX;
+          } else {
+            x2 = rightX;
+          }
+        }
+        if (ln.extend === 'left' || ln.extend === 'both') {
+          if (Math.abs(dx) > 0.001) {
+            const slope = dy / dx;
+            const targetX = dx >= 0 ? leftX : rightX;
+            y1 = y2 + slope * (targetX - x2);
+            x1 = targetX;
+          } else {
+            x1 = leftX;
+          }
+        }
+        ctx.save();
+        ctx.strokeStyle = ln.color || '#2962ff';
+        ctx.lineWidth = ln.width || 1.5;
+        applyPineLineStyle(ctx, ln.style || 'solid');
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 8. plotshape & plotchar markers
+    const renderMarkerGroup = (group, isChar) => {
+      if (!group || !Array.isArray(group.points) || !group.points.length) return;
+      const fs = pineSizeToPx(group.size);
+      const r = Math.max(4, Math.round(fs * 0.52));
+      for (const pt of group.points) {
+        if (pt.barIndex < firstVis || pt.barIndex > lastVis) continue;
+        const x = idxToX(pt.barIndex);
+        if (x === null || !Number.isFinite(x)) continue;
+        const bar = bars[Math.max(0, Math.min(barCount - 1, pt.barIndex))];
+        let y;
+        if (group.location === 'top') y = topY + 14;
+        else if (group.location === 'bottom') y = bottomY - 14;
+        else if (group.location === 'absolute' && Number.isFinite(pt.value)) y = valToY(pt.value);
+        else if (group.location === 'belowbar' && !isSubPane) {
+          const ly = valToY(bar.low);
+          y = ly !== null ? ly + r + 8 : null;
+        } else if (!isSubPane) {
+          const hy = valToY(bar.high);
+          y = hy !== null ? hy - r - 8 : null;
+        } else {
+          y = group.location === 'belowbar' ? bottomY - 12 : topY + 12;
+        }
+        if (y === null || !Number.isFinite(y)) continue;
+
+        ctx.save();
+        const isLabelStyle = !isChar && (group.style === 'labelup' || group.style === 'labeldown');
+        if (isLabelStyle && pt.text) {
+          ctx.font = `700 ${fs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+          const padX = 6;
+          const tw = ctx.measureText(pt.text).width;
+          const bw = tw + padX * 2;
+          const bh = fs + 7;
+          const bx = Math.max(leftX + 2, Math.min(rightX - bw - 2, x - bw / 2));
+          const by = group.style === 'labelup' ? y : y - bh;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 4);
+          ctx.fillStyle = pt.color || '#2962ff';
+          ctx.fill();
+          ctx.fillStyle = pt.textcolor || '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(pt.text, bx + bw / 2, by + bh / 2 + 0.5);
+        } else {
+          if (isChar) {
+            ctx.font = `700 ${fs + 2}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+            ctx.fillStyle = pt.color || '#2962ff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(group.char || '★', x, y);
+          } else {
+            drawPineShapeGlyph(ctx, group.style, x, y, r, pt.color || '#2962ff');
+          }
+          if (pt.text) {
+            ctx.font = `700 ${Math.max(9, fs - 1)}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+            ctx.fillStyle = pt.textcolor || pt.color || '#f8fafc';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const ty = group.location === 'belowbar' ? y + r + 7 : y - r - 7;
+            ctx.fillText(pt.text, x, ty);
+          }
+        }
+        ctx.restore();
+      }
+    };
+    if (Array.isArray(outputs.shapes)) outputs.shapes.forEach(g => renderMarkerGroup(g, false));
+    if (Array.isArray(outputs.chars)) outputs.chars.forEach(g => renderMarkerGroup(g, true));
+
+    // 9. label.new tags & bubbles
+    if (!isSubPane && Array.isArray(outputs.labels) && outputs.labels.length) {
+      for (const lb of outputs.labels) {
+        const x = resolveDrawX(lb.x, lb.xloc);
+        if (x === null || !Number.isFinite(x) || x < leftX - 120 || x > rightX + 120) continue;
+        let y = valToY(lb.y);
+        if (lb.yloc === 'abovebar' || lb.yloc === 'belowbar') {
+          const ri = Math.max(0, Math.min(barCount - 1, Math.round(lb.x)));
+          const bar = bars[ri];
+          if (bar) {
+            const by = valToY(lb.yloc === 'abovebar' ? bar.high : bar.low);
+            if (by !== null) y = lb.yloc === 'abovebar' ? by - 14 : by + 14;
+          }
+        }
+        if (y === null || !Number.isFinite(y)) continue;
+        const fs = pineSizeToPx(lb.size);
+        ctx.save();
+        ctx.font = `700 ${fs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+        const textLines = String(lb.text || '').split('\n');
+        const maxW = Math.max(12, ...textLines.map(t => ctx.measureText(t).width));
+        const padX = 7;
+        const padY = 4;
+        const lineH = fs + 3;
+        const bw = maxW + padX * 2;
+        const bh = textLines.length * lineH + padY * 2;
+        let bx = x - bw / 2;
+        let by = y - bh / 2;
+        if (lb.style === 'label_up') by = y + 4;
+        else if (lb.style === 'label_down') by = y - bh - 4;
+        else if (lb.style === 'label_left') bx = x + 4;
+        else if (lb.style === 'label_right') bx = x - bw - 4;
+
+        if (lb.style !== 'none' && lb.color) {
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 5);
+          ctx.fillStyle = lb.color;
+          ctx.fill();
+        }
+        ctx.fillStyle = lb.textcolor || '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let li = 0; li < textLines.length; li++) {
+          ctx.fillText(textLines[li], bx + bw / 2, by + padY + lineH * (li + 0.5));
+        }
+        ctx.restore();
+      }
+    }
+
+    // 10. table.new HUD tables
+    if (!isSubPane && Array.isArray(outputs.tables) && outputs.tables.length) {
+      for (const tbl of outputs.tables) {
+        if (!tbl || !Array.isArray(tbl.cells) || tbl.cells.length === 0) continue;
+        const colWidths = new Array(tbl.columns).fill(24);
+        const rowHeights = new Array(tbl.rows).fill(20);
+        ctx.save();
+        for (const cell of tbl.cells) {
+          if (cell.col < 0 || cell.col >= tbl.columns || cell.row < 0 || cell.row >= tbl.rows) continue;
+          const fs = pineSizeToPx(cell.text_size);
+          ctx.font = `700 ${fs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+          const w = ctx.measureText(cell.text || '').width + 14;
+          if (w > colWidths[cell.col]) colWidths[cell.col] = w;
+          const h = fs + 10;
+          if (h > rowHeights[cell.row]) rowHeights[cell.row] = h;
+        }
+        const totalW = colWidths.reduce((a, b) => a + b, 0);
+        const totalH = rowHeights.reduce((a, b) => a + b, 0);
+        const margin = 12;
+        let tx = rightX - totalW - margin;
+        let ty = topY + 38;
+        if (tbl.position.includes('left')) tx = leftX + margin;
+        else if (tbl.position.includes('center')) tx = leftX + Math.round((rightX - leftX - totalW) / 2);
+        if (tbl.position.startsWith('bottom_')) ty = bottomY - totalH - 36;
+        else if (tbl.position.startsWith('middle_')) ty = topY + Math.round((bottomY - topY - totalH) / 2);
+        tx = Math.max(leftX + 4, Math.min(rightX - totalW - 4, tx));
+        ty = Math.max(topY + 4, Math.min(bottomY - totalH - 4, ty));
+
+        ctx.beginPath();
+        ctx.roundRect(tx, ty, totalW, totalH, 6);
+        ctx.fillStyle = tbl.bgcolor || 'rgba(15, 23, 42, 0.9)';
+        ctx.fill();
+        if (tbl.frame_width > 0 && tbl.frame_color) {
+          ctx.strokeStyle = tbl.frame_color;
+          ctx.lineWidth = tbl.frame_width;
+          ctx.stroke();
+        }
+
+        const cellMap = new Map(tbl.cells.map(c => [`${c.col},${c.row}`, c]));
+        let cy = ty;
+        for (let r = 0; r < tbl.rows; r++) {
+          let cx = tx;
+          for (let c = 0; c < tbl.columns; c++) {
+            const cw = colWidths[c];
+            const rh = rowHeights[r];
+            const cell = cellMap.get(`${c},${r}`);
+            if (cell && cell.bgcolor) {
+              ctx.fillStyle = cell.bgcolor;
+              ctx.fillRect(cx, cy, cw, rh);
+            }
+            if (tbl.border_width > 0 && tbl.border_color) {
+              ctx.strokeStyle = tbl.border_color;
+              ctx.lineWidth = 0.75;
+              ctx.strokeRect(cx, cy, cw, rh);
+            }
+            if (cell && cell.text) {
+              const fs = pineSizeToPx(cell.text_size);
+              ctx.font = `700 ${fs}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+              ctx.fillStyle = cell.text_color || '#f8fafc';
+              ctx.textBaseline = 'middle';
+              ctx.textAlign = cell.text_halign === 'right' ? 'right' : (cell.text_halign === 'center' ? 'center' : 'left');
+              const drawX = cell.text_halign === 'right' ? cx + cw - 7 : (cell.text_halign === 'center' ? cx + cw / 2 : cx + 7);
+              ctx.fillText(cell.text, drawX, cy + rh / 2 + 0.5);
+            }
+            cx += cw;
+          }
+          cy += rowHeights[r];
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  function renderPineScriptsOverlay({ ctx, bars, barToX, priceToY, barSpacing, cssWidth, cssHeight, symbolKey, resolutionKey, barIntervalSec }) {
+    const cfg = getPineScriptsConfig();
+    if (!cfg.enabled || !cfg.scripts.length || !Array.isArray(bars) || bars.length === 0) return;
+
+    const activeScripts = cfg.scripts.filter(s => s && s.enabled && s.code && s.code.trim().length > 0);
+    if (!activeScripts.length) return;
+
+    const overlayRuns = [];
+    const subPaneRuns = [];
+    const statusReport = [];
+
+    for (const script of activeScripts) {
+      const res = executePineScriptCached(script, bars, symbolKey, resolutionKey, barIntervalSec);
+      if (!res) continue;
+      const lastPlotVals = (res.ok && res.outputs && Array.isArray(res.outputs.plots))
+        ? res.outputs.plots.filter(p => p && p.display !== 'none').slice(0, 4).map(p => ({
+            title: p.title,
+            value: p.values[bars.length - 1],
+            color: p.colors[bars.length - 1] || '#38bdf8'
+          }))
+        : [];
+      statusReport.push({
+        id: script.id,
+        ok: Boolean(res.ok),
+        error: res.ok ? null : (res.error || { message: 'Unknown error', line: 1 }),
+        warnings: res.warnings || [],
+        elapsedMs: res.elapsedMs || 0,
+        overlay: res.meta ? res.meta.overlay !== false : true,
+        plotCount: res.outputs ? res.outputs.plots.length : 0,
+        lastPlotVals
+      });
+      if (!res.ok || !res.outputs) continue;
+      if (res.meta && res.meta.overlay === false) {
+        subPaneRuns.push({ script, res });
+      } else {
+        overlayRuns.push({ script, res });
+      }
+    }
+
+    // Broadcast live runtime statuses to the isolated-world Pine Editor (only on changes)
+    const statusSig = JSON.stringify(statusReport.map(s => ({ id: s.id, ok: s.ok, err: s.error && s.error.message, line: s.error && s.error.line, plots: s.plotCount, overlay: s.overlay })));
+    if (statusSig !== lastPineStatusBroadcastSig) {
+      lastPineStatusBroadcastSig = statusSig;
+      try {
+        window.top.postMessage({
+          type: 'VEST_PINE_SCRIPT_STATUS_UPDATE',
+          payload: { symbol: symbolKey, statuses: statusReport }
+        }, '*');
+      } catch (e) {}
+    }
+
+    // Reserve bottom height for any overlay=false lower sub-panes
+    const subPaneCount = subPaneRuns.length;
+    const bottomReserve = subPaneCount > 0 ? 32 : 0;
+    const perSubH = subPaneCount > 0
+      ? Math.max(70, Math.min(cfg.subPaneHeightPx, Math.floor((cssHeight * 0.45) / subPaneCount)))
+      : 0;
+    const mainBottomY = subPaneCount > 0 ? Math.max(80, cssHeight - bottomReserve - subPaneCount * perSubH) : cssHeight;
+
+    // 1. Render all overlay=true Pine scripts on the main price canvas
+    for (const run of overlayRuns) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, cssWidth, mainBottomY);
+      ctx.clip();
+      renderPineSeriesSet({
+        ctx,
+        outputs: run.res.outputs,
+        bars,
+        barToX,
+        valToY: priceToY,
+        barSpacing,
+        leftX: 0,
+        rightX: cssWidth,
+        topY: 0,
+        bottomY: mainBottomY,
+        isSubPane: false
+      });
+      ctx.restore();
+    }
+
+    // 2. Render each overlay=false oscillator script in a clean stacked lower sub-pane
+    for (let idx = 0; idx < subPaneRuns.length; idx++) {
+      const { script, res } = subPaneRuns[idx];
+      const paneTop = mainBottomY + idx * perSubH;
+      const paneBottom = paneTop + perSubH;
+      const innerTop = paneTop + 20;
+      const innerBottom = paneBottom - 8;
+
+      // Auto-scale min/max across visible bars of all plots & hlines in this sub-pane
+      let minV = Infinity;
+      let maxV = -Infinity;
+      const out = res.outputs;
+      for (const hl of (out.hlines || [])) {
+        if (hl && hl.display !== 'none' && Number.isFinite(hl.price)) {
+          if (hl.price < minV) minV = hl.price;
+          if (hl.price > maxV) maxV = hl.price;
+        }
+      }
+      for (const pl of (out.plots || [])) {
+        if (!pl || pl.display === 'none') continue;
+        for (let i = 0; i < bars.length; i++) {
+          const x = barToX(bars[i].barIndex, bars[i].timeSec);
+          if (x === null || x < -barSpacing * 2 || x > cssWidth + barSpacing * 2) continue;
+          const v = pl.values[i];
+          if (v !== null && Number.isFinite(v)) {
+            if (v < minV) minV = v;
+            if (v > maxV) maxV = v;
+          }
+        }
+        if ((pl.style === 'histogram' || pl.style === 'columns') && Number.isFinite(pl.histbase)) {
+          if (pl.histbase < minV) minV = pl.histbase;
+          if (pl.histbase > maxV) maxV = pl.histbase;
+        }
+      }
+      if (!Number.isFinite(minV) || !Number.isFinite(maxV)) { minV = 0; maxV = 100; }
+      if (maxV === minV) { minV -= 1; maxV += 1; }
+      const padSpan = (maxV - minV) * 0.1;
+      const scaleMin = minV - padSpan;
+      const scaleMax = maxV + padSpan;
+      const subValToY = (val) => {
+        if (val === null || !Number.isFinite(val)) return null;
+        const frac = (val - scaleMin) / (scaleMax - scaleMin);
+        return innerBottom - frac * (innerBottom - innerTop);
+      };
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, paneTop, cssWidth, perSubH);
+      ctx.clip();
+
+      // Frosted dark sub-pane container
+      ctx.fillStyle = 'rgba(9, 13, 24, 0.90)';
+      ctx.fillRect(0, paneTop, cssWidth, perSubH);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, paneTop + 0.5);
+      ctx.lineTo(cssWidth, paneTop + 0.5);
+      ctx.stroke();
+
+      renderPineSeriesSet({
+        ctx,
+        outputs: out,
+        bars,
+        barToX,
+        valToY: subValToY,
+        barSpacing,
+        leftX: 0,
+        rightX: cssWidth,
+        topY: innerTop,
+        bottomY: innerBottom,
+        isSubPane: true
+      });
+
+      // Header bar: Pine title + live plot values
+      const titleText = script.name || (res.meta && res.meta.title) || 'Pine Oscillator';
+      ctx.font = '700 10.5px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      let cursorX = 10;
+      const headY = paneTop + 11;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(titleText, cursorX, headY);
+      cursorX += ctx.measureText(titleText).width + 10;
+
+      ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      for (const pl of (out.plots || []).slice(0, 4)) {
+        if (!pl || pl.display === 'none') continue;
+        const lv = pl.values[bars.length - 1];
+        if (lv === null || !Number.isFinite(lv)) continue;
+        const lvStr = `${pl.title}: ${Math.abs(lv) >= 100 ? lv.toFixed(1) : lv.toFixed(2)}`;
+        ctx.fillStyle = pl.colors[bars.length - 1] || '#38bdf8';
+        ctx.fillText(lvStr, cursorX, headY);
+        cursorX += ctx.measureText(lvStr).width + 10;
+      }
+
+      // Subtle right-edge min/max labels
+      ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+      ctx.textAlign = 'right';
+      ctx.fillText(maxV.toFixed(Math.abs(maxV) >= 100 ? 1 : 2), cssWidth - 6, innerTop + 4);
+      ctx.fillText(minV.toFixed(Math.abs(minV) >= 100 ? 1 : 2), cssWidth - 6, innerBottom - 2);
+      ctx.restore();
+    }
+  }
+  // === END PINE SCRIPT OVERLAY & SUB-PANE CANVAS RENDERER ===
 
   function evaluateChartPriceAlertTrigger(alert, runtime, prevPrice, livePrice, tickSize, cfg, nowMs = Date.now()) {
     const rt = runtime && typeof runtime === 'object' ? { ...runtime } : {
@@ -17304,6 +18242,7 @@
       let high = null;
       let low = null;
       let close = null;
+      let volume = 0;
 
       if (Array.isArray(v)) {
         const v0 = Number(v[0]);
@@ -17317,6 +18256,7 @@
         high = Number(v[2]);
         low = Number(v[3]);
         close = Number(v[4]);
+        volume = v.length > 5 ? Number(v[5]) : 0;
       } else if (v && typeof v === 'object') {
         const rawT = v.time ?? v.timestamp ?? v.t ?? v.timePoint ?? v[0];
         if (typeof rawT === 'number' && rawT > 1e8) {
@@ -17326,6 +18266,7 @@
         high = Number(v.high ?? v.h ?? v[2]);
         low = Number(v.low ?? v.l ?? v[3]);
         close = Number(v.close ?? v.c ?? v[4]);
+        volume = Number(v.volume ?? v.vol ?? v.v ?? v[5] ?? 0);
       }
 
       // Guard against any non-standard ordering by taking the true geometric envelope of O/H/L/C
@@ -17395,7 +18336,8 @@
           open,
           high,
           low,
-          close
+          close,
+          volume: Number.isFinite(volume) && volume >= 0 ? volume : 0
         });
       }
     }
@@ -22621,6 +23563,7 @@
     const accountsRiskEnabled = Boolean(accountsRiskConfig && accountsRiskConfig.enabled);
     const hypernovaVisualsEnabled = isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled;
     const orderTicketTpSlPreviewActive = hasActiveOrderTicketTpSlPreview();
+    const pineScriptsEnabled = hasEnabledPineScripts();
     const autoTrailEnabled = isAutoTrailActiveMainWorldHost();
     const spikeGuardEnabled = isSpikeGuardActiveMainWorldHost();
     const floorGuardEnabled = Boolean(
@@ -22677,7 +23620,7 @@
       syncCortexManualBuyButton(false, '', null);
     };
 
-    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !orderTicketTpSlPreviewActive && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled) {
+    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled) {
       clearAllChartOverlays();
       return;
     }
@@ -22960,7 +23903,7 @@
     const hasCanvasFvgs = autoFvgEnabled && !fvgConfig.syncNativeDrawings && cachedComputedAutoFvgs.length > 0;
     const hasCanvasOrderBlocks = orderBlocksEnabled && (cachedComputedOrderBlocks.length > 0 || cachedComputedMtfOrderBlocks.length > 0);
     const hasCanvasMarketStructure = marketStructureEnabled && cachedComputedMarketStructure.length > 0;
-    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !orderTicketTpSlPreviewActive && !autoTrailEnabled && !spikeGuardEnabled) {
+    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled) {
       lastRenderedCandleOhlcHitBoxes = [];
       clearIctPriceScaleBadges();
       removeHypernovaOverlayWidgets();
@@ -24001,6 +24944,23 @@
           ctx.restore();
         }
       }
+    }
+
+    if (pineScriptsEnabled) {
+      try {
+        renderPineScriptsOverlay({
+          ctx,
+          bars,
+          barToX,
+          priceToY,
+          barSpacing,
+          cssWidth,
+          cssHeight,
+          symbolKey,
+          resolutionKey,
+          barIntervalSec
+        });
+      } catch (e) {}
     }
 
     latestAutoTrailChartBars = bars;
@@ -26397,6 +27357,7 @@
         (currentSettings.marketStructure && currentSettings.marketStructure.enabled) ||
         (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
         hasActiveOrderTicketTpSlPreview() ||
+        hasEnabledPineScripts() ||
         isAutoTrailActiveMainWorldHost() ||
         isSpikeGuardActiveMainWorldHost() ||
         (typeof isAutoTrailSupportedMainWorldHost === 'function' && isAutoTrailSupportedMainWorldHost() && (!currentSettings.floorGuard || currentSettings.floorGuard.enabled !== false)))

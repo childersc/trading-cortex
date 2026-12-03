@@ -1,3 +1,9 @@
+Trading Cortex v1.1.196 — Built-In Pine Script Editor & Live Chart Runtime (v4 / v5 / v6)
+
+- **Built-In Pine Script Editor & In-Browser Runtime (`v1.1.196`)**:
+  - Open **Cortex Menu → 🌲 Pine Script Editor...** (or pop out the resizable **⚡ Live Chart Drawer** at the bottom of your screen) to write, paste, save, and run **Pine Script v4/v5/v6** indicators live on your charts across **Vest Markets**, **Hypernova**, **My Funded Perps**, and **Kalshi Pro** (Desktop Chrome & Safari Mobile Userscript!).
+  - Includes a 100% CSP-safe pure-JS interpreter (`ta.*`, `plot()`, `fill()`, `hline()`, `plotshape()`, `plotchar()`, `bgcolor()`, `barcolor()`, `line/box/label/table.new()`, HTF `request.security()`, `alert()` wired to Cortex Voice/Chime alerts), **stacked lower sub-panes** for `overlay=false` oscillators (RSI, MACD), **auto-generated `input.*` settings forms**, live line/column syntax & runtime diagnostics, and **6 one-click starter templates**.
+
 Trading Cortex v1.1.195 — Fixed Missing Entry, TP & SL Chart Lines Upon Refresh
 
 - **Fixed Missing Position Entry, TP, SL & Order-Ticket Chart Lines on Refresh (`v1.1.195`)**:

@@ -2232,6 +2232,52 @@
     };
   }
 
+  const DEFAULT_PINE_SCRIPTS = {
+    enabled: true,
+    subPaneHeightPx: 126,
+    scripts: []
+  };
+
+  function normalizePineScriptsConfig(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const subH = Number(src.subPaneHeightPx);
+    const subPaneHeightPx = Number.isFinite(subH) ? Math.max(76, Math.min(260, Math.round(subH))) : DEFAULT_PINE_SCRIPTS.subPaneHeightPx;
+    const rawScripts = Array.isArray(src.scripts) ? src.scripts : [];
+    const seenIds = new Set();
+    const scripts = [];
+    for (let i = 0; i < rawScripts.length && scripts.length < 25; i++) {
+      const item = rawScripts[i];
+      if (!item || typeof item !== 'object') continue;
+      let id = String(item.id || `pine_${Date.now().toString(36)}_${i}`).trim().slice(0, 64);
+      if (!id || seenIds.has(id)) id = `pine_${i}_${Math.random().toString(36).slice(2, 6)}`;
+      seenIds.add(id);
+      const code = typeof item.code === 'string' ? item.code.slice(0, 48000) : '';
+      const name = String(item.name || 'Untitled Pine Script').trim().slice(0, 80) || 'Untitled Pine Script';
+      const inputs = (item.inputs && typeof item.inputs === 'object' && !Array.isArray(item.inputs)) ? { ...item.inputs } : {};
+      scripts.push({
+        id,
+        name,
+        code,
+        enabled: Boolean(item.enabled),
+        voiceAlerts: item.voiceAlerts !== false,
+        inputs,
+        updatedAt: Number(item.updatedAt) || Date.now()
+      });
+    }
+    return {
+      enabled: src.enabled !== false,
+      subPaneHeightPx,
+      scripts
+    };
+  }
+
+  function formatPineScriptsBadge(raw) {
+    const cfg = normalizePineScriptsConfig(raw);
+    if (!cfg.enabled) return 'OFF';
+    const activeCount = cfg.scripts.filter(s => s && s.enabled && s.code && s.code.trim()).length;
+    return activeCount > 0 ? `${activeCount} ON` : 'IDE';
+  }
+
   const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets'];
 
   const DEFAULT_PERP_FIRMS = [
@@ -2566,6 +2612,7 @@
     spikeGuard: JSON.parse(JSON.stringify(DEFAULT_SPIKE_GUARD)),
     floorGuard: JSON.parse(JSON.stringify(DEFAULT_FLOOR_GUARD)),
     orderTicketTpSlPreview: JSON.parse(JSON.stringify(DEFAULT_ORDER_TICKET_TPSL_PREVIEW)),
+    pineScripts: JSON.parse(JSON.stringify(DEFAULT_PINE_SCRIPTS)),
     chartPriceAlerts: [],
     debugMode: false,
     dialogGlassEffect: false,
@@ -4813,6 +4860,14 @@
     } else if (type === 'VEST_TV_SWITCH_ACCOUNT_RESULT') {
       if (isTopWindow && typeof handleMainWorldSwitchAccountResult === 'function') {
         handleMainWorldSwitchAccountResult(event.data.payload || {});
+      }
+    } else if (type === 'VEST_PINE_SCRIPT_STATUS_UPDATE') {
+      if (isTopWindow && typeof handlePineScriptStatusUpdate === 'function') {
+        handlePineScriptStatusUpdate(event.data.payload || {});
+      }
+    } else if (type === 'VEST_PINE_SCRIPT_ALERT') {
+      if (isTopWindow && typeof handlePineScriptAlertTrigger === 'function') {
+        handlePineScriptAlertTrigger(event.data.payload || {});
       }
     } else if (type === 'VEST_TV_CHART_PRICE_ALERT_UPSERT') {
       if (isTopWindow && isExtensionValid() && event.data.payload && typeof event.data.payload === 'object') {
@@ -10684,6 +10739,434 @@
   }
   // === END ORDER-TICKET TP & SL PREVIEW SCRAPER (ALL NETWORKS) ===
 
+  // === PINE SCRIPT EDITOR HELPERS, LIVE STATUS, ALERTS & FLOATING CHART DRAWER ===
+  const latestPineScriptStatusesById = {};
+  let floatingPineDrawerEl = null;
+
+  function getIsolatedPineRuntime() {
+    if (typeof window !== 'undefined' && window.CortexPineRuntime) return window.CortexPineRuntime;
+    if (typeof globalThis !== 'undefined' && globalThis.CortexPineRuntime) return globalThis.CortexPineRuntime;
+    return null;
+  }
+
+  function getPineStarterTemplatesList() {
+    const rt = getIsolatedPineRuntime();
+    return (rt && Array.isArray(rt.PINE_STARTER_TEMPLATES)) ? rt.PINE_STARTER_TEMPLATES : [];
+  }
+
+  function analyzePineCodeSafe(code) {
+    const rt = getIsolatedPineRuntime();
+    if (!rt || typeof rt.analyzePineScript !== 'function') {
+      return { ok: true, meta: { title: 'Pine Script', overlay: true, version: 5 }, inputs: [], warnings: [] };
+    }
+    return rt.analyzePineScript(code || '');
+  }
+
+  function buildPineLineNumbersText(code) {
+    const lineCount = Math.max(1, String(code || '').split('\n').length);
+    const nums = [];
+    for (let i = 1; i <= lineCount; i++) nums.push(String(i));
+    return nums.join('\n');
+  }
+
+  function handlePineScriptStatusUpdate(payload = {}) {
+    const list = Array.isArray(payload.statuses) ? payload.statuses : [];
+    for (const st of list) {
+      if (st && st.id) {
+        latestPineScriptStatusesById[st.id] = st;
+      }
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('cortex-pine-status-updated', { detail: { statuses: list } }));
+    } catch (e) {}
+  }
+
+  function handlePineScriptAlertTrigger(payload = {}) {
+    const msg = String(payload.message || payload.title || 'Pine Script alert triggered').trim();
+    const scriptName = String(payload.scriptName || 'Pine Script').trim();
+    showToast(`🌲 ${scriptName}: ${msg}`, 4500);
+    try {
+      if (typeof playOrderBlockChime === 'function') playOrderBlockChime('long');
+    } catch (e) {}
+    if (payload.voiceAlerts !== false && typeof speakCortexVoicePhrase === 'function') {
+      try {
+        speakCortexVoicePhrase(msg, settings && settings.voiceAlertUri);
+      } catch (e) {}
+    }
+  }
+
+  function createPineScriptEntryFromTemplate(tpl = null) {
+    const id = `pine_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    if (tpl) {
+      return {
+        id,
+        name: tpl.name || 'Pine Indicator',
+        code: tpl.code || '',
+        enabled: true,
+        voiceAlerts: true,
+        inputs: {},
+        updatedAt: Date.now()
+      };
+    }
+    return {
+      id,
+      name: 'My Pine Indicator',
+      code: `//@version=5\nindicator("My Pine Indicator", overlay=true)\n\nlen = input.int(20, "EMA Length", minval=1)\nma = ta.ema(close, len)\nplot(ma, title="EMA", color=#38bdf8, linewidth=2)\n`,
+      enabled: true,
+      voiceAlerts: true,
+      inputs: {},
+      updatedAt: Date.now()
+    };
+  }
+
+  function renderPineInputsGridHtml(analysis, scriptObj, idPrefix = 'vest-pine-inp') {
+    const inputs = (analysis && Array.isArray(analysis.inputs)) ? analysis.inputs : [];
+    if (!inputs.length) {
+      return `<div style="font-size:11px; color:#64748b; padding:6px 2px;">No <code>input.*</code> parameters detected in this script. Add <code>input.int()</code>, <code>input.float()</code>, <code>input.bool()</code>, <code>input.color()</code>, or <code>input.source()</code> to auto-generate controls here.</div>`;
+    }
+    const vals = (scriptObj && scriptObj.inputs && typeof scriptObj.inputs === 'object') ? scriptObj.inputs : {};
+    const SOURCE_OPTS = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4', 'volume'];
+    return `
+      <div class="vest-pine-inputs-grid">
+        ${inputs.map((inp) => {
+          const curVal = Object.prototype.hasOwnProperty.call(vals, inp.key) ? vals[inp.key] : inp.defval;
+          const attrKey = escapeHtml(inp.key);
+          const attrType = escapeHtml(inp.type);
+          const label = escapeHtml(inp.title || inp.key);
+          if (inp.type === 'bool') {
+            return `
+              <div class="vest-pine-input-cell" style="flex-direction:row; align-items:center; justify-content:space-between;">
+                <label>${label}</label>
+                <label class="vest-tvs-switch">
+                  <input type="checkbox" class="vest-pine-dyn-input" data-pine-inp-key="${attrKey}" data-pine-inp-type="bool" ${curVal ? 'checked' : ''} />
+                  <span class="vest-tvs-switch-slider"></span>
+                </label>
+              </div>
+            `;
+          }
+          if (inp.type === 'color') {
+            const hexVal = (typeof curVal === 'string' && /^#[0-9a-f]{6}$/i.test(curVal)) ? curVal : '#38bdf8';
+            return `
+              <div class="vest-pine-input-cell">
+                <label>${label}</label>
+                <div class="vest-pf-color-row">
+                  <input type="color" class="vest-pf-color-input vest-pine-dyn-input" data-pine-inp-key="${attrKey}" data-pine-inp-type="color" value="${escapeHtml(hexVal)}" />
+                  <span class="vest-pf-color-hex">${escapeHtml(hexVal)}</span>
+                </div>
+              </div>
+            `;
+          }
+          if (inp.type === 'source') {
+            const curSrc = String(curVal || 'close');
+            return `
+              <div class="vest-pine-input-cell">
+                <label>${label}</label>
+                <select class="vest-ed-select vest-pine-dyn-input" data-pine-inp-key="${attrKey}" data-pine-inp-type="source">
+                  ${SOURCE_OPTS.map(o => `<option value="${o}" ${curSrc === o ? 'selected' : ''}>${o}</option>`).join('')}
+                </select>
+              </div>
+            `;
+          }
+          if (Array.isArray(inp.options) && inp.options.length > 0) {
+            return `
+              <div class="vest-pine-input-cell">
+                <label>${label}</label>
+                <select class="vest-ed-select vest-pine-dyn-input" data-pine-inp-key="${attrKey}" data-pine-inp-type="${attrType}">
+                  ${inp.options.map(o => `<option value="${escapeHtml(String(o))}" ${String(curVal) === String(o) ? 'selected' : ''}>${escapeHtml(String(o))}</option>`).join('')}
+                </select>
+              </div>
+            `;
+          }
+          if (inp.type === 'int' || inp.type === 'float') {
+            const stepAttr = inp.step !== undefined ? inp.step : (inp.type === 'int' ? 1 : 0.1);
+            const minAttr = inp.minval !== undefined ? `min="${inp.minval}"` : '';
+            const maxAttr = inp.maxval !== undefined ? `max="${inp.maxval}"` : '';
+            return `
+              <div class="vest-pine-input-cell">
+                <label>${label}</label>
+                <input type="number" class="vest-ed-input vest-pine-dyn-input" data-pine-inp-key="${attrKey}" data-pine-inp-type="${attrType}" value="${curVal !== undefined && curVal !== null ? escapeHtml(String(curVal)) : ''}" step="${stepAttr}" ${minAttr} ${maxAttr} style="height:28px;" />
+              </div>
+            `;
+          }
+          return `
+            <div class="vest-pine-input-cell">
+              <label>${label}</label>
+              <input type="text" class="vest-ed-input vest-pine-dyn-input" data-pine-inp-key="${attrKey}" data-pine-inp-type="string" value="${curVal !== undefined && curVal !== null ? escapeHtml(String(curVal)) : ''}" style="height:28px;" />
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function renderPineDiagStripContent(analysis, runtimeStatus) {
+    if (analysis && !analysis.ok && analysis.error) {
+      return {
+        cls: 'is-err',
+        text: `✗ Syntax Error (Line ${analysis.error.line}, Col ${analysis.error.col}): ${analysis.error.message}`
+      };
+    }
+    if (runtimeStatus && runtimeStatus.ok === false && runtimeStatus.error) {
+      return {
+        cls: 'is-err',
+        text: `✗ Runtime Error (Line ${runtimeStatus.error.line || 1}): ${runtimeStatus.error.message}`
+      };
+    }
+    const ver = (analysis && analysis.meta && analysis.meta.version) || 5;
+    const modeStr = (analysis && analysis.meta && analysis.meta.overlay === false) ? 'Lower Sub-Pane' : 'Chart Overlay';
+    const inpCount = (analysis && analysis.inputs) ? analysis.inputs.length : 0;
+    const rtSuffix = runtimeStatus && runtimeStatus.ok
+      ? ` · Running (${runtimeStatus.elapsedMs || 0}ms, ${runtimeStatus.plotCount || 0} plot${runtimeStatus.plotCount === 1 ? '' : 's'})`
+      : '';
+    if (analysis && Array.isArray(analysis.warnings) && analysis.warnings.length > 0) {
+      return {
+        cls: 'is-warn',
+        text: `⚠ Pine v${ver} · ${modeStr} · ${analysis.warnings[0]}`
+      };
+    }
+    return {
+      cls: '',
+      text: `✓ Valid Pine v${ver} · ${modeStr} · ${inpCount} input${inpCount === 1 ? '' : 's'}${rtSuffix}`
+    };
+  }
+
+  function wirePineTextareaEnhancements(textarea, gutterEl, onQuickApply) {
+    if (!textarea) return;
+    const syncGutter = () => {
+      if (gutterEl) {
+        gutterEl.textContent = buildPineLineNumbersText(textarea.value);
+        gutterEl.scrollTop = textarea.scrollTop;
+      }
+    };
+    syncGutter();
+    textarea.addEventListener('input', syncGutter);
+    textarea.addEventListener('scroll', () => {
+      if (gutterEl) gutterEl.scrollTop = textarea.scrollTop;
+    });
+    textarea.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof onQuickApply === 'function') onQuickApply();
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        const val = textarea.value;
+        textarea.value = val.slice(0, start) + '    ' + val.slice(end);
+        textarea.selectionStart = textarea.selectionEnd = start + 4;
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+  }
+
+  function commitPineScriptsSettingsNow(nextPineCfg, toastMsg = '') {
+    settings.pineScripts = normalizePineScriptsConfig(nextPineCfg);
+    queueSettingsSave({ pineScripts: settings.pineScripts });
+    safeStorageSet({ settings });
+    notifyMainWorldConfig();
+    renderStudioHeaderPill();
+    if (toastMsg) showToast(toastMsg, 2200);
+  }
+
+  function closeFloatingPineEditorDrawer() {
+    if (floatingPineDrawerEl && floatingPineDrawerEl.isConnected) {
+      try { floatingPineDrawerEl.remove(); } catch (e) {}
+    }
+    floatingPineDrawerEl = null;
+  }
+
+  function openFloatingPineEditorDrawer(initialScriptId = null) {
+    if (!isTopWindow) return;
+    closeFloatingPineEditorDrawer();
+    settings.pineScripts = normalizePineScriptsConfig(settings.pineScripts);
+    if (settings.pineScripts.scripts.length === 0) {
+      const starters = getPineStarterTemplatesList();
+      settings.pineScripts.scripts.push(createPineScriptEntryFromTemplate(starters[0] || null));
+      commitPineScriptsSettingsNow(settings.pineScripts);
+    }
+
+    let activeId = (initialScriptId && settings.pineScripts.scripts.some(s => s.id === initialScriptId))
+      ? initialScriptId
+      : settings.pineScripts.scripts[0].id;
+
+    const drawer = document.createElement('div');
+    drawer.id = 'vest-pine-live-drawer';
+    floatingPineDrawerEl = drawer;
+
+    const renderDrawer = () => {
+      const cfg = normalizePineScriptsConfig(settings.pineScripts);
+      settings.pineScripts = cfg;
+      let cur = cfg.scripts.find(s => s.id === activeId) || cfg.scripts[0];
+      if (!cur) {
+        cur = createPineScriptEntryFromTemplate(null);
+        cfg.scripts.push(cur);
+      }
+      activeId = cur.id;
+      const analysis = analyzePineCodeSafe(cur.code);
+      const rtStatus = latestPineScriptStatusesById[cur.id] || null;
+      const diag = renderPineDiagStripContent(analysis, rtStatus);
+      const starters = getPineStarterTemplatesList();
+
+      drawer.innerHTML = `
+        <div class="vest-pine-drawer-resizer" id="vest-pine-drawer-resizer" title="Drag to resize Pine Editor height"></div>
+        <div class="vest-pine-drawer-head">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span style="font-size:12px; font-weight:800; color:#6ee7b7; letter-spacing:0.4px;">🌲 PINE SCRIPT LIVE EDITOR</span>
+            <select class="vest-ed-select" id="vest-pine-drawer-select" style="height:26px; font-size:11.5px; min-width:170px;">
+              ${cfg.scripts.map(s => `<option value="${escapeHtml(s.id)}" ${s.id === cur.id ? 'selected' : ''}>${s.enabled ? '● ' : '○ '}${escapeHtml(s.name)}</option>`).join('')}
+            </select>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:#cbd5e1; cursor:pointer;">
+              <input type="checkbox" id="vest-pine-drawer-enabled" ${cur.enabled ? 'checked' : ''} />
+              Active on Chart
+            </label>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="vest-pine-run-btn" id="vest-pine-drawer-run" style="height:26px; padding:0 10px; font-size:11px;">▶ Apply (Ctrl+Enter)</button>
+            <button type="button" class="vest-tvs-action-btn" id="vest-pine-drawer-new" style="height:26px; padding:0 9px; font-size:11px;">+ New</button>
+            <button type="button" class="vest-tvs-action-btn" id="vest-pine-drawer-full" style="height:26px; padding:0 9px; font-size:11px;">Full IDE</button>
+            <button type="button" class="vest-tvs-close-btn" id="vest-pine-drawer-close" style="width:26px; height:26px;" title="Close Live Pine Editor">×</button>
+          </div>
+        </div>
+        <div class="vest-pine-drawer-body">
+          <div style="display:flex; flex-direction:column; gap:6px; min-height:0; min-width:0;">
+            <div class="vest-pine-code-wrap" style="flex:1;">
+              <div class="vest-pine-gutter" id="vest-pine-drawer-gutter"></div>
+              <textarea class="vest-pine-textarea" id="vest-pine-drawer-code" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">${escapeHtml(cur.code)}</textarea>
+            </div>
+            <div class="vest-pine-diag-bar ${diag.cls}" id="vest-pine-drawer-diag">${escapeHtml(diag.text)}</div>
+          </div>
+          <div class="vest-pine-drawer-side">
+            <div style="font-size:10px; font-weight:700; color:#93c5fd; text-transform:uppercase; letter-spacing:0.6px;">Script Inputs</div>
+            <div id="vest-pine-drawer-inputs">${renderPineInputsGridHtml(analysis, cur, 'vest-pine-dinp')}</div>
+            <div style="font-size:10px; font-weight:700; color:#93c5fd; text-transform:uppercase; letter-spacing:0.6px; margin-top:4px;">Quick Starter Templates</div>
+            <div class="vest-pine-tpl-chips">
+              ${starters.map(t => `<button type="button" class="vest-pine-tpl-chip" data-pine-drawer-tpl="${escapeHtml(t.id)}" title="${escapeHtml(t.description)}">${escapeHtml(t.name)}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+
+      const textarea = drawer.querySelector('#vest-pine-drawer-code');
+      const gutter = drawer.querySelector('#vest-pine-drawer-gutter');
+      const diagEl = drawer.querySelector('#vest-pine-drawer-diag');
+      const inputsBox = drawer.querySelector('#vest-pine-drawer-inputs');
+
+      const applyNow = (showConfirmToast = true) => {
+        const latestCode = textarea ? textarea.value : cur.code;
+        const an = analyzePineCodeSafe(latestCode);
+        cur.code = latestCode;
+        if (an.ok && an.meta && an.meta.title && an.meta.title !== 'Untitled Pine Script') {
+          cur.name = an.meta.title;
+        }
+        cur.enabled = Boolean(drawer.querySelector('#vest-pine-drawer-enabled')?.checked);
+        cur.updatedAt = Date.now();
+        settings.pineScripts.enabled = true;
+        commitPineScriptsSettingsNow(settings.pineScripts, showConfirmToast ? (an.ok ? `Applied "${cur.name}" to chart` : `Syntax error on line ${an.error?.line || 1}`) : '');
+        const d = renderPineDiagStripContent(an, latestPineScriptStatusesById[cur.id]);
+        if (diagEl) {
+          diagEl.className = `vest-pine-diag-bar ${d.cls}`;
+          diagEl.textContent = d.text;
+        }
+        if (inputsBox) {
+          inputsBox.innerHTML = renderPineInputsGridHtml(an, cur, 'vest-pine-dinp');
+          wireDrawerInputs();
+        }
+      };
+
+      const wireDrawerInputs = () => {
+        drawer.querySelectorAll('.vest-pine-dyn-input').forEach(el => {
+          const ev = (el.type === 'number' || el.type === 'text' || el.type === 'color') ? 'input' : 'change';
+          el.addEventListener(ev, () => {
+            const key = el.getAttribute('data-pine-inp-key');
+            const tp = el.getAttribute('data-pine-inp-type');
+            if (!key) return;
+            if (!cur.inputs || typeof cur.inputs !== 'object') cur.inputs = {};
+            if (tp === 'bool') cur.inputs[key] = Boolean(el.checked);
+            else if (tp === 'int') cur.inputs[key] = Math.round(Number(el.value));
+            else if (tp === 'float') cur.inputs[key] = Number(el.value);
+            else cur.inputs[key] = el.value;
+            commitPineScriptsSettingsNow(settings.pineScripts);
+          });
+        });
+      };
+
+      wirePineTextareaEnhancements(textarea, gutter, () => applyNow(true));
+      wireDrawerInputs();
+
+      let liveValidateTimer = null;
+      textarea?.addEventListener('input', () => {
+        if (liveValidateTimer) clearTimeout(liveValidateTimer);
+        liveValidateTimer = setTimeout(() => {
+          const an = analyzePineCodeSafe(textarea.value);
+          const d = renderPineDiagStripContent(an, null);
+          if (diagEl) {
+            diagEl.className = `vest-pine-diag-bar ${d.cls}`;
+            diagEl.textContent = d.text;
+          }
+        }, 180);
+      });
+
+      drawer.querySelector('#vest-pine-drawer-run')?.addEventListener('click', () => applyNow(true));
+      drawer.querySelector('#vest-pine-drawer-enabled')?.addEventListener('change', () => applyNow(false));
+      drawer.querySelector('#vest-pine-drawer-select')?.addEventListener('change', (e) => {
+        activeId = e.target.value;
+        renderDrawer();
+      });
+      drawer.querySelector('#vest-pine-drawer-new')?.addEventListener('click', () => {
+        const entry = createPineScriptEntryFromTemplate(null);
+        settings.pineScripts.scripts.unshift(entry);
+        activeId = entry.id;
+        commitPineScriptsSettingsNow(settings.pineScripts, 'Created new Pine Script');
+        renderDrawer();
+      });
+      drawer.querySelector('#vest-pine-drawer-full')?.addEventListener('click', () => {
+        closeFloatingPineEditorDrawer();
+        openStudioSettingsModal('pinescript');
+      });
+      drawer.querySelector('#vest-pine-drawer-close')?.addEventListener('click', closeFloatingPineEditorDrawer);
+      drawer.querySelectorAll('[data-pine-drawer-tpl]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const tplId = btn.getAttribute('data-pine-drawer-tpl');
+          const tpl = starters.find(t => t.id === tplId);
+          if (!tpl) return;
+          const entry = createPineScriptEntryFromTemplate(tpl);
+          settings.pineScripts.scripts.unshift(entry);
+          settings.pineScripts.enabled = true;
+          activeId = entry.id;
+          commitPineScriptsSettingsNow(settings.pineScripts, `Added & activated "${tpl.name}"`);
+          renderDrawer();
+        });
+      });
+
+      // Vertical drag-to-resize top bar
+      const resizer = drawer.querySelector('#vest-pine-drawer-resizer');
+      if (resizer) {
+        resizer.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          const startY = ev.clientY;
+          const startH = drawer.getBoundingClientRect().height;
+          const onMove = (mv) => {
+            const nextH = Math.max(200, Math.min(window.innerHeight * 0.78, startH + (startY - mv.clientY)));
+            drawer.style.height = `${Math.round(nextH)}px`;
+          };
+          const onUp = () => {
+            window.removeEventListener('mousemove', onMove, true);
+            window.removeEventListener('mouseup', onUp, true);
+          };
+          window.addEventListener('mousemove', onMove, true);
+          window.addEventListener('mouseup', onUp, true);
+        });
+      }
+    };
+
+    document.body.appendChild(drawer);
+    renderDrawer();
+  }
+  // === END PINE SCRIPT EDITOR HELPERS & FLOATING DRAWER ===
+
   async function executeHypernovaReversePositionAction(payload) {
     const symbol = payload.symbol || '';
     const venueLabel = getChartVisualsHostDisplayName();
@@ -14653,6 +15136,16 @@
           <span class="vest-sdm-badge-pill ${((getActivePerpFirm()?.chartVisuals || getActivePerpFirm()?.hypernovaVisuals)?.enabled !== false) ? 'on' : ''}">${((getActivePerpFirm()?.chartVisuals || getActivePerpFirm()?.hypernovaVisuals)?.enabled !== false) ? 'ON' : 'OFF'}</span>
         </div>
         ` : ''}
+        <div class="vest-sdm-menu-item" id="vest-sdm-open-pinescript-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(52,211,153,0.40);">
+          <div class="vest-sdm-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#34d399;">
+              <polyline points="16 18 22 12 16 6"></polyline>
+              <polyline points="8 6 2 12 8 18"></polyline>
+            </svg>
+            <span style="font-weight:700; color:#d1fae5;">Pine Script Editor...</span>
+          </div>
+          <span class="vest-sdm-badge-pill ${formatPineScriptsBadge(settings.pineScripts).endsWith('ON') ? 'on' : ''}">${escapeHtml(formatPineScriptsBadge(settings.pineScripts))}</span>
+        </div>
         <div class="vest-sdm-menu-item" id="vest-sdm-open-perpfirms-btn">
           <div class="vest-sdm-item-left">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#06b6d4;">
@@ -14960,6 +15453,12 @@
       openStudioSettingsModal('floorguard');
     });
 
+    // Pine Script Editor Button -> opens Settings Dialog directly on Pine Script Editor tab
+    menuEl.querySelector('#vest-sdm-open-pinescript-btn')?.addEventListener('click', () => {
+      closeStudioDropdown();
+      openStudioSettingsModal('pinescript');
+    });
+
     // Hypernova Chart Visuals Button -> opens Perp Firm Settings on Hypernova
     menuEl.querySelector('#vest-sdm-open-hypernova-visuals-btn')?.addEventListener('click', () => {
       closeStudioDropdown();
@@ -15147,7 +15646,7 @@
       initialTab = 'chartingindicators';
     }
 
-    let activeTab = ['about', 'chartingindicators', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'spikeguard', 'floorguard', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
+    let activeTab = ['about', 'chartingindicators', 'pinescript', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'spikeguard', 'floorguard', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
     let voicesChangedHandler = null;
 
     // Working draft so "Cancel" discards or "Save Settings" commits
@@ -15178,6 +15677,8 @@
     draftSettings.spikeGuard = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
     draftSettings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
     draftSettings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
+    draftSettings.pineScripts = normalizePineScriptsConfig(draftSettings.pineScripts);
+    let selectedPineScriptId = draftSettings.pineScripts.scripts[0]?.id || null;
     const activeFirmInitial = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
     let selectedFirmId = activeFirmInitial ? activeFirmInitial.id : (draftSettings.perpFirms[0]?.id || 'myfundedperpetuals');
     let selectedFirmSubTab = 'workspace';
@@ -15272,6 +15773,11 @@
         id: 'chartingindicators',
         label: 'Charting Indicators',
         icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="12" x2="6" y2="12"/></svg>`
+      },
+      {
+        id: 'pinescript',
+        label: 'Pine Script Editor',
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`
       },
       {
         id: 'memory',
@@ -15369,6 +15875,9 @@
       if (draftSettings.orderTicketTpSlPreview) {
         settings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
       }
+      if (draftSettings.pineScripts) {
+        settings.pineScripts = normalizePineScriptsConfig(draftSettings.pineScripts);
+      }
       queueSettingsSave({
         sessionIndicators: settings.sessionIndicators,
         autoFvg: settings.autoFvg,
@@ -15385,6 +15894,7 @@
         spikeGuard: settings.spikeGuard,
         floorGuard: settings.floorGuard,
         orderTicketTpSlPreview: settings.orderTicketTpSlPreview,
+        pineScripts: settings.pineScripts,
         diagnosticsBox: settings.diagnosticsBox,
         accountsRiskBox: settings.accountsRiskBox,
         debugMode: settings.debugMode,
@@ -17084,6 +17594,142 @@
               ${escapeHtml(formatSpikeGuardSummary(sg))}
             </div>
             <button type="button" class="vest-tvs-action-btn" id="vest-sg-reset-btn" style="height:28px; padding:0 10px; font-size:11px; flex-shrink:0;">Reset Defaults</button>
+          </div>
+        `;
+      }
+
+      if (activeTab === 'pinescript') {
+        const ps = normalizePineScriptsConfig(draftSettings.pineScripts);
+        draftSettings.pineScripts = ps;
+        if (ps.scripts.length > 0 && !ps.scripts.some(s => s.id === selectedPineScriptId)) {
+          selectedPineScriptId = ps.scripts[0].id;
+        }
+        const curScript = ps.scripts.find(s => s.id === selectedPineScriptId) || null;
+        const curAnalysis = curScript ? analyzePineCodeSafe(curScript.code) : null;
+        const curRt = curScript ? (latestPineScriptStatusesById[curScript.id] || null) : null;
+        const curDiag = curScript ? renderPineDiagStripContent(curAnalysis, curRt) : null;
+        const starters = getPineStarterTemplatesList();
+        const dimStyle = ps.enabled ? '' : 'opacity:0.45; pointer-events:none;';
+
+        return `
+          <div class="vest-tvs-section-title" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span>PINE SCRIPT EDITOR &amp; LIVE CHART RUNTIME (v4 / v5 / v6)</span>
+            <button type="button" class="vest-tvs-action-btn" id="vest-pine-open-live-drawer-btn" style="height:26px; padding:0 10px; font-size:11px; border-color:rgba(52,211,153,0.55); color:#6ee7b7;">⚡ Pop Out Live Chart Drawer</button>
+          </div>
+          <p style="font-size:12px;color:#a1a1aa;line-height:1.5;margin:0 0 12px;">
+            Write or paste Pine Script indicators and run them directly on your live chart across <strong style="color:#e2e8f0;">Vest Markets, Hypernova, My Funded Perps &amp; Kalshi Pro</strong>. Supports <code>ta.*</code>, <code>plot()</code>, <code>fill()</code>, <code>hline()</code>, <code>plotshape()</code>, <code>line/box/label/table.new()</code>, <code>bgcolor()</code>, <code>request.security()</code> HTF resampling, <code>overlay=false</code> lower sub-panes, and <code>alert()</code> voice alerts.
+          </p>
+
+          <!-- Master Bar -->
+          <div class="vest-ed-section" style="padding:10px 12px; background:#111827; border:1px solid rgba(52,211,153,0.36); border-radius:10px; margin-bottom:12px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:10px;">
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-pine-master-enabled" ${ps.enabled ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+              <div>
+                <div style="font-size:12.5px; font-weight:700; color:#f8fafc;">Enable Pine Script Engine</div>
+                <div style="font-size:10.5px; color:#94a3b8;">CSP-safe in-browser interpreter · zero external servers · live tick updates</div>
+              </div>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; ${dimStyle}" id="vest-pine-subpane-ctrl">
+              <span style="font-size:11px; color:#94a3b8; white-space:nowrap;">Sub-Pane Height: <strong id="vest-pine-subpane-val" style="color:#e2e8f0;">${ps.subPaneHeightPx}px</strong></span>
+              <input type="range" class="vest-ed-range" id="vest-pine-subpane-height" min="76" max="260" step="6" value="${ps.subPaneHeightPx}" style="width:110px;" />
+            </div>
+          </div>
+
+          <!-- Starter Templates Strip -->
+          <div style="margin-bottom:12px; ${dimStyle}" id="vest-pine-starters-wrap">
+            <div style="font-size:10.5px; font-weight:700; color:#93c5fd; text-transform:uppercase; letter-spacing:0.55px; margin-bottom:6px;">📚 1-Click Starter Templates (Adds &amp; Activates on Chart)</div>
+            <div class="vest-pine-tpl-chips">
+              ${starters.map(t => `
+                <button type="button" class="vest-pine-tpl-chip" data-pine-add-tpl="${escapeHtml(t.id)}" title="${escapeHtml(t.description)}">+ ${escapeHtml(t.name)}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- IDE 2-Column Workspace -->
+          <div class="vest-pine-layout" style="${dimStyle}" id="vest-pine-ide-body">
+            <!-- Left: Saved Scripts Library -->
+            <div class="vest-pine-sidebar">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                <span style="font-size:10.5px; font-weight:700; color:#93c5fd; text-transform:uppercase; letter-spacing:0.5px;">My Scripts (${ps.scripts.length})</span>
+                <button type="button" class="vest-tvs-action-btn" id="vest-pine-new-script-btn" style="height:24px; padding:0 8px; font-size:10.5px;">+ New</button>
+              </div>
+              <div class="vest-pine-script-list">
+                ${ps.scripts.length === 0 ? `
+                  <div style="font-size:11px; color:#64748b; padding:14px 6px; text-align:center; line-height:1.5;">
+                    No scripts yet.<br/>Click <strong>+ New</strong> or pick a starter template above!
+                  </div>
+                ` : ps.scripts.map(sc => {
+                  const an = analyzePineCodeSafe(sc.code);
+                  const rt = latestPineScriptStatusesById[sc.id];
+                  const isErr = !an.ok || (rt && rt.ok === false);
+                  const isOk = sc.enabled && an.ok && (!rt || rt.ok);
+                  const isPane = an.meta && an.meta.overlay === false;
+                  const isSel = sc.id === selectedPineScriptId;
+                  return `
+                    <div class="vest-pine-script-row ${isSel ? 'is-selected' : ''}" data-pine-select-id="${escapeHtml(sc.id)}">
+                      <span class="vest-pine-status-dot ${isErr ? 'is-err' : (isOk ? 'is-ok' : '')}" title="${isErr ? 'Error' : (isOk ? 'Active on chart' : 'Disabled')}"></span>
+                      <div class="vest-pine-script-meta">
+                        <div class="vest-pine-script-name" title="${escapeHtml(sc.name)}">${escapeHtml(sc.name)}</div>
+                        <div class="vest-pine-script-sub">
+                          <span class="vest-pine-pill-tag ${isPane ? 'is-pane' : ''}">${isPane ? 'PANE' : 'OVERLAY'}</span>
+                          <span>v${(an.meta && an.meta.version) || 5}</span>
+                        </div>
+                      </div>
+                      <label class="vest-tvs-switch" style="transform:scale(0.82);" title="Enable / disable script on chart">
+                        <input type="checkbox" class="vest-pine-row-toggle" data-pine-toggle-id="${escapeHtml(sc.id)}" ${sc.enabled ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <!-- Right: Code Editor + Diagnostics + Auto-Generated Inputs -->
+            <div class="vest-pine-editor-pane">
+              ${curScript ? `
+                <div class="vest-pine-toolbar">
+                  <input type="text" class="vest-ed-input" id="vest-pine-script-name" value="${escapeHtml(curScript.name)}" placeholder="Script Name" style="flex:1; min-width:150px; height:30px; font-weight:700;" />
+                  <label style="display:inline-flex; align-items:center; gap:5px; font-size:11px; color:#cbd5e1; cursor:pointer; white-space:nowrap;">
+                    <input type="checkbox" id="vest-pine-script-voice" ${curScript.voiceAlerts !== false ? 'checked' : ''} />
+                    Voice Alerts
+                  </label>
+                  <button type="button" class="vest-pine-run-btn" id="vest-pine-apply-btn">▶ Apply to Chart</button>
+                  <button type="button" class="vest-tvs-action-btn" id="vest-pine-dup-btn" style="height:30px; padding:0 8px; font-size:11px;" title="Duplicate script">Clone</button>
+                  <button type="button" class="vest-tvs-action-btn" id="vest-pine-del-btn" style="height:30px; padding:0 8px; font-size:11px; color:#fca5a5; border-color:rgba(248,113,113,0.38);" title="Delete script">Delete</button>
+                </div>
+
+                <div class="vest-pine-code-wrap">
+                  <div class="vest-pine-gutter" id="vest-pine-editor-gutter"></div>
+                  <textarea class="vest-pine-textarea" id="vest-pine-editor-code" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="//@version=5&#10;indicator(&quot;My Script&quot;, overlay=true)&#10;plot(ta.ema(close, 20), color=color.aqua, linewidth=2)">${escapeHtml(curScript.code)}</textarea>
+                </div>
+
+                <div class="vest-pine-diag-bar ${curDiag ? curDiag.cls : ''}" id="vest-pine-diag-bar">
+                  <span>${escapeHtml(curDiag ? curDiag.text : '')}</span>
+                  <span style="opacity:0.7; font-size:10px;">Ctrl+Enter to apply</span>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-top:2px;">
+                  <span style="font-size:10.5px; font-weight:700; color:#93c5fd; text-transform:uppercase; letter-spacing:0.55px;">Auto-Generated Script Inputs</span>
+                  ${curAnalysis && curAnalysis.inputs && curAnalysis.inputs.length > 0 ? `<button type="button" class="vest-tvs-action-btn" id="vest-pine-reset-inputs-btn" style="height:22px; padding:0 8px; font-size:10px;">Reset Inputs</button>` : ''}
+                </div>
+                <div id="vest-pine-inputs-container">
+                  ${renderPineInputsGridHtml(curAnalysis, curScript, 'vest-pine-inp')}
+                </div>
+              ` : `
+                <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; min-height:300px; border:1px dashed rgba(56,189,248,0.28); border-radius:10px; padding:24px; text-align:center;">
+                  <div style="font-size:26px;">🌲</div>
+                  <div style="font-size:13.5px; font-weight:700; color:#e2e8f0;">Ready to run Pine Script on your live chart</div>
+                  <div style="font-size:11.5px; color:#94a3b8; max-width:380px; line-height:1.5;">
+                    Click <strong>+ New</strong> to paste your own Pine Script v4/v5/v6 indicator, or click any starter template above (like <strong>EMA Ribbon</strong>, <strong>Supertrend</strong>, <strong>VWAP Bands</strong>, <strong>RSI</strong>, or <strong>MACD</strong>) to see it live on your chart immediately.
+                  </div>
+                  <button type="button" class="vest-pine-run-btn" id="vest-pine-empty-new-btn">+ Create First Pine Script</button>
+                </div>
+              `}
+            </div>
           </div>
         `;
       }
@@ -20564,6 +21210,24 @@
         if (q('#vest-fg-voice-alert')) fg.voiceAlert = Boolean(q('#vest-fg-voice-alert').checked);
         draftSettings.floorGuard = normalizeFloorGuardConfig(fg);
       }
+      if (activeTab === 'pinescript') {
+        const ps = normalizePineScriptsConfig(draftSettings.pineScripts);
+        const masterEn = overlay.querySelector('#vest-pine-master-enabled');
+        if (masterEn) ps.enabled = Boolean(masterEn.checked);
+        const subH = overlay.querySelector('#vest-pine-subpane-height');
+        if (subH) ps.subPaneHeightPx = Math.max(76, Math.min(260, Math.round(Number(subH.value) || 126)));
+        const cur = ps.scripts.find(s => s.id === selectedPineScriptId);
+        if (cur) {
+          const nameInp = overlay.querySelector('#vest-pine-script-name');
+          const codeArea = overlay.querySelector('#vest-pine-editor-code');
+          const voiceInp = overlay.querySelector('#vest-pine-script-voice');
+          if (nameInp) cur.name = nameInp.value.trim() || cur.name;
+          if (codeArea) cur.code = codeArea.value;
+          if (voiceInp) cur.voiceAlerts = Boolean(voiceInp.checked);
+          cur.updatedAt = Date.now();
+        }
+        draftSettings.pineScripts = normalizePineScriptsConfig(ps);
+      }
     }
 
     function commitDraftAndClose() {
@@ -22401,6 +23065,207 @@
           renderDialog();
           broadcastLiveSessionDraft();
           showToast('Reset Spike Flatten Guard settings to defaults');
+        });
+      }
+      if (activeTab === 'pinescript') {
+        const ps = normalizePineScriptsConfig(draftSettings.pineScripts);
+        draftSettings.pineScripts = ps;
+        const cur = ps.scripts.find(s => s.id === selectedPineScriptId) || null;
+        const codeArea = overlay.querySelector('#vest-pine-editor-code');
+        const gutterEl = overlay.querySelector('#vest-pine-editor-gutter');
+        const diagBar = overlay.querySelector('#vest-pine-diag-bar');
+        const inputsContainer = overlay.querySelector('#vest-pine-inputs-container');
+
+        const wireModalInputs = () => {
+          if (!cur) return;
+          overlay.querySelectorAll('#vest-pine-inputs-container .vest-pine-dyn-input').forEach(el => {
+            const ev = (el.type === 'number' || el.type === 'text' || el.type === 'color') ? 'input' : 'change';
+            el.addEventListener(ev, () => {
+              const key = el.getAttribute('data-pine-inp-key');
+              const tp = el.getAttribute('data-pine-inp-type');
+              if (!key) return;
+              if (!cur.inputs || typeof cur.inputs !== 'object') cur.inputs = {};
+              if (tp === 'bool') cur.inputs[key] = Boolean(el.checked);
+              else if (tp === 'int') cur.inputs[key] = Math.round(Number(el.value));
+              else if (tp === 'float') cur.inputs[key] = Number(el.value);
+              else cur.inputs[key] = el.value;
+              if (tp === 'color' && el.nextElementSibling) {
+                el.nextElementSibling.textContent = el.value;
+              }
+              broadcastLiveSessionDraft();
+            });
+          });
+        };
+
+        const applyActivePineScript = (withToast = true) => {
+          syncCurrentPaneToDraft();
+          const curNow = draftSettings.pineScripts.scripts.find(s => s.id === selectedPineScriptId);
+          if (!curNow) return;
+          const an = analyzePineCodeSafe(curNow.code);
+          if (an.ok && an.meta && an.meta.title && an.meta.title !== 'Untitled Pine Script' && (!curNow.name || curNow.name === 'My Pine Indicator' || curNow.name === 'Untitled Pine Script')) {
+            curNow.name = an.meta.title;
+            const nameEl = overlay.querySelector('#vest-pine-script-name');
+            if (nameEl) nameEl.value = curNow.name;
+          }
+          if (an.ok) {
+            curNow.enabled = true;
+            draftSettings.pineScripts.enabled = true;
+          }
+          broadcastLiveSessionDraft();
+          const d = renderPineDiagStripContent(an, latestPineScriptStatusesById[curNow.id]);
+          if (diagBar) {
+            diagBar.className = `vest-pine-diag-bar ${d.cls}`;
+            const sp = diagBar.querySelector('span');
+            if (sp) sp.textContent = d.text;
+          }
+          if (inputsContainer) {
+            inputsContainer.innerHTML = renderPineInputsGridHtml(an, curNow, 'vest-pine-inp');
+            wireModalInputs();
+          }
+          if (withToast) {
+            showToast(an.ok ? `🌲 Applied "${curNow.name}" to chart` : `Pine syntax error on line ${an.error?.line || 1}`);
+          }
+        };
+
+        wirePineTextareaEnhancements(codeArea, gutterEl, () => applyActivePineScript(true));
+        wireModalInputs();
+
+        let pineEditDebounce = null;
+        codeArea?.addEventListener('input', () => {
+          if (pineEditDebounce) clearTimeout(pineEditDebounce);
+          pineEditDebounce = setTimeout(() => {
+            if (!cur) return;
+            cur.code = codeArea.value;
+            const an = analyzePineCodeSafe(cur.code);
+            const d = renderPineDiagStripContent(an, null);
+            if (diagBar) {
+              diagBar.className = `vest-pine-diag-bar ${d.cls}`;
+              const sp = diagBar.querySelector('span');
+              if (sp) sp.textContent = d.text;
+            }
+          }, 160);
+        });
+
+        overlay.querySelector('#vest-pine-master-enabled')?.addEventListener('change', (e) => {
+          const on = Boolean(e.target.checked);
+          draftSettings.pineScripts.enabled = on;
+          ['#vest-pine-subpane-ctrl', '#vest-pine-starters-wrap', '#vest-pine-ide-body'].forEach(sel => {
+            const el = overlay.querySelector(sel);
+            if (el) {
+              el.style.opacity = on ? '1' : '0.45';
+              el.style.pointerEvents = on ? 'auto' : 'none';
+            }
+          });
+          broadcastLiveSessionDraft();
+        });
+
+        overlay.querySelector('#vest-pine-subpane-height')?.addEventListener('input', (e) => {
+          const val = Math.max(76, Math.min(260, Math.round(Number(e.target.value) || 126)));
+          draftSettings.pineScripts.subPaneHeightPx = val;
+          const lbl = overlay.querySelector('#vest-pine-subpane-val');
+          if (lbl) lbl.textContent = `${val}px`;
+          broadcastLiveSessionDraft();
+        });
+
+        overlay.querySelector('#vest-pine-apply-btn')?.addEventListener('click', () => applyActivePineScript(true));
+
+        overlay.querySelector('#vest-pine-script-name')?.addEventListener('change', () => {
+          syncCurrentPaneToDraft();
+          broadcastLiveSessionDraft();
+          renderDialog();
+        });
+
+        overlay.querySelector('#vest-pine-script-voice')?.addEventListener('change', () => {
+          syncCurrentPaneToDraft();
+          broadcastLiveSessionDraft();
+        });
+
+        const addNewBlankScript = () => {
+          syncCurrentPaneToDraft();
+          const entry = createPineScriptEntryFromTemplate(null);
+          draftSettings.pineScripts.scripts.unshift(entry);
+          draftSettings.pineScripts.enabled = true;
+          selectedPineScriptId = entry.id;
+          broadcastLiveSessionDraft();
+          renderDialog();
+        };
+        overlay.querySelector('#vest-pine-new-script-btn')?.addEventListener('click', addNewBlankScript);
+        overlay.querySelector('#vest-pine-empty-new-btn')?.addEventListener('click', addNewBlankScript);
+
+        overlay.querySelector('#vest-pine-dup-btn')?.addEventListener('click', () => {
+          syncCurrentPaneToDraft();
+          if (!cur) return;
+          const copy = {
+            ...JSON.parse(JSON.stringify(cur)),
+            id: `pine_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            name: `${cur.name} (Copy)`,
+            updatedAt: Date.now()
+          };
+          draftSettings.pineScripts.scripts.unshift(copy);
+          selectedPineScriptId = copy.id;
+          broadcastLiveSessionDraft();
+          renderDialog();
+        });
+
+        overlay.querySelector('#vest-pine-del-btn')?.addEventListener('click', () => {
+          if (!cur) return;
+          const deletedName = cur.name;
+          draftSettings.pineScripts.scripts = draftSettings.pineScripts.scripts.filter(s => s.id !== cur.id);
+          selectedPineScriptId = draftSettings.pineScripts.scripts[0]?.id || null;
+          broadcastLiveSessionDraft();
+          renderDialog();
+          showToast(`Removed "${deletedName}"`);
+        });
+
+        overlay.querySelector('#vest-pine-reset-inputs-btn')?.addEventListener('click', () => {
+          if (!cur) return;
+          cur.inputs = {};
+          broadcastLiveSessionDraft();
+          renderDialog();
+          showToast('Reset Pine Script inputs to defaults');
+        });
+
+        overlay.querySelectorAll('[data-pine-add-tpl]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            syncCurrentPaneToDraft();
+            const tplId = btn.getAttribute('data-pine-add-tpl');
+            const tpl = getPineStarterTemplatesList().find(t => t.id === tplId);
+            if (!tpl) return;
+            const entry = createPineScriptEntryFromTemplate(tpl);
+            draftSettings.pineScripts.scripts.unshift(entry);
+            draftSettings.pineScripts.enabled = true;
+            selectedPineScriptId = entry.id;
+            broadcastLiveSessionDraft();
+            renderDialog();
+            showToast(`🌲 Added & enabled "${tpl.name}" on chart`);
+          });
+        });
+
+        overlay.querySelectorAll('[data-pine-select-id]').forEach(row => {
+          row.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.vest-tvs-switch')) return;
+            syncCurrentPaneToDraft();
+            selectedPineScriptId = row.getAttribute('data-pine-select-id');
+            renderDialog();
+          });
+        });
+
+        overlay.querySelectorAll('.vest-pine-row-toggle').forEach(chk => {
+          chk.addEventListener('change', (e) => {
+            e.stopPropagation();
+            const id = chk.getAttribute('data-pine-toggle-id');
+            const target = draftSettings.pineScripts.scripts.find(s => s.id === id);
+            if (!target) return;
+            target.enabled = Boolean(chk.checked);
+            broadcastLiveSessionDraft();
+            renderDialog();
+          });
+        });
+
+        overlay.querySelector('#vest-pine-open-live-drawer-btn')?.addEventListener('click', () => {
+          const targetId = selectedPineScriptId;
+          commitDraftAndClose();
+          openFloatingPineEditorDrawer(targetId);
         });
       }
       if (activeTab === 'floorguard') {
@@ -30255,6 +31120,7 @@ if (activeTab === 'diagnostics') {
           spikeGuard: normalizeSpikeGuardConfig(data.settings.spikeGuard),
           floorGuard: normalizeFloorGuardConfig(data.settings.floorGuard),
           orderTicketTpSlPreview: normalizeOrderTicketTpSlPreviewConfig(data.settings.orderTicketTpSlPreview),
+          pineScripts: normalizePineScriptsConfig(data.settings.pineScripts),
           chartPriceAlerts: normalizeChartPriceAlerts(data.settings.chartPriceAlerts),
           diagnosticsBox: normalizeDiagnosticsBoxConfig(data.settings.diagnosticsBox),
           accountsRiskBox: normalizeAccountsRiskBoxConfig(data.settings.accountsRiskBox),
@@ -30287,6 +31153,7 @@ if (activeTab === 'diagnostics') {
         settings.spikeGuard = normalizeSpikeGuardConfig(settings.spikeGuard);
         settings.floorGuard = normalizeFloorGuardConfig(settings.floorGuard);
         settings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(settings.orderTicketTpSlPreview);
+        settings.pineScripts = normalizePineScriptsConfig(settings.pineScripts);
         settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);
         settings.diagnosticsBox = normalizeDiagnosticsBoxConfig(settings.diagnosticsBox);
         settings.accountsRiskBox = normalizeAccountsRiskBoxConfig(settings.accountsRiskBox);

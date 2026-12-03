@@ -1,6 +1,26 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.195`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.196`) are documented in this file.
+
+---
+
+## [v1.1.196] — 2026-12-03
+
+### 🌲 Built-In Pine Script Editor & Live In-Browser Chart Runtime (v4 / v5 / v6)
+- **CSP-Safe Pure-JS Pine Script Engine (`content/pine-runtime.js`)**:
+  - Built a complete zero-`eval` / zero-`new Function` Pine Script **Lexer → Recursive-Descent AST Parser → Bar-by-Bar Tree-Walking Interpreter** (100% Chrome MV3 & TradingView iframe CSP compliant, bundled into both Chrome extension worlds, dynamic custom-firm registrations, and Safari Mobile Userscript!).
+  - Supports `indicator()`/`study()`/`strategy()`, `var`/`varip` persistent state, series history indexing (`close[1]`, `myVar[n]`), typed annotations (`array<T>`, `float`, `int`, etc.), tuple destructuring (`[m, s, h] = ta.macd(...)`), user-defined functions with per-call-site TA state isolation, `if`/`else`/`switch`/`for`/`while`, `na`/`nz`/`fixnan`, `array.*`, `math.*`, `str.*`, `color.*`, `syminfo.*`, `timeframe.*`, `barstate.*`, and higher-timeframe `request.security()` bar resampling.
+  - Full `ta.*` standard library (`ta.sma`, `ta.ema`, `ta.rma`, `ta.wma`, `ta.vwma`, `ta.hma`, `ta.rsi`, `ta.atr`, `ta.tr`, `ta.macd`, `ta.bb`, `ta.kc`, `ta.stoch`, `ta.supertrend`, `ta.vwap` with ±σ bands, `ta.pivothigh`/`ta.pivotlow`, `ta.highest`/`ta.lowest`, `ta.crossover`/`ta.crossunder`, `ta.valuewhen`, `ta.barssince`, `ta.dmi`, `ta.cci`, `ta.obv`, `ta.sar`, `ta.linreg`, `ta.stdev`, etc.) plus safety op/time budgets preventing infinite-loop freezes.
+- **60fps Main-World Chart Overlay & Stacked Lower Sub-Panes (`content/content-main.js`)**:
+  - Added real OHLC**V** `volume` extraction from TradingView's `mainSeries` for accurate `volume`, `ta.vwap`, `ta.vwma`, and `ta.obv`.
+  - Renders `overlay=true` primitives (`plot`, `hline`, `fill`, `plotshape`, `plotchar`, `plotcandle`, `bgcolor`, `barcolor`, `line.new`, `box.new`, `label.new`, `table.new`) synced to pan/zoom/ticks with O(1) execution caching on pan/zoom.
+  - Renders `overlay=false` oscillators (like RSI & MACD) in clean, auto-scaled, glassmorphic stacked lower sub-panes with live last-bar value readouts and right-edge scale labels.
+  - Connects Pine `alert()` / `alertcondition()` directly to Cortex's Toast + Chime + Voice alert system (deduped per bar).
+- **Pine Script IDE Tab & Pop-Out Live Chart Drawer (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Accessible from **Cortex Dropdown → 🌲 Pine Script Editor...** and **Settings → Pine Script Editor** across all supported venues.
+  - Multi-script library (up to 25 saved scripts persisted & synced via Cortex storage), instant ON/OFF toggles, line-numbered code editor with Tab-indentation & `Ctrl+Enter` apply, live syntax/runtime error diagnostics with exact line/column numbers, **auto-generated `input.*` parameter controls**, 6 one-click starter templates (*EMA Ribbon + Cross*, *Supertrend ATR*, *Session VWAP Bands*, *RSI Sub-Pane*, *MACD Sub-Pane*, *Swing Liquidity Levels + HUD*), and a resizable **⚡ Pop Out Live Chart Drawer** docked at the bottom of your screen so you can code while watching the live chart update in real time.
+- **Tests (`tests/pine-script-editor.test.js`)**:
+  - Added 7-part test suite verifying CSP compliance, core Pine syntax & loops, TA math accuracy, HTF `request.security`, all 6 starter templates, input overrides, infinite-loop guards, main-world canvas overlay & sub-pane rendering/caching/alerts, and manifest/service-worker/userscript/UI wiring.
 
 ---
 

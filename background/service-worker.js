@@ -401,7 +401,7 @@ async function syncDynamicPerpFirmScripts(perpFirms) {
       if (patterns.length > 0) {
         toRegister.push({
           id: `tc-firm-${firm.id}`,
-          js: ["content/content-main.js"],
+          js: ["content/pine-runtime.js", "content/content-main.js"],
           matches: patterns,
           world: "MAIN",
           runAt: "document_start",
@@ -409,7 +409,7 @@ async function syncDynamicPerpFirmScripts(perpFirms) {
         });
         toRegister.push({
           id: `tc-firm-iso-${firm.id}`,
-          js: ["content/cortex-execution.js", "content/content-isolated.js"],
+          js: ["content/cortex-execution.js", "content/pine-runtime.js", "content/content-isolated.js"],
           css: ["content/template-bar.css"],
           matches: patterns,
           runAt: "document_idle",
