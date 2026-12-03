@@ -571,7 +571,77 @@ function extractBlock(src, startMarker, endMarker) {
   assert.strictEqual(resKalshi.slPrice, 61.2);
   assert.strictEqual(resKalshi.slDecimals, 3);
 
-  console.log('✓ Cross-venue order-ticket TP/SL scraping (Hypernova price/inline-%/calc, Vest price/%, MFP, Kalshi) verified');
+  // Case H: My Funded Perpetuals — Trailing Stop Loss checked ("Starts at $51,639.92", Size = $10,000 USD, Est. Price $51,383.00, Fees 0.030%, Short BTC)
+  const mfpTrailingPanel = makeEl('div', {
+    children: [
+      makeEl('button', { text: 'Sell / Short', attrs: { 'aria-pressed': 'true' } }),
+      makeEl('div', {
+        children: [
+          makeEl('input', { ariaLabel: 'Size', value: '10000' }),
+          makeEl('button', { ariaLabel: 'Size Denomination', attrs: { role: 'combobox' }, text: 'USD' })
+        ]
+      }),
+      makeEl('div', { text: 'Take Profit / Stop Loss', children: [makeEl('input', { id: 'enable-tp-sl', type: 'checkbox', checked: true })] }),
+      makeEl('input', { id: 'take-profit-price', value: '50100.00' }),
+      makeEl('div', { text: 'Trailing stop loss', children: [makeEl('input', { id: 'stop-loss-trailing', type: 'checkbox', checked: true })] }),
+      makeEl('div', {
+        children: [
+          makeEl('span', { text: 'Trail Distance' }),
+          makeEl('span', { text: 'Starts at $51,639.92' }),
+          makeEl('div', { children: [makeEl('input', { value: '.50' }), makeEl('span', { text: '%' })] })
+        ]
+      }),
+      makeEl('div', { text: 'Estimated Price · $51,383.00 · Max Slippage · 1% · Fees · 0.030%' }),
+      makeEl('button', { text: 'Sell / Short BTC' })
+    ]
+  });
+  const resMfpTrail = scraperCtx.scrapeLiveOrderTicketTpSlPreview(mfpTrailingPanel);
+  assert.strictEqual(resMfpTrail.tpPrice, 50100, 'Must still extract TP alongside Trailing Stop Loss');
+  assert.strictEqual(resMfpTrail.slIsTrailing, true, 'Must flag slIsTrailing=true when Trailing stop loss is checked');
+  assert.strictEqual(resMfpTrail.slPrice, 51639.92, 'Must extract exact Starts at price ($51,639.92)');
+  assert.strictEqual(resMfpTrail.slDecimals, 2);
+  // Loss math: (51639.92 - 51383.00) * (10000 / 51383.00) = $50.001 + fees (10000 + 10050.001) * 0.0003 = $6.015 => -$56.02
+  assert.strictEqual(resMfpTrail.slEstLossUsd, -56.02, 'Must compute accurate estimated loss net of fees (-$56.02)');
+
+  // Case H2: MFP Trailing Stop Loss with coin denomination (Size = 0.2 BTC)
+  const mfpTrailingCoinPanel = makeEl('div', {
+    children: [
+      makeEl('button', { text: 'Sell / Short', attrs: { 'aria-pressed': 'true' } }),
+      makeEl('div', {
+        children: [
+          makeEl('input', { ariaLabel: 'Size', value: '0.2' }),
+          makeEl('button', { ariaLabel: 'Size Denomination', attrs: { role: 'combobox' }, text: 'BTC' })
+        ]
+      }),
+      makeEl('div', { text: 'Trailing stop loss', children: [makeEl('input', { id: 'stop-loss-trailing', type: 'checkbox', checked: true })] }),
+      makeEl('div', {
+        children: [
+          makeEl('span', { text: 'Trail Distance' }),
+          makeEl('span', { text: 'Starts at $51,639.92' }),
+          makeEl('div', { children: [makeEl('input', { value: '.50' }), makeEl('span', { text: '%' })] })
+        ]
+      }),
+      makeEl('div', { text: 'Estimated Price · $51,383.00 · Fees · 0.030%' })
+    ]
+  });
+  const resMfpTrailCoin = scraperCtx.scrapeLiveOrderTicketTpSlPreview(mfpTrailingCoinPanel);
+  assert.strictEqual(resMfpTrailCoin.slIsTrailing, true);
+  assert.strictEqual(resMfpTrailCoin.slPrice, 51639.92);
+  // 256.92 * 0.2 = 51.384 + (10276.60 + 10327.984) * 0.0003 = 6.181 => -$57.57
+  assert.strictEqual(resMfpTrailCoin.slEstLossUsd, -57.57, 'Must compute accurate coin-size estimated loss (-$57.57)');
+
+  // Case H3: MFP Trailing Stop Loss unchecked clears trailing SL cleanly
+  const mfpTrailingOffPanel = makeEl('div', {
+    children: [
+      makeEl('div', { text: 'Trailing stop loss', children: [makeEl('input', { id: 'stop-loss-trailing', type: 'checkbox', checked: false })] }),
+      makeEl('input', { id: 'stop-loss-price', value: '' })
+    ]
+  });
+  const resMfpTrailOff = scraperCtx.scrapeLiveOrderTicketTpSlPreview(mfpTrailingOffPanel);
+  assert.strictEqual(resMfpTrailOff.slIsTrailing, false);
+  assert.strictEqual(resMfpTrailOff.slPrice, null);
+
+  console.log('✓ Cross-venue order-ticket TP/SL scraping (Hypernova, Vest, MFP including Trailing Stop Loss, Kalshi) verified');
 }
 
 // ============================================================================
@@ -724,7 +794,48 @@ function extractBlock(src, startMarker, endMarker) {
   const overlapsCurrent = slRect.y < (fakeCurrentPricePill.y + fakeCurrentPricePill.h + 3) && (slRect.y + slRect.h + 3) > fakeCurrentPricePill.y;
   assert.strictEqual(overlapsCurrent, false, 'SL preview pill must nudge cleanly to avoid colliding with Current Price pill');
 
-  console.log('✓ Main-World canvas renderer (dotted/dashed/solid lines, dashed pill outlines, custom colors/widths, clamping & anti-overlap) verified');
+  // 4d. MFP Trailing Stop Loss pill renders dotted line [2, 4], dashed outline [4, 3], "Trailing Stop Loss", formatted price & estimated loss
+  mainCtx.currentSettings.orderTicketTpSlPreview = { enabled: true };
+  mainCtx.setLive({
+    symbol: 'BTC',
+    tpPrice: null,
+    slPrice: 51639.92,
+    slDecimals: 2,
+    slIsTrailing: true,
+    slEstLossUsd: -56.02,
+    side: 'short',
+    tpslEnabled: true
+  });
+  const btcPriceToY = (p) => (52000 - p) * 0.4;
+  const c4 = createMockCanvasCtx();
+  mainCtx.renderOrderTicketTpSlPreviewLines(c4, 'BTC-USD', btcPriceToY, 900, 400, []);
+  const lineStrokes4 = c4._ops.filter(o => o.type === 'stroke' && o.pathKind === 'line');
+  const pillStrokes4 = c4._ops.filter(o => o.type === 'stroke' && o.pathKind === 'pill');
+  const texts4 = c4._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.deepStrictEqual(lineStrokes4[0].dash, [2, 4], 'Trailing SL line must be dotted [2, 4]');
+  assert.deepStrictEqual(pillStrokes4[0].dash, [4, 3], 'Trailing SL pill must have dashed outline [4, 3]');
+  assert.strictEqual(texts4[0], 'Trailing Stop Loss · $51,639.92 · Est. -$56.02', 'Pill must show Trailing Stop Loss, Starts at price, and estimated loss');
+
+  // Live fallback est. loss calculation in Main World using latestChartMarketPrice when slEstLossUsd is null
+  mainCtx.latestChartMarketPrice = 51383;
+  mainCtx.setLive({
+    symbol: 'BTC',
+    tpPrice: null,
+    slPrice: 51639.92,
+    slDecimals: 2,
+    slIsTrailing: true,
+    slEstLossUsd: null,
+    slTrailNotionalUsd: 10000,
+    slTrailFeeRate: 0.0003,
+    side: 'short',
+    tpslEnabled: true
+  });
+  const c5 = createMockCanvasCtx();
+  mainCtx.renderOrderTicketTpSlPreviewLines(c5, 'BTC', btcPriceToY, 900, 400, []);
+  const texts5 = c5._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.strictEqual(texts5[0], 'Trailing Stop Loss · $51,639.92 · Est. -$56.02', 'Main World live fallback must compute estimated loss from latestChartMarketPrice');
+
+  console.log('✓ Main-World canvas renderer (dotted/dashed/solid lines, dashed pill outlines, MFP Trailing Stop Loss + est. loss, clamping & anti-overlap) verified');
 }
 
 console.log('All Hypernova Chart-Click & Order-Ticket TP/SL Preview Tests Passed!');

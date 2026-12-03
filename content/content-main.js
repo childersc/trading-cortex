@@ -5326,12 +5326,25 @@
         if (payload && typeof payload === 'object') {
           const tpNum = Number(payload.tpPrice);
           const slNum = Number(payload.slPrice);
+          const estLossNum = Number(payload.slEstLossUsd);
+          const trailQtyNum = Number(payload.slTrailQty);
+          const trailNotionalNum = Number(payload.slTrailNotionalUsd);
+          const trailEntryNum = Number(payload.slTrailEntryPrice);
+          const trailFeeNum = Number(payload.slTrailFeeRate);
+          const trailPctNum = Number(payload.slTrailDistPct);
           liveOrderTicketTpSlPreview = {
             symbol: String(payload.symbol || '').trim(),
             tpPrice: Number.isFinite(tpNum) && tpNum > 0 ? tpNum : null,
             tpDecimals: Number.isInteger(payload.tpDecimals) && payload.tpDecimals >= 0 && payload.tpDecimals <= 8 ? payload.tpDecimals : null,
             slPrice: Number.isFinite(slNum) && slNum > 0 ? slNum : null,
             slDecimals: Number.isInteger(payload.slDecimals) && payload.slDecimals >= 0 && payload.slDecimals <= 8 ? payload.slDecimals : null,
+            slIsTrailing: Boolean(payload.slIsTrailing),
+            slEstLossUsd: Number.isFinite(estLossNum) && estLossNum < 0 ? estLossNum : null,
+            slTrailQty: Number.isFinite(trailQtyNum) && trailQtyNum > 0 ? trailQtyNum : null,
+            slTrailNotionalUsd: Number.isFinite(trailNotionalNum) && trailNotionalNum > 0 ? trailNotionalNum : null,
+            slTrailEntryPrice: Number.isFinite(trailEntryNum) && trailEntryNum > 0 ? trailEntryNum : null,
+            slTrailFeeRate: Number.isFinite(trailFeeNum) && trailFeeNum > 0 ? trailFeeNum : 0,
+            slTrailDistPct: Number.isFinite(trailPctNum) && trailPctNum > 0 ? trailPctNum : null,
             side: (payload.side === 'short' || payload.side === 'long') ? payload.side : null,
             tpslEnabled: payload.tpslEnabled !== false,
             updatedAt: Number(payload.updatedAt) || Date.now()
@@ -10426,6 +10439,13 @@
     tpDecimals: null,
     slPrice: null,
     slDecimals: null,
+    slIsTrailing: false,
+    slEstLossUsd: null,
+    slTrailQty: null,
+    slTrailNotionalUsd: null,
+    slTrailEntryPrice: null,
+    slTrailFeeRate: 0,
+    slTrailDistPct: null,
     side: null,
     tpslEnabled: false,
     updatedAt: 0
@@ -10577,17 +10597,51 @@
       });
     }
     if (cfg.slEnabled && Number.isFinite(snap.slPrice) && snap.slPrice > 0) {
+      const isTrailing = Boolean(snap.slIsTrailing);
+      let estLossUsd = (isTrailing && Number.isFinite(snap.slEstLossUsd) && snap.slEstLossUsd < 0)
+        ? snap.slEstLossUsd
+        : null;
+      if (isTrailing && estLossUsd === null) {
+        const liveEntry = (Number.isFinite(snap.slTrailEntryPrice) && snap.slTrailEntryPrice > 0)
+          ? snap.slTrailEntryPrice
+          : ((typeof latestChartMarketPrice === 'number' && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0)
+            ? latestChartMarketPrice
+            : null);
+        const qty = (Number.isFinite(snap.slTrailQty) && snap.slTrailQty > 0)
+          ? snap.slTrailQty
+          : ((Number.isFinite(snap.slTrailNotionalUsd) && snap.slTrailNotionalUsd > 0 && liveEntry)
+            ? snap.slTrailNotionalUsd / liveEntry
+            : null);
+        const notional = (Number.isFinite(snap.slTrailNotionalUsd) && snap.slTrailNotionalUsd > 0)
+          ? snap.slTrailNotionalUsd
+          : ((qty && liveEntry) ? qty * liveEntry : null);
+        if (qty && liveEntry) {
+          const isShort = snap.side === 'short';
+          const adverse = isShort ? (snap.slPrice >= liveEntry) : (snap.slPrice <= liveEntry);
+          const priceLoss = (!adverse && Number.isFinite(snap.slTrailDistPct) && snap.slTrailDistPct > 0 && notional)
+            ? notional * (snap.slTrailDistPct / 100)
+            : Math.abs(snap.slPrice - liveEntry) * qty;
+          const feeRate = (Number.isFinite(snap.slTrailFeeRate) && snap.slTrailFeeRate > 0) ? snap.slTrailFeeRate : 0;
+          const fees = feeRate > 0 ? ((notional || qty * liveEntry) + qty * snap.slPrice) * feeRate : 0;
+          const totalLoss = priceLoss + fees;
+          if (Number.isFinite(totalLoss) && totalLoss > 0) {
+            estLossUsd = -Number(totalLoss.toFixed(2));
+          }
+        }
+      }
       items.push({
         kind: 'sl',
+        isTrailing,
+        estLossUsd,
         price: snap.slPrice,
         decimals: snap.slDecimals,
         color: cfg.slColor,
         lineStyle: cfg.slLineStyle,
         lineWidth: cfg.slLineWidth,
         opacity: cfg.slOpacity,
-        baseText: (cfg.slText || '').trim(),
-        compactDefaultPrefix: 'SL',
-        defaultTextRe: /^stop\s*loss$/i,
+        baseText: isTrailing ? 'Trailing Stop Loss' : (cfg.slText || '').trim(),
+        compactDefaultPrefix: isTrailing ? 'Trail SL' : 'SL',
+        defaultTextRe: isTrailing ? /^trailing\s*stop\s*loss$/i : /^stop\s*loss$/i,
         fontSize: cfg.slFontSize,
         showLabel: cfg.slShowLabel,
         showPrice: cfg.slShowPrice,
@@ -10597,7 +10651,9 @@
     }
 
     const fmtDisplay = (p, dec) => {
-      if (Number.isInteger(dec) && dec >= 0 && dec <= 8) return `$${p.toFixed(dec)}`;
+      if (Number.isInteger(dec) && dec >= 0 && dec <= 8) {
+        return `$${p.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+      }
       if (typeof formatHypernovaDisplayPrice === 'function') return `$${formatHypernovaDisplayPrice(p)}`;
       return `$${p.toFixed(p >= 100 ? 2 : 4)}`;
     };
@@ -10634,9 +10690,14 @@
       const effectiveBase = (isUltraNarrowChart && item.defaultTextRe.test(item.baseText) && item.showPrice)
         ? item.compactDefaultPrefix
         : item.baseText;
-      const labelBase = effectiveBase
+      let labelBase = effectiveBase
         ? (item.showPrice ? `${effectiveBase} · ${priceFormatted}` : effectiveBase)
         : (item.showPrice ? priceFormatted : '');
+      if (item.isTrailing && Number.isFinite(item.estLossUsd) && item.estLossUsd < 0) {
+        const lossAmt = `-$${Math.abs(item.estLossUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const lossTag = isUltraNarrowChart ? lossAmt : `Est. ${lossAmt}`;
+        labelBase = labelBase ? `${labelBase} · ${lossTag}` : lossTag;
+      }
       if (!labelBase) continue;
 
       const isAbove = y < -4;

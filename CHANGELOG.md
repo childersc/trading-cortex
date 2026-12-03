@@ -1,6 +1,20 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.193`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.194`) are documented in this file.
+
+---
+
+## [v1.1.194] — 2026-12-03
+
+### 🎯 My Funded Perpetuals — Pre-Order "Trailing Stop Loss" Dotted Pill & Estimated Loss from `Starts at` Price
+- **MFP Trailing Stop Loss Detection & Estimated Loss Calculator (`content/content-isolated.js`)**:
+  - Detects when **`Trailing stop loss`** (`#stop-loss-trailing`) is selected on **My Funded Perpetuals** (`myfundedperpetuals.com`), reads the exact **`Starts at $...`** trigger price (with percentage/dollar trail distance fallback), and parses MFP's order `Size` + `Size Denomination` (`USD` or coin), `Estimated Price`, `Sell / Short` / `Buy / Long` side, and `Fees · X%` to calculate the exact **estimated dollar loss net of trading fees** if stopped out at the `Starts at` level.
+  - Works seamlessly alongside Take Profit (so you can preview both green **Take Profit** and red **Trailing Stop Loss** simultaneously) and clears/switches cleanly when unchecked.
+- **Chart Canvas Renderer (`content/content-main.js`)**:
+  - Plots a **dotted line** with a **dashed-outline pill** at the `Starts at` price reading **`Trailing Stop Loss · $51,639.92 · Est. -$56.02`** (or compact `Trail SL · $... · -$...` on ultra-narrow mobile screens, and `Trailing Stop Loss · $51,639.92` when Size is blank), with live Main-World fallback calculation from `latestChartMarketPrice`.
+  - Respects all Stop Loss color, thickness (`1–4px`), line style (`Solid` / `Dashed` / `Dotted`), dashed-outline, opacity, font size, alignment, off-screen clamping, and anti-overlap settings.
+- **Tests (`tests/ticket-tpsl-and-hn-chart-click.test.js`)**:
+  - Added VM coverage for MFP Trailing Stop Loss USD & coin sizing, net-of-fee estimated loss math, unchecked clearing, dotted line + dashed pill canvas rendering, and live Main-World fallback calculation.
 
 ---
 

@@ -1,3 +1,8 @@
+Trading Cortex v1.1.194 — My Funded Perpetuals Pre-Order Trailing Stop Loss Dotted Pill & Estimated Loss
+
+- **My Funded Perpetuals — Trailing Stop Loss Chart Pill (`v1.1.194`)**:
+  - When **Trailing stop loss** is selected in My Funded Perpetuals' order ticket, Cortex now prints a **dotted horizontal line** with a **dashed-outline pill** at MFP's exact **`Starts at`** price displaying **`Trailing Stop Loss · $51,639.92 · Est. -$56.02`** — automatically calculating the estimated dollar loss (net of trading fees) from your `Size`, `Estimated Price` / live price, and `Starts at` level (supporting both USD and coin size denominations, plus full color, thickness, and solid/dashed/dotted customization under **Perp Firm Settings → 📈 Chart & Lines**).
+
 Trading Cortex v1.1.193 — Fixed Pre-Order TP & SL Preview Lines on Vest Markets, Hypernova & Pull-Out Order Drawer
 
 - **Fixed Pre-Order TP & SL Preview Lines Not Rendering (`v1.1.193`)**:

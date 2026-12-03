@@ -10003,10 +10003,10 @@
         if (/^(sell\s*\/\s*short|short|sell)$/i.test(t)) { side = 'short'; break; }
       }
       if (!side) {
-        // Hypernova & MFP submit button often says "Long NVDA" / "Short NVDA"
+        // Hypernova & MFP submit button often says "Long NVDA", "Short NVDA", "Sell / Short BTC", or "Buy / Long BTC"
         const submitBtn = Array.from(panel.querySelectorAll('button')).find(b => {
           const t = String(b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
-          return /^(?:place\s+|open\s+)?(?:long|short|buy|sell)\s+[A-Z0-9._-]+$/i.test(t);
+          return /^(?:place\s+|open\s+)?(?:buy\s*\/\s*long|sell\s*\/\s*short|long|short|buy|sell)\s+[A-Z0-9._-]+$/i.test(t);
         });
         if (submitBtn) {
           side = /\b(short|sell)\b/i.test(submitBtn.innerText || submitBtn.textContent || '') ? 'short' : 'long';
@@ -10016,20 +10016,28 @@
     if (!side && lastInteractedOrderSide) side = lastInteractedOrderSide;
     if (!side) side = 'long';
 
-    // Extract Limit Price if entered in Limit tab, else live market price
+    // Extract Limit Price if entered in Limit tab, else MFP Estimated Price, else live market price
     let entryPrice = null;
     if (panel && panel.querySelectorAll) {
       const limitInp = Array.from(panel.querySelectorAll('input')).find(inp => {
         if (['checkbox', 'radio', 'range', 'hidden'].includes(inp.type) || !isOrderTicketElementVisible(inp)) return false;
         const meta = `${inp.id || ''} ${inp.name || ''} ${inp.getAttribute('data-testid') || ''} ${inp.getAttribute('aria-label') || ''} ${inp.placeholder || ''}`;
-        if (/take\s*profit|stop\s*loss|tpsl|tp\b|sl\b|trigger|amount|size|qty|margin|slippage/i.test(meta)) return false;
+        if (/take\s*profit|stop\s*loss|tpsl|tp\b|sl\b|trail|trigger|amount|size|qty|margin|slippage/i.test(meta)) return false;
         if (/limit\s*price|entry\s*price|^price$/i.test(meta.trim())) return true;
         const near = String((inp.parentElement && inp.parentElement.parentElement && inp.parentElement.parentElement.textContent) || '').slice(0, 60);
-        return /\b(limit\s*price|entry\s*price)\b/i.test(near) && !/take\s*profit|stop\s*loss|tp|sl/i.test(near);
+        return /\b(limit\s*price|entry\s*price)\b/i.test(near) && !/take\s*profit|stop\s*loss|tp|sl|trail/i.test(near);
       });
       if (limitInp && limitInp.value) {
         const parsed = parseOrderTicketPriceToken(limitInp.value);
         if (parsed) entryPrice = parsed.price;
+      }
+    }
+    if (!entryPrice && panelText) {
+      // My Funded Perpetuals displays "Estimated Price · $51,383.00" right inside the order ticket
+      const estPxMatch = panelText.match(/Estimated\s*Price\s*[·:]?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (estPxMatch && estPxMatch[1]) {
+        const v = Number(estPxMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v > 0) entryPrice = v;
       }
     }
     if (!entryPrice && typeof latestChartMarketTelemetry === 'object' && latestChartMarketTelemetry && Number.isFinite(Number(latestChartMarketTelemetry.livePrice)) && Number(latestChartMarketTelemetry.livePrice) > 0) {
@@ -10047,7 +10055,7 @@
       }
     }
     if (!entryPrice && typeof document !== 'undefined' && document.title) {
-      // Vest Markets / Hypernova title often begins with live price e.g. "$149.40 | NVDA | Vest Markets"
+      // Vest Markets / Hypernova / MFP title often begins with live price e.g. "$149.40 | NVDA | Vest Markets"
       const titlePx = String(document.title).match(/^\s*\$?\s*([\d,]+(?:\.\d+)?)\s*[|·\-]/);
       if (titlePx && titlePx[1]) {
         const v = Number(titlePx[1].replace(/,/g, ''));
@@ -10063,17 +10071,122 @@
       if (Number.isFinite(lv) && lv >= 1 && lv <= 200) leverage = lv;
     }
 
-    // Extract Order Quantity (for $ Gain/Loss fallback conversion)
+    // Extract trading fee rate (e.g. MFP "Fees · 0.030%" -> 0.0003)
+    let feeRate = 0;
+    const feePctMatch = panelText.match(/Fees?\s*[·:]?\s*(\d+(?:\.\d+)?)\s*%/i);
+    if (feePctMatch && feePctMatch[1]) {
+      const fp = Number(feePctMatch[1]);
+      if (Number.isFinite(fp) && fp >= 0 && fp <= 5) feeRate = fp / 100;
+    }
+
+    // Extract Order Quantity & Notional USD (supports MFP Size + Size Denomination, Order Value, Amount)
     let orderQty = null;
+    let orderNotionalUsd = null;
     if (panel && panel.querySelectorAll) {
       const ovMatch = panelText.match(/(?:Order\s*Value|Notional|Position\s*Value)\s*:?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
-      if (ovMatch && ovMatch[1] && entryPrice) {
+      if (ovMatch && ovMatch[1]) {
         const ov = Number(ovMatch[1].replace(/,/g, ''));
-        if (Number.isFinite(ov) && ov > 0) orderQty = ov / entryPrice;
+        if (Number.isFinite(ov) && ov > 0) {
+          orderNotionalUsd = ov;
+          if (entryPrice) orderQty = ov / entryPrice;
+        }
+      }
+
+      if (!orderNotionalUsd && !orderQty) {
+        const findDenomEl = (scope) => {
+          if (!scope || !scope.querySelector) return null;
+          return scope.querySelector('[aria-label="Size Denomination"]') ||
+            scope.querySelector('[aria-label="Size Denomination" i]') ||
+            scope.querySelector('button[role="combobox"], [role="combobox"], select') ||
+            null;
+        };
+        const denomAnchor = findDenomEl(panel);
+        const sizeNearDenom = denomAnchor && denomAnchor.parentElement
+          ? Array.from((denomAnchor.parentElement.parentElement || denomAnchor.parentElement).querySelectorAll('input')).find(inp =>
+              !['checkbox', 'radio', 'range', 'hidden', 'button', 'submit'].includes(inp.type) && isOrderTicketElementVisible(inp)
+            )
+          : null;
+        const sizeInp = panel.querySelector('input[aria-label="Size"]') ||
+          panel.querySelector('input[aria-label="Size" i], input[aria-label="Amount" i]') ||
+          sizeNearDenom ||
+          Array.from(panel.querySelectorAll('input')).find(inp => {
+            if (['checkbox', 'radio', 'range', 'hidden', 'button', 'submit'].includes(inp.type) || !isOrderTicketElementVisible(inp)) return false;
+            const meta = `${inp.id || ''} ${inp.name || ''} ${inp.getAttribute('data-testid') || ''} ${inp.getAttribute('aria-label') || ''} ${inp.placeholder || ''}`;
+            if (/take\s*profit|stop\s*loss|tpsl|tp\b|sl\b|trail|limit\s*price|entry\s*price|trigger|percent|%|slippage|search/i.test(meta)) return false;
+            if (/\b(size|amount|qty|quantity)\b/i.test(meta)) return true;
+            const near = String((inp.parentElement && inp.parentElement.parentElement && inp.parentElement.parentElement.textContent) || '').slice(0, 80);
+            return /\b(size|amount)\b/i.test(near) && !/take\s*profit|stop\s*loss|trail|percent|%/i.test(near);
+          });
+        if (sizeInp && sizeInp.value) {
+          const parsedSize = parseOrderTicketPriceToken(sizeInp.value);
+          if (parsedSize && parsedSize.price > 0) {
+            const denomEl = findDenomEl(sizeInp.parentElement) ||
+              findDenomEl(sizeInp.parentElement && sizeInp.parentElement.parentElement) ||
+              denomAnchor ||
+              (sizeInp.parentElement && Array.from(sizeInp.parentElement.querySelectorAll('button')).find(b =>
+                /^(usd|usdc|usdt|\$|[A-Z0-9]{2,8})$/i.test(String(b.innerText || b.textContent || '').replace(/[↕▼⌄▾]/g, '').trim())
+              )) ||
+              null;
+            const denomTxt = denomEl
+              ? String(denomEl.value || denomEl.innerText || denomEl.textContent || '').replace(/[↕▼⌄▾]/g, '').trim()
+              : String((sizeInp.parentElement && sizeInp.parentElement.textContent) || '').trim();
+            const isUsdDenom = /^(usd|usdc|usdt|\$)$/i.test(denomTxt) || /\b(usd|usdc|usdt)\b/i.test(denomTxt);
+            if (isUsdDenom) {
+              orderNotionalUsd = parsedSize.price;
+              if (entryPrice) orderQty = parsedSize.price / entryPrice;
+            } else {
+              orderQty = parsedSize.price;
+              if (entryPrice) orderNotionalUsd = parsedSize.price * entryPrice;
+            }
+          }
+        }
       }
     }
 
-    return { side, entryPrice, leverage, orderQty };
+    return { side, entryPrice, leverage, orderQty, orderNotionalUsd, feeRate };
+  }
+
+  function computeTrailingStopEstimatedLossUsd({ startsAtPrice, entryPrice, side, orderQty, orderNotionalUsd, feeRate = 0, trailDistPct = null }) {
+    const startPx = Number(startsAtPrice);
+    const entryPx = Number(entryPrice);
+    const hasStart = Number.isFinite(startPx) && startPx > 0;
+    const hasEntry = Number.isFinite(entryPx) && entryPx > 0;
+    const qty = (Number.isFinite(Number(orderQty)) && Number(orderQty) > 0)
+      ? Number(orderQty)
+      : ((Number.isFinite(Number(orderNotionalUsd)) && Number(orderNotionalUsd) > 0 && hasEntry)
+        ? Number(orderNotionalUsd) / entryPx
+        : null);
+    const notional = (Number.isFinite(Number(orderNotionalUsd)) && Number(orderNotionalUsd) > 0)
+      ? Number(orderNotionalUsd)
+      : ((qty && hasEntry) ? qty * entryPx : null);
+    if (!qty && !notional) return null;
+
+    const isShort = side === 'short';
+    const pctNum = Number(trailDistPct);
+    const hasPct = Number.isFinite(pctNum) && pctNum > 0;
+
+    let priceLoss = null;
+    if (hasStart && hasEntry && qty) {
+      const isExpectedAdverse = isShort ? (startPx >= entryPx) : (startPx <= entryPx);
+      if (isExpectedAdverse) {
+        priceLoss = Math.abs(startPx - entryPx) * qty;
+      } else if (hasPct && notional) {
+        priceLoss = notional * (pctNum / 100);
+      } else {
+        priceLoss = Math.abs(startPx - entryPx) * qty;
+      }
+    } else if (hasPct && notional) {
+      priceLoss = notional * (pctNum / 100);
+    }
+    if (!Number.isFinite(priceLoss) || priceLoss < 0) return null;
+
+    const safeFeeRate = Number.isFinite(Number(feeRate)) && Number(feeRate) > 0 ? Number(feeRate) : 0;
+    const entryNotional = notional || (qty && hasEntry ? qty * entryPx : 0);
+    const exitNotional = (qty && hasStart) ? (qty * startPx) : entryNotional;
+    const estFees = safeFeeRate > 0 ? (entryNotional + exitNotional) * safeFeeRate : 0;
+    const totalLoss = priceLoss + estFees;
+    if (!Number.isFinite(totalLoss) || totalLoss <= 0) return null;
+    return -Number(totalLoss.toFixed(2));
   }
 
   function resolveComputedPriceFromRowText(rowEl, inputValStr, entryPrice) {
@@ -10137,7 +10250,7 @@
 
     // 1. Check explicit TP/SL toggle checkbox/switch inside this container
     let tpslToggleOff = false;
-    const explicitToggle = container.querySelector('[data-testid="tpsl-toggle"], #tpsl') ||
+    const explicitToggle = container.querySelector('[data-testid="tpsl-toggle"], #tpsl, #enable-tp-sl') ||
       Array.from(container.querySelectorAll('input[type="checkbox"], button[role="checkbox"], button[role="switch"]')).find(ch => {
         const lbl = String((ch.parentElement && ch.parentElement.textContent) || ch.getAttribute('aria-label') || '').trim();
         return /\btp\s*\/\s*sl\b|\btake\s*profit\s*\/\s*stop\s*loss\b/i.test(lbl);
@@ -10152,6 +10265,25 @@
         tpslToggleOff = true;
       }
     }
+
+    // 1b. Detect My Funded Perpetuals (and compatible venues) Trailing Stop Loss ("Trail Distance" + "Starts at $...")
+    let trailingSlInput = null;
+    const trailingToggle = container.querySelector('#stop-loss-trailing, [data-testid="stop-loss-trailing"]') ||
+      Array.from(container.querySelectorAll('input[type="checkbox"], button[role="checkbox"], button[role="switch"]')).find(ch => {
+        const lbl = String((ch.parentElement && ch.parentElement.textContent) || ch.getAttribute('aria-label') || '').trim();
+        return /trailing\s*stop\s*loss/i.test(lbl);
+      });
+    const isTrailingToggleChecked = Boolean(
+      trailingToggle && (
+        trailingToggle.checked ||
+        trailingToggle.getAttribute('aria-checked') === 'true' ||
+        trailingToggle.getAttribute('data-state') === 'checked'
+      )
+    );
+    const containerTextNorm = String(container.innerText || container.textContent || '').replace(/\s+/g, ' ');
+    const startsAtMatch = containerTextNorm.match(/Starts\s+at\s*:?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+    const hasTrailDistanceUi = /Trail\s*Distance/i.test(containerTextNorm);
+    const trailingStopActive = isTrailingToggleChecked || (!trailingToggle && hasTrailDistanceUi && Boolean(startsAtMatch));
 
     // Detect Vest Markets active TP/SL unit mode ("price" | "usd" | "pct")
     let vestUnitMode = 'price';
@@ -10197,8 +10329,75 @@
     const directTpInp = findFirstVisibleInput(directTpSelectors);
     const directSlInp = findFirstVisibleInput(directSlSelectors);
 
-    // If TP/SL toggle is explicitly OFF and no visible direct TP/SL inputs exist, stop cleanly
-    if (tpslToggleOff && !directTpInp && !directSlInp) {
+    // Resolve Trailing Stop Loss when selected (MFP "Trailing stop loss" -> "Starts at $...")
+    if (trailingStopActive && (!tpslToggleOff || hasTrailDistanceUi || Boolean(startsAtMatch))) {
+      // Locate the Trail Distance input so we can read distance/unit and prevent Priority B from double-parsing it
+      trailingSlInput = Array.from(container.querySelectorAll('input')).find(inp => {
+        if (['checkbox', 'radio', 'range', 'hidden', 'button', 'submit'].includes(inp.type) || !isOrderTicketElementVisible(inp)) return false;
+        if (inp === directTpInp || inp === directSlInp) return false;
+        const meta = `${inp.id || ''} ${inp.name || ''} ${inp.getAttribute('data-testid') || ''} ${inp.getAttribute('aria-label') || ''} ${inp.placeholder || ''}`.toLowerCase();
+        if (/trail/i.test(meta)) return true;
+        let node = inp.parentElement;
+        for (let d = 0; node && node !== container && d < 4; d++, node = node.parentElement) {
+          const txt = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ');
+          if (txt.length > 260) break;
+          if (/Trail\s*Distance|Starts\s+at/i.test(txt) && !/Take\s*Profit/i.test(txt)) return true;
+        }
+        return false;
+      }) || null;
+
+      let trailDistPct = null;
+      let trailDistUsd = null;
+      if (trailingSlInput && trailingSlInput.value) {
+        const rawDist = String(trailingSlInput.value).replace(/[$,%\s]/g, '').trim();
+        const distNum = Number(rawDist);
+        if (Number.isFinite(distNum) && distNum > 0) {
+          const nearTxt = String((trailingSlInput.parentElement && trailingSlInput.parentElement.textContent) || '') + ' ' +
+            String((trailingSlInput.parentElement && trailingSlInput.parentElement.parentElement && trailingSlInput.parentElement.parentElement.textContent) || '');
+          const isUsdUnit = /(?:\$|\busd\b)/i.test(nearTxt) && !/%/.test(nearTxt);
+          if (isUsdUnit) trailDistUsd = distNum;
+          else trailDistPct = distNum;
+        }
+      }
+
+      let startsAt = startsAtMatch && startsAtMatch[1] ? parseOrderTicketPriceToken(startsAtMatch[1]) : null;
+      if (!startsAt && ctx.entryPrice && (trailDistPct || trailDistUsd)) {
+        const dirSign = ctx.side === 'short' ? 1 : -1;
+        const calcPx = trailDistPct
+          ? ctx.entryPrice * (1 + dirSign * (trailDistPct / 100))
+          : ctx.entryPrice + dirSign * trailDistUsd;
+        if (Number.isFinite(calcPx) && calcPx > 0) {
+          const dec = ctx.entryPrice >= 1000 ? 2 : (ctx.entryPrice >= 10 ? 2 : 4);
+          startsAt = { price: Number(calcPx.toFixed(dec)), decimals: dec };
+        }
+      }
+
+      if (startsAt) {
+        const estLossUsd = computeTrailingStopEstimatedLossUsd({
+          startsAtPrice: startsAt.price,
+          entryPrice: ctx.entryPrice,
+          side: ctx.side,
+          orderQty: ctx.orderQty,
+          orderNotionalUsd: ctx.orderNotionalUsd,
+          feeRate: ctx.feeRate,
+          trailDistPct
+        });
+        sl = {
+          price: startsAt.price,
+          decimals: startsAt.decimals,
+          isTrailing: true,
+          estLossUsd,
+          trailQty: ctx.orderQty,
+          trailNotionalUsd: ctx.orderNotionalUsd,
+          trailEntryPrice: ctx.entryPrice,
+          trailFeeRate: ctx.feeRate,
+          trailDistPct
+        };
+      }
+    }
+
+    // If TP/SL toggle is explicitly OFF and no visible direct TP/SL inputs or trailing SL exist, stop cleanly
+    if (tpslToggleOff && !directTpInp && !directSlInp && !sl) {
       return { tp: null, sl: null, tpslToggleOff: true };
     }
 
@@ -10233,14 +10432,14 @@
 
     // Always read visible direct TP/SL inputs even if a custom venue toggle's checked attribute wasn't recognized
     if (directTpInp) tp = extractFromVestOrDirectInput('tp', directTpInp);
-    if (directSlInp) sl = extractFromVestOrDirectInput('sl', directSlInp);
+    if (!sl && directSlInp) sl = extractFromVestOrDirectInput('sl', directSlInp);
 
     // 3. Priority B: Generic & Compact Inline TP/SL rows (including Hypernova inline "TP | - _ % + | --" rows & custom venues)
     if ((!tpslToggleOff || directTpInp || directSlInp) && (!tp || !sl)) {
       const inputs = Array.from(container.querySelectorAll('input')).filter(inp => {
         if (['checkbox', 'radio', 'range', 'hidden', 'button', 'submit'].includes(inp.type)) return false;
         if (!isOrderTicketElementVisible(inp)) return false;
-        if (inp === directTpInp || inp === directSlInp) return false;
+        if (inp === directTpInp || inp === directSlInp || inp === trailingSlInput) return false;
         return true;
       });
 
@@ -10344,17 +10543,19 @@
         document.querySelector('[data-testid="order-form"]'),
         document.querySelector('.vest-cortex-oe-drawer'),
         document.querySelector('.trade-right-column'),
+        document.querySelector('[data-testid="rail-row-orderTicket"]'),
+        document.querySelector('[data-testid="rail-right"]'),
         document.querySelector('#rail-right')
       ];
       for (const ep of explicitPanels) addContainer(ep);
 
       const knownTpSlAnchors = document.querySelectorAll(
-        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #perps-tpsl-tp-price, #perps-tpsl-sl-price, [data-testid="tpsl-toggle"]'
+        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #stop-loss-trailing, #enable-tp-sl, #perps-tpsl-tp-price, #perps-tpsl-sl-price, [data-testid="tpsl-toggle"]'
       );
       for (const anchor of knownTpSlAnchors) {
         if (!anchor || isElementInsideCortexMobileUi(anchor)) continue;
         const enclosing = (anchor.closest && anchor.closest(
-          '[data-testid="order-form"], .vest-cortex-oe-drawer, .trade-right-column, #rail-right, .tpsl-modal-content, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside'
+          '[data-testid="order-form"], .vest-cortex-oe-drawer, .trade-right-column, [data-testid="rail-row-orderTicket"], [data-testid="rail-right"], #rail-right, .tpsl-modal-content, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside'
         )) || anchor.parentElement?.parentElement?.parentElement || document.body;
         addContainer(enclosing);
       }
@@ -10365,7 +10566,7 @@
     for (const dlg of dialogs) {
       if (dlg && !containers.includes(dlg) && isOrderTicketElementVisible(dlg)) {
         const txt = String(dlg.textContent || '');
-        if (/\b(tp\s*\/\s*sl|take\s*profit|stop\s*loss|tp\s*price|sl\s*price)\b/i.test(txt)) {
+        if (/\b(tp\s*\/\s*sl|take\s*profit|stop\s*loss|trailing\s*stop|tp\s*price|sl\s*price)\b/i.test(txt)) {
           addContainer(dlg);
         }
       }
@@ -10389,7 +10590,7 @@
     // Final guaranteed safety net: if explicit direct TP/SL inputs exist in document.body but weren't inside matched containers
     if (!panelArg && !bestTp && !bestSl && document.body && !containers.includes(document.body)) {
       const hasDirectInBody = Boolean(document.querySelector(
-        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #perps-tpsl-tp-price, #perps-tpsl-sl-price'
+        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #stop-loss-trailing, #perps-tpsl-tp-price, #perps-tpsl-sl-price'
       ));
       if (hasDirectInBody) {
         const ctx = detectOrderTicketSideAndContext(document.body);
@@ -10406,6 +10607,13 @@
       tpDecimals: bestTp ? bestTp.decimals : null,
       slPrice: bestSl ? bestSl.price : null,
       slDecimals: bestSl ? bestSl.decimals : null,
+      slIsTrailing: Boolean(bestSl && bestSl.isTrailing),
+      slEstLossUsd: (bestSl && Number.isFinite(bestSl.estLossUsd)) ? bestSl.estLossUsd : null,
+      slTrailQty: (bestSl && Number.isFinite(bestSl.trailQty) && bestSl.trailQty > 0) ? bestSl.trailQty : null,
+      slTrailNotionalUsd: (bestSl && Number.isFinite(bestSl.trailNotionalUsd) && bestSl.trailNotionalUsd > 0) ? bestSl.trailNotionalUsd : null,
+      slTrailEntryPrice: (bestSl && Number.isFinite(bestSl.trailEntryPrice) && bestSl.trailEntryPrice > 0) ? bestSl.trailEntryPrice : null,
+      slTrailFeeRate: (bestSl && Number.isFinite(bestSl.trailFeeRate) && bestSl.trailFeeRate > 0) ? bestSl.trailFeeRate : 0,
+      slTrailDistPct: (bestSl && Number.isFinite(bestSl.trailDistPct) && bestSl.trailDistPct > 0) ? bestSl.trailDistPct : null,
       side: resolvedSide,
       tpslEnabled: anyEnabled,
       updatedAt: Date.now()
@@ -10417,13 +10625,17 @@
     const cfg = normalizeOrderTicketTpSlPreviewConfig(settings && settings.orderTicketTpSlPreview);
     const snap = cfg.enabled
       ? scrapeLiveOrderTicketTpSlPreview()
-      : { symbol: '', tpPrice: null, tpDecimals: null, slPrice: null, slDecimals: null, side: null, tpslEnabled: false, updatedAt: Date.now() };
+      : { symbol: '', tpPrice: null, tpDecimals: null, slPrice: null, slDecimals: null, slIsTrailing: false, slEstLossUsd: null, side: null, tpslEnabled: false, updatedAt: Date.now() };
     const sig = JSON.stringify({
       symbol: snap.symbol,
       tpPrice: snap.tpPrice,
       tpDecimals: snap.tpDecimals,
       slPrice: snap.slPrice,
       slDecimals: snap.slDecimals,
+      slIsTrailing: Boolean(snap.slIsTrailing),
+      slEstLossUsd: snap.slEstLossUsd,
+      slTrailQty: snap.slTrailQty,
+      slTrailNotionalUsd: snap.slTrailNotionalUsd,
       side: snap.side
     });
     if (!force && sig === lastBroadcastOrderTicketTpSlSig) return;
