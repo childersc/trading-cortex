@@ -2159,6 +2159,79 @@
     };
   }
 
+  const DEFAULT_ORDER_TICKET_TPSL_PREVIEW = {
+    enabled: true,
+    tpEnabled: true,
+    tpColor: '#22c55e',
+    tpLineStyle: 'dotted',
+    tpLineWidth: 1.5,
+    tpOpacity: 90,
+    tpText: 'Take Profit',
+    tpFontSize: 11,
+    tpShowLabel: true,
+    tpShowPrice: true,
+    tpLabelAlign: 'right',
+    tpBoxDashedOutline: true,
+    slEnabled: true,
+    slColor: '#ef4444',
+    slLineStyle: 'dotted',
+    slLineWidth: 1.5,
+    slOpacity: 90,
+    slText: 'Stop Loss',
+    slFontSize: 11,
+    slShowLabel: true,
+    slShowPrice: true,
+    slLabelAlign: 'right',
+    slBoxDashedOutline: true
+  };
+
+  function normalizeOrderTicketTpSlPreviewConfig(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const normColor = (val, fallback) =>
+      (typeof val === 'string' && /^#[0-9a-f]{3,8}$/i.test(val.trim())) ? val.trim() : fallback;
+    const normStyle = (val, fallback) =>
+      ['solid', 'dashed', 'dotted'].includes(val) ? val : fallback;
+    const normAlign = (val, fallback) =>
+      ['left', 'center', 'right'].includes(val) ? val : fallback;
+    const normWidth = (val, fallback) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(1, Math.min(4, Math.round(n * 2) / 2)) : fallback;
+    };
+    const normOpacity = (val, fallback) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(15, Math.min(100, Math.round(n))) : fallback;
+    };
+    const normFont = (val, fallback) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(8, Math.min(22, Math.round(n))) : fallback;
+    };
+    return {
+      enabled: src.enabled !== false,
+      tpEnabled: src.tpEnabled !== false,
+      tpColor: normColor(src.tpColor, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.tpColor),
+      tpLineStyle: normStyle(src.tpLineStyle, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.tpLineStyle),
+      tpLineWidth: normWidth(src.tpLineWidth, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.tpLineWidth),
+      tpOpacity: normOpacity(src.tpOpacity, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.tpOpacity),
+      tpText: typeof src.tpText === 'string' ? src.tpText.slice(0, 48) : DEFAULT_ORDER_TICKET_TPSL_PREVIEW.tpText,
+      tpFontSize: normFont(src.tpFontSize, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.tpFontSize),
+      tpShowLabel: src.tpShowLabel !== false,
+      tpShowPrice: src.tpShowPrice !== false,
+      tpLabelAlign: normAlign(src.tpLabelAlign, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.tpLabelAlign),
+      tpBoxDashedOutline: src.tpBoxDashedOutline !== false,
+      slEnabled: src.slEnabled !== false,
+      slColor: normColor(src.slColor, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.slColor),
+      slLineStyle: normStyle(src.slLineStyle, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.slLineStyle),
+      slLineWidth: normWidth(src.slLineWidth, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.slLineWidth),
+      slOpacity: normOpacity(src.slOpacity, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.slOpacity),
+      slText: typeof src.slText === 'string' ? src.slText.slice(0, 48) : DEFAULT_ORDER_TICKET_TPSL_PREVIEW.slText,
+      slFontSize: normFont(src.slFontSize, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.slFontSize),
+      slShowLabel: src.slShowLabel !== false,
+      slShowPrice: src.slShowPrice !== false,
+      slLabelAlign: normAlign(src.slLabelAlign, DEFAULT_ORDER_TICKET_TPSL_PREVIEW.slLabelAlign),
+      slBoxDashedOutline: src.slBoxDashedOutline !== false
+    };
+  }
+
   const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets'];
 
   const DEFAULT_PERP_FIRMS = [
@@ -2254,6 +2327,7 @@
       orderEntryPulloutTab: false,
       showBottomTickerBar: true,
       showTvBottomBar: true,
+      disableChartClickLimitSwitch: false,
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -2315,6 +2389,7 @@
           showBottomTickerBar: typeof existing.showBottomTickerBar === 'boolean' ? existing.showBottomTickerBar : (def.showBottomTickerBar !== false)
         } : {}),
         ...(def.id === 'hypernova' ? {
+          disableChartClickLimitSwitch: typeof existing.disableChartClickLimitSwitch === 'boolean' ? existing.disableChartClickLimitSwitch : Boolean(def.disableChartClickLimitSwitch),
           hypernovaVisuals: { ...normalizedVisuals }
         } : {})
       });
@@ -2490,6 +2565,7 @@
     autoTrailRecords: {},
     spikeGuard: JSON.parse(JSON.stringify(DEFAULT_SPIKE_GUARD)),
     floorGuard: JSON.parse(JSON.stringify(DEFAULT_FLOOR_GUARD)),
+    orderTicketTpSlPreview: JSON.parse(JSON.stringify(DEFAULT_ORDER_TICKET_TPSL_PREVIEW)),
     chartPriceAlerts: [],
     debugMode: false,
     dialogGlassEffect: false,
@@ -4593,6 +4669,9 @@
       }
       if (isTopWindow && isAutoTrailSupportedHost() && typeof syncHypernovaPositionsToMainWorld === 'function') {
         syncHypernovaPositionsToMainWorld(true);
+      }
+      if (isTopWindow && typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') {
+        syncOrderTicketTpSlPreviewToMainWorld(true);
       }
       postToMainWorlds({ type: 'VEST_TV_QUERY_DRAWING_TOOLBAR_STATE' });
     } else if (type === 'VEST_TV_DRAWING_TOOLBAR_STATE') {
@@ -9036,6 +9115,9 @@
     if (typeof syncFloorGuardTicketBanner === 'function') {
       syncFloorGuardTicketBanner();
     }
+    if (typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') {
+      syncOrderTicketTpSlPreviewToMainWorld(false);
+    }
   }
 
   function formatFloorGuardMoney(val) {
@@ -9860,6 +9942,457 @@
     }
   }
   // === END CORTEX FLOOR PROTECTION GUARD ENGINE ===
+
+  // === ORDER-TICKET TP & SL PREVIEW SCRAPER (ALL NETWORKS) ===
+  let orderTicketTpSlPreviewListenersInstalled = false;
+  let orderTicketTpSlPreviewDebounce = null;
+  let orderTicketTpSlPreviewInterval = null;
+  let lastBroadcastOrderTicketTpSlSig = '';
+
+  function parseOrderTicketPriceToken(rawStr) {
+    if (rawStr === null || rawStr === undefined) return null;
+    const cleaned = String(rawStr).replace(/[$,\s]/g, '').trim();
+    if (!cleaned || /^[-–—]+$/.test(cleaned) || /n\/a/i.test(cleaned)) return null;
+    if (!/^[+-]?\d+(?:\.\d+)?$/.test(cleaned)) return null;
+    const val = Number(cleaned);
+    if (!Number.isFinite(val) || val <= 0) return null;
+    const dotIdx = cleaned.indexOf('.');
+    const decimals = dotIdx >= 0 ? Math.min(8, cleaned.length - dotIdx - 1) : 0;
+    return { price: val, decimals };
+  }
+
+  function isOrderTicketElementVisible(el) {
+    if (!el || isElementInsideCortexMobileUi(el)) return false;
+    if (typeof el.getBoundingClientRect === 'function') {
+      const r = el.getBoundingClientRect();
+      if (r && (r.width === 0 && r.height === 0)) return false;
+    }
+    try {
+      const cs = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) return false;
+    } catch (e) {}
+    return true;
+  }
+
+  function detectOrderTicketSideAndContext(panel) {
+    const panelText = panel ? String(panel.innerText || panel.textContent || '').replace(/\s+/g, ' ') : '';
+    let side = null;
+    if (panel && panel.querySelectorAll) {
+      const activeBtns = Array.from(panel.querySelectorAll(
+        'button[aria-selected="true"], button[data-state="active"], [role="tab"][aria-selected="true"], button[aria-pressed="true"], button[class*="active" i], button[class*="selected" i]'
+      ));
+      for (const b of activeBtns) {
+        const t = String(b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(buy\s*\/\s*long|long|buy)$/i.test(t)) { side = 'long'; break; }
+        if (/^(sell\s*\/\s*short|short|sell)$/i.test(t)) { side = 'short'; break; }
+      }
+      if (!side) {
+        // Hypernova & MFP submit button often says "Long NVDA" / "Short NVDA"
+        const submitBtn = Array.from(panel.querySelectorAll('button')).find(b => {
+          const t = String(b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+          return /^(?:place\s+|open\s+)?(?:long|short|buy|sell)\s+[A-Z0-9._-]+$/i.test(t);
+        });
+        if (submitBtn) {
+          side = /\b(short|sell)\b/i.test(submitBtn.innerText || submitBtn.textContent || '') ? 'short' : 'long';
+        }
+      }
+    }
+    if (!side) side = 'long';
+
+    // Extract Limit Price if entered in Limit tab, else live market price
+    let entryPrice = null;
+    if (panel && panel.querySelectorAll) {
+      const limitInp = Array.from(panel.querySelectorAll('input')).find(inp => {
+        if (['checkbox', 'radio', 'range', 'hidden'].includes(inp.type) || !isOrderTicketElementVisible(inp)) return false;
+        const meta = `${inp.id || ''} ${inp.name || ''} ${inp.getAttribute('data-testid') || ''} ${inp.getAttribute('aria-label') || ''} ${inp.placeholder || ''}`;
+        if (/take\s*profit|stop\s*loss|tpsl|tp\b|sl\b|trigger|amount|size|qty|margin|slippage/i.test(meta)) return false;
+        if (/limit\s*price|entry\s*price|^price$/i.test(meta.trim())) return true;
+        const near = String((inp.parentElement && inp.parentElement.parentElement && inp.parentElement.parentElement.textContent) || '').slice(0, 60);
+        return /\b(limit\s*price|entry\s*price)\b/i.test(near) && !/take\s*profit|stop\s*loss|tp|sl/i.test(near);
+      });
+      if (limitInp && limitInp.value) {
+        const parsed = parseOrderTicketPriceToken(limitInp.value);
+        if (parsed) entryPrice = parsed.price;
+      }
+    }
+    if (!entryPrice && typeof latestChartMarketTelemetry === 'object' && latestChartMarketTelemetry && Number.isFinite(Number(latestChartMarketTelemetry.livePrice)) && Number(latestChartMarketTelemetry.livePrice) > 0) {
+      entryPrice = Number(latestChartMarketTelemetry.livePrice);
+    }
+    if (!entryPrice && typeof getCurrentMarketPrice === 'function') {
+      entryPrice = getCurrentMarketPrice();
+    }
+    if (!entryPrice && typeof document !== 'undefined') {
+      const markMatch = String(document.querySelector('header, [class*="ticker" i], [class*="market" i]')?.textContent || '')
+        .match(/(?:Mark|Mid\s*Price|Index\s*Price)\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (markMatch && markMatch[1]) {
+        const v = Number(markMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v > 0) entryPrice = v;
+      }
+    }
+
+    // Extract Leverage (e.g. "4x", "10x", "25x") for ROE % fallback conversion
+    let leverage = 1;
+    const levMatch = panelText.match(/(?:Leverage\s*)?\b(\d+(?:\.\d+)?)x\b/i);
+    if (levMatch && levMatch[1]) {
+      const lv = Number(levMatch[1]);
+      if (Number.isFinite(lv) && lv >= 1 && lv <= 200) leverage = lv;
+    }
+
+    // Extract Order Quantity (for $ Gain/Loss fallback conversion)
+    let orderQty = null;
+    if (panel && panel.querySelectorAll) {
+      const ovMatch = panelText.match(/(?:Order\s*Value|Notional|Position\s*Value)\s*:?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (ovMatch && ovMatch[1] && entryPrice) {
+        const ov = Number(ovMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(ov) && ov > 0) orderQty = ov / entryPrice;
+      }
+    }
+
+    return { side, entryPrice, leverage, orderQty };
+  }
+
+  function resolveComputedPriceFromRowText(rowEl, inputValStr, entryPrice) {
+    if (!rowEl) return null;
+    // Clone-free text scan of leaf elements (excluding inputs and buttons) for a computed trigger price
+    const rawInpClean = String(inputValStr || '').replace(/[,$\s%+-]/g, '');
+    const candidates = [];
+    const nodes = rowEl.querySelectorAll ? Array.from(rowEl.querySelectorAll('span, div, p, output, strong')) : [];
+    for (const node of nodes) {
+      if (node.querySelector && node.querySelector('input, button')) continue;
+      if (node.closest && node.closest('button')) continue;
+      const txt = String(node.textContent || '').trim();
+      if (!txt || txt.includes('%') || /^[-–—]+$/.test(txt) || /n\/a|enter|reward|risk|r:r|gain|loss|profit/i.test(txt)) continue;
+      // Match "$158.40", "@ $158.40", or standalone "158.40"
+      const m = txt.match(/(?:@\s*)?\$?\s*([\d,]+(?:\.\d+)?)\b/);
+      if (!m || !m[1]) continue;
+      const tokenClean = m[1].replace(/,/g, '');
+      // Skip if this is literally just echoing the percent input without a '$' when entryPrice is way off
+      const parsed = parseOrderTicketPriceToken(tokenClean);
+      if (!parsed) continue;
+      if (rawInpClean && tokenClean === rawInpClean && !txt.includes('$')) continue;
+      if (entryPrice && entryPrice > 0) {
+        const ratio = parsed.price / entryPrice;
+        if (ratio < 0.05 || ratio > 20) continue;
+      }
+      candidates.push(parsed);
+    }
+    if (candidates.length > 0) return candidates[candidates.length - 1];
+    return null;
+  }
+
+  function convertOffsetInputToTriggerPrice(kind, rawVal, mode, ctx) {
+    const cleaned = String(rawVal || '').replace(/[$,%\s]/g, '').trim();
+    if (!cleaned || /^[-–—]+$/.test(cleaned)) return null;
+    const num = Number(cleaned);
+    if (!Number.isFinite(num) || num === 0) return null;
+    const absVal = Math.abs(num);
+    const entry = ctx && Number.isFinite(ctx.entryPrice) && ctx.entryPrice > 0 ? ctx.entryPrice : null;
+    if (!entry) return null;
+    const isShort = ctx && ctx.side === 'short';
+    const isTp = kind === 'tp';
+    const dirSign = isShort ? (isTp ? -1 : 1) : (isTp ? 1 : -1);
+
+    let price = null;
+    if (mode === 'pct') {
+      const lev = (ctx && Number.isFinite(ctx.leverage) && ctx.leverage >= 1) ? ctx.leverage : 1;
+      const frac = (absVal / 100) / lev;
+      price = entry * (1 + dirSign * frac);
+    } else if (mode === 'usd') {
+      const qty = (ctx && Number.isFinite(ctx.orderQty) && ctx.orderQty > 0) ? ctx.orderQty : null;
+      if (!qty) return null;
+      price = entry + dirSign * (absVal / qty);
+    }
+    if (!Number.isFinite(price) || price <= 0) return null;
+    const decimals = entry >= 1000 ? 1 : (entry >= 10 ? 2 : (entry >= 1 ? 3 : 5));
+    return { price: Number(price.toFixed(decimals)), decimals };
+  }
+
+  function scrapeOrderTicketTpSlFromContainer(container, ctx) {
+    if (!container || !container.querySelectorAll) return { tp: null, sl: null, tpslToggleOff: false };
+
+    // 1. Check explicit TP/SL toggle checkbox/switch inside this container
+    let tpslToggleOff = false;
+    const explicitToggle = container.querySelector('[data-testid="tpsl-toggle"], #tpsl') ||
+      Array.from(container.querySelectorAll('input[type="checkbox"], button[role="checkbox"], button[role="switch"]')).find(ch => {
+        const lbl = String((ch.parentElement && ch.parentElement.textContent) || ch.getAttribute('aria-label') || '').trim();
+        return /\btp\s*\/\s*sl\b|\btake\s*profit\s*\/\s*stop\s*loss\b/i.test(lbl);
+      });
+    if (explicitToggle) {
+      const isChecked = Boolean(
+        explicitToggle.checked ||
+        explicitToggle.getAttribute('aria-checked') === 'true' ||
+        explicitToggle.getAttribute('data-state') === 'checked'
+      );
+      if (!isChecked) {
+        tpslToggleOff = true;
+      }
+    }
+
+    // Detect Vest Markets active TP/SL unit mode ("price" | "usd" | "pct")
+    let vestUnitMode = 'price';
+    const unitPctBtn = container.querySelector('[data-testid="tpsl-unit-pct"]');
+    const unitUsdBtn = container.querySelector('[data-testid="tpsl-unit-usd"]');
+    const isTabOn = (el) => Boolean(el && (el.getAttribute('data-state') === 'active' || el.getAttribute('aria-selected') === 'true'));
+    if (isTabOn(unitPctBtn)) vestUnitMode = 'pct';
+    else if (isTabOn(unitUsdBtn)) vestUnitMode = 'usd';
+
+    let tp = null;
+    let sl = null;
+
+    // 2. Priority A: Direct explicit known-venue price inputs
+    const directTpSelectors = [
+      'input[data-testid="tpsl-tp-price-input"]',
+      'input[data-testid="tpsl-tp-target-input"]',
+      '.tpsl-modal-level-card[data-kind="tp"] .tpsl-modal-level-price input',
+      '#take-profit-price',
+      '#perps-tpsl-tp-price',
+      '[data-tpsl-focus="take_profit"] input',
+      'input[data-testid="tpsl-input-tp"]',
+      'input[data-testid^="tpsl-edit-tp-input-"]'
+    ];
+    const directSlSelectors = [
+      'input[data-testid="tpsl-sl-price-input"]',
+      'input[data-testid="tpsl-sl-target-input"]',
+      '.tpsl-modal-level-card[data-kind="sl"] .tpsl-modal-level-price input',
+      '#stop-loss-price',
+      '#perps-tpsl-sl-price',
+      '[data-tpsl-focus="stop_loss"] input',
+      'input[data-testid="tpsl-input-sl"]',
+      'input[data-testid^="tpsl-edit-sl-input-"]'
+    ];
+
+    const findFirstVisibleInput = (selectors) => {
+      for (const sel of selectors) {
+        const el = container.querySelector(sel);
+        if (el && isOrderTicketElementVisible(el)) return el;
+      }
+      return null;
+    };
+
+    const directTpInp = findFirstVisibleInput(directTpSelectors);
+    const directSlInp = findFirstVisibleInput(directSlSelectors);
+
+    // If TP/SL toggle is explicitly OFF and no visible direct TP/SL inputs exist, stop cleanly
+    if (tpslToggleOff && !directTpInp && !directSlInp) {
+      return { tp: null, sl: null, tpslToggleOff: true };
+    }
+
+    const extractFromVestOrDirectInput = (kind, inp) => {
+      if (!inp) return null;
+      const rawVal = String(inp.value || '').trim();
+      if (!rawVal) return null;
+      const tid = String(inp.getAttribute('data-testid') || '');
+      const isVestInput = tid === 'tpsl-input-tp' || tid === 'tpsl-input-sl';
+      if (isVestInput && vestUnitMode !== 'price') {
+        // Check Vest's rendered estimate elements first (e.g. tpsl-est-tp-long / short)
+        const sideOrder = ctx.side === 'short' ? ['short', 'long'] : ['long', 'short'];
+        for (const s of sideOrder) {
+          const estEl = container.querySelector(`[data-testid="tpsl-est-${kind}-${s}"]`);
+          if (estEl) {
+            const txt = String(estEl.textContent || '');
+            // Look for "@ $158.40" or trigger price matching entry price band
+            const atMatch = txt.match(/@\s*\$?\s*([\d,]+(?:\.\d+)?)/);
+            if (atMatch && atMatch[1]) {
+              const p = parseOrderTicketPriceToken(atMatch[1]);
+              if (p) return p;
+            }
+          }
+        }
+        return convertOffsetInputToTriggerPrice(kind, rawVal, vestUnitMode, ctx);
+      }
+      return parseOrderTicketPriceToken(rawVal);
+    };
+
+    if (!tpslToggleOff) {
+      if (directTpInp) tp = extractFromVestOrDirectInput('tp', directTpInp);
+      if (directSlInp) sl = extractFromVestOrDirectInput('sl', directSlInp);
+    }
+
+    // 3. Priority B: Generic & Compact Inline TP/SL rows (including Hypernova inline "TP | - _ % + | --" rows & custom venues)
+    if (!tpslToggleOff && (!tp || !sl)) {
+      const inputs = Array.from(container.querySelectorAll('input')).filter(inp => {
+        if (['checkbox', 'radio', 'range', 'hidden', 'button', 'submit'].includes(inp.type)) return false;
+        if (!isOrderTicketElementVisible(inp)) return false;
+        if (inp === directTpInp || inp === directSlInp) return false;
+        return true;
+      });
+
+      const candidates = [];
+      for (const inp of inputs) {
+        const rawVal = String(inp.value || '').trim();
+        if (!rawVal) continue;
+        const meta = `${inp.id || ''} ${inp.name || ''} ${inp.getAttribute('data-testid') || ''} ${inp.getAttribute('aria-label') || ''} ${inp.placeholder || ''}`.toLowerCase();
+        // Exclude known non-TP/SL order inputs
+        if (/\b(amount|size|qty|quantity|margin|leverage|slippage|limit\s*price|entry\s*price|trigger\s*qty|search|filter)\b/i.test(meta)) continue;
+
+        let kind = null;
+        let rowEl = inp.parentElement;
+
+        if (/\b(take\s*profit|tp\s*price|tpsl-tp|^tp$)\b/i.test(meta) && !/stop\s*loss|\bsl\b/i.test(meta)) {
+          kind = 'tp';
+        } else if (/\b(stop\s*loss|sl\s*price|tpsl-sl|^sl$)\b/i.test(meta) && !/take\s*profit|\btp\b/i.test(meta)) {
+          kind = 'sl';
+        } else {
+          // Walk up 1..4 ancestors to find a compact TP or SL row container
+          let node = inp.parentElement;
+          for (let d = 0; node && node !== container && d < 4; d++, node = node.parentElement) {
+            const txt = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+            if (txt.length > 140) break;
+            const hasTp = /\b(take\s*profit|tp)\b/i.test(txt);
+            const hasSl = /\b(stop\s*loss|sl)\b/i.test(txt);
+            if (hasTp && !hasSl) { kind = 'tp'; rowEl = node; break; }
+            if (hasSl && !hasTp) { kind = 'sl'; rowEl = node; break; }
+          }
+        }
+
+        if (!kind) continue;
+
+        // Determine if this input is a percentage (%), dollar gain/loss ($), or direct price input
+        const nearText = String((inp.parentElement && inp.parentElement.textContent) || '') + ' ' + String((rowEl && rowEl.textContent) || '');
+        const isPctInput =
+          /%/.test(meta) ||
+          /\b(percent|pct|roe)\b/i.test(meta) ||
+          (inp.parentElement && String(inp.parentElement.textContent || '').includes('%')) ||
+          (rowEl && /(?:^|\s)[−\-]\s*.*%\s*\+/.test(nearText)) ||
+          (rowEl && /%/.test(nearText) && !/\bprice\b/i.test(meta));
+        const isGainLossUsdInput =
+          !isPctInput &&
+          (/\b(gain|loss|pnl|profit|reward|risk)\b/i.test(meta) ||
+            (rowEl && /\b(gain|loss)\b/i.test(String(rowEl.textContent || '')) && !/\bprice\b/i.test(meta)));
+
+        candidates.push({ inp, rawVal, kind, rowEl, isPctInput, isGainLossUsdInput, priority: (isPctInput || isGainLossUsdInput) ? 1 : 0 });
+      }
+
+      // Always prefer direct price inputs over % or $ gain/loss offset inputs when both exist in the same row
+      candidates.sort((a, b) => a.priority - b.priority);
+
+      for (const cand of candidates) {
+        if (cand.kind === 'tp' && tp) continue;
+        if (cand.kind === 'sl' && sl) continue;
+
+        let resolved = null;
+        if (cand.isPctInput || cand.isGainLossUsdInput) {
+          // Prefer exact venue-computed price rendered on the right of the row (e.g. Hypernova inline row)
+          resolved = resolveComputedPriceFromRowText(cand.rowEl, cand.rawVal, ctx.entryPrice);
+          if (!resolved) {
+            resolved = convertOffsetInputToTriggerPrice(cand.kind, cand.rawVal, cand.isPctInput ? 'pct' : 'usd', ctx);
+          }
+        } else {
+          resolved = parseOrderTicketPriceToken(cand.rawVal);
+        }
+
+        if (resolved) {
+          if (cand.kind === 'tp') tp = resolved;
+          else sl = resolved;
+        }
+      }
+    }
+
+    return { tp, sl, tpslToggleOff };
+  }
+
+  function scrapeLiveOrderTicketTpSlPreview(panelArg = null) {
+    if (typeof document === 'undefined') {
+      return { symbol: '', tpPrice: null, tpDecimals: null, slPrice: null, slDecimals: null, side: null, tpslEnabled: false, updatedAt: Date.now() };
+    }
+    const rawSym = (typeof getCurrentTopChartSymbolForFlatCheck === 'function' ? getCurrentTopChartSymbolForFlatCheck() : '') ||
+      (typeof latestChartMarketTelemetry === 'object' && latestChartMarketTelemetry ? latestChartMarketTelemetry.symbol : '') ||
+      (typeof currentInstrument !== 'undefined' ? currentInstrument : '') ||
+      '';
+    const symbol = typeof normalizeHypernovaBaseSymbol === 'function'
+      ? normalizeHypernovaBaseSymbol(rawSym)
+      : String(rawSym || '').trim().toUpperCase();
+
+    const containers = [];
+    const primaryPanel = panelArg || (typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null);
+    if (primaryPanel) containers.push(primaryPanel);
+
+    // Also inspect any open visible TP/SL modal/drawer (desktop or mobile)
+    const dialogs = Array.from(document.querySelectorAll('.tpsl-modal-content, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"]'));
+    for (const dlg of dialogs) {
+      if (dlg && !containers.includes(dlg) && isOrderTicketElementVisible(dlg)) {
+        const txt = String(dlg.textContent || '');
+        if (/\b(tp\s*\/\s*sl|take\s*profit|stop\s*loss|tp\s*price|sl\s*price)\b/i.test(txt)) {
+          containers.push(dlg);
+        }
+      }
+    }
+
+    let bestTp = null;
+    let bestSl = null;
+    let resolvedSide = null;
+    let anyEnabled = false;
+
+    for (const container of containers) {
+      const ctx = detectOrderTicketSideAndContext(container);
+      if (!resolvedSide && ctx.side) resolvedSide = ctx.side;
+      const res = scrapeOrderTicketTpSlFromContainer(container, ctx);
+      if (!res.tpslToggleOff) anyEnabled = true;
+      if (!bestTp && res.tp) bestTp = res.tp;
+      if (!bestSl && res.sl) bestSl = res.sl;
+      if (bestTp && bestSl) break;
+    }
+
+    return {
+      symbol,
+      tpPrice: bestTp ? bestTp.price : null,
+      tpDecimals: bestTp ? bestTp.decimals : null,
+      slPrice: bestSl ? bestSl.price : null,
+      slDecimals: bestSl ? bestSl.decimals : null,
+      side: resolvedSide,
+      tpslEnabled: anyEnabled,
+      updatedAt: Date.now()
+    };
+  }
+
+  function syncOrderTicketTpSlPreviewToMainWorld(force = false) {
+    if (typeof document === 'undefined' || !isTopWindow) return;
+    const cfg = normalizeOrderTicketTpSlPreviewConfig(settings && settings.orderTicketTpSlPreview);
+    const snap = cfg.enabled
+      ? scrapeLiveOrderTicketTpSlPreview()
+      : { symbol: '', tpPrice: null, tpDecimals: null, slPrice: null, slDecimals: null, side: null, tpslEnabled: false, updatedAt: Date.now() };
+    const sig = JSON.stringify({
+      symbol: snap.symbol,
+      tpPrice: snap.tpPrice,
+      tpDecimals: snap.tpDecimals,
+      slPrice: snap.slPrice,
+      slDecimals: snap.slDecimals,
+      side: snap.side
+    });
+    if (!force && sig === lastBroadcastOrderTicketTpSlSig) return;
+    lastBroadcastOrderTicketTpSlSig = sig;
+    postToMainWorlds({
+      type: 'VEST_ORDER_TICKET_TPSL_PREVIEW_UPDATE',
+      payload: snap
+    });
+  }
+
+  function installOrderTicketTpSlPreviewListeners() {
+    if (orderTicketTpSlPreviewListenersInstalled || !isTopWindow) return;
+    orderTicketTpSlPreviewListenersInstalled = true;
+    const scheduleSync = () => {
+      if (orderTicketTpSlPreviewDebounce) clearTimeout(orderTicketTpSlPreviewDebounce);
+      orderTicketTpSlPreviewDebounce = setTimeout(() => {
+        orderTicketTpSlPreviewDebounce = null;
+        syncOrderTicketTpSlPreviewToMainWorld(false);
+      }, 50);
+    };
+    document.addEventListener('input', scheduleSync, true);
+    document.addEventListener('change', scheduleSync, true);
+    document.addEventListener('click', scheduleSync, true);
+    if (!orderTicketTpSlPreviewInterval) {
+      orderTicketTpSlPreviewInterval = setInterval(() => {
+        if (!isExtensionValid()) {
+          clearInterval(orderTicketTpSlPreviewInterval);
+          orderTicketTpSlPreviewInterval = null;
+          return;
+        }
+        syncOrderTicketTpSlPreviewToMainWorld(false);
+      }, 450);
+    }
+    syncOrderTicketTpSlPreviewToMainWorld(true);
+  }
+  // === END ORDER-TICKET TP & SL PREVIEW SCRAPER (ALL NETWORKS) ===
 
   async function executeHypernovaReversePositionAction(payload) {
     const symbol = payload.symbol || '';
@@ -14349,6 +14882,7 @@
     draftSettings.autoTrail = normalizeAutoTrailConfig(draftSettings.autoTrail);
     draftSettings.spikeGuard = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
     draftSettings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
+    draftSettings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
     const activeFirmInitial = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
     let selectedFirmId = activeFirmInitial ? activeFirmInitial.id : (draftSettings.perpFirms[0]?.id || 'myfundedperpetuals');
     let selectedFirmSubTab = 'workspace';
@@ -14537,6 +15071,9 @@
       if (draftSettings.floorGuard) {
         settings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
       }
+      if (draftSettings.orderTicketTpSlPreview) {
+        settings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
+      }
       queueSettingsSave({
         sessionIndicators: settings.sessionIndicators,
         autoFvg: settings.autoFvg,
@@ -14552,6 +15089,7 @@
         autoTrail: settings.autoTrail,
         spikeGuard: settings.spikeGuard,
         floorGuard: settings.floorGuard,
+        orderTicketTpSlPreview: settings.orderTicketTpSlPreview,
         diagnosticsBox: settings.diagnosticsBox,
         accountsRiskBox: settings.accountsRiskBox,
         debugMode: settings.debugMode,
@@ -14564,6 +15102,9 @@
       }
       if (typeof syncFloorGuardTicketBanner === 'function') {
         syncFloorGuardTicketBanner();
+      }
+      if (typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') {
+        syncOrderTicketTpSlPreviewToMainWorld(true);
       }
       if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
         applyHypernovaWorkspacePanelsLayout();
@@ -14718,10 +15259,10 @@
 
         // Determine available sub-tabs for this firm and resolve active tab cleanly
         const subTabs = [
-          { id: 'workspace', icon: '🧩', label: 'Workspace' }
+          { id: 'workspace', icon: '🧩', label: 'Workspace' },
+          { id: 'chart', icon: '📈', label: 'Chart & Lines' }
         ];
         if (supportsChartVisuals) {
-          subTabs.push({ id: 'chart', icon: '📈', label: 'Chart & Lines' });
           subTabs.push({ id: 'alerts', icon: '🔔', label: 'Alerts', count: firmPriceAlerts.length || null });
         }
         subTabs.push({ id: 'general', icon: '⚙️', label: 'General & Layout' });
@@ -14779,6 +15320,13 @@
                     firm.showTvBottomBar !== false,
                     'Show or hide TradingView\'s bottom date-range and scale bar'
                   )}
+                  ${firm.id === 'hypernova' ? pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-disable-chart-click-limit" ${firm.disableChartClickLimitSwitch ? 'checked' : ''} />`,
+                    'Disable Chart-Click Limit Order Switch',
+                    'Stops clicking on the chart from filling that price and pushing Hypernova\'s Order Entry window over to Limit orders (Order Book clicks &amp; manual Limit tab still work).',
+                    Boolean(firm.disableChartClickLimitSwitch),
+                    'Prevent chart clicks from switching Order Entry to Limit orders'
+                  ) : ''}
                 </div>
               </div>
             ` : ''}
@@ -14856,9 +15404,222 @@
         const priceExpanded = expandedFirmSubcards.has(`${firm.id}:price`);
         const breachExpanded = expandedFirmSubcards.has(`${firm.id}:breach`);
         const breachTradeExpanded = expandedFirmSubcards.has(`${firm.id}:breach-trade`);
+        const ticketTpExpanded = expandedFirmSubcards.has(`${firm.id}:ticket-tp`);
+        const ticketSlExpanded = expandedFirmSubcards.has(`${firm.id}:ticket-sl`);
+        const ticketTpSlCfg = typeof normalizeOrderTicketTpSlPreviewConfig === 'function'
+          ? normalizeOrderTicketTpSlPreviewConfig(draftSettings && draftSettings.orderTicketTpSlPreview)
+          : {
+              enabled: true,
+              tpEnabled: true, tpColor: '#22c55e', tpLineStyle: 'dotted', tpLineWidth: 1.5, tpOpacity: 90,
+              tpText: 'Take Profit', tpFontSize: 11, tpShowLabel: true, tpShowPrice: true, tpLabelAlign: 'right', tpBoxDashedOutline: true,
+              slEnabled: true, slColor: '#ef4444', slLineStyle: 'dotted', slLineWidth: 1.5, slOpacity: 90,
+              slText: 'Stop Loss', slFontSize: 11, slShowLabel: true, slShowPrice: true, slLabelAlign: 'right', slBoxDashedOutline: true
+            };
 
-        const chartLinesPanelHtml = hnVis ? `
+        const orderTicketTpSlPreviewCardHtml = `
+          <div class="vest-pf-card is-emerald">
+            <div class="vest-pf-card-head">
+              <div class="vest-pf-card-head-left">
+                <span class="vest-pf-card-icon">🎯</span>
+                <div>
+                  <div class="vest-pf-card-title">Order-Ticket TP &amp; SL Preview Pills (All Networks)</div>
+                  <div class="vest-pf-card-desc">Prints Current-Price-style dashed-outline pills &amp; lines on the chart anytime Take Profit or Stop Loss is filled in the order ticket — works across Hypernova, Vest Markets, My Funded Perps, Kalshi Pro &amp; custom venues.</div>
+                </div>
+              </div>
+              <div class="vest-pf-card-actions">
+                <span class="vest-pf-state-pill ${ticketTpSlCfg.enabled ? 'is-on' : 'is-off'}">${ticketTpSlCfg.enabled ? 'ON' : 'OFF'}</span>
+                <label class="vest-tvs-switch" title="Master toggle for Order-Ticket TP & SL Preview Pills across all networks">
+                  <input type="checkbox" id="vest-pf-ticket-tpsl-enabled" ${ticketTpSlCfg.enabled ? 'checked' : ''} />
+                  <span class="vest-tvs-switch-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div id="vest-pf-ticket-tpsl-body" class="vest-pf-card-body" style="gap:10px; ${ticketTpSlCfg.enabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+              <!-- Collapsible Sub-Card: Take Profit Preview Line & Pill -->
+              <div class="vest-pf-subcard is-green ${ticketTpExpanded ? 'is-expanded' : ''}" data-pf-subcard-box="${firm.id}:ticket-tp">
+                <div class="vest-pf-subcard-head">
+                  <div class="vest-pf-row-text">
+                    <div class="vest-pf-row-title" style="color:#86efac;">Take Profit Preview Line &amp; Dashed Pill</div>
+                    <div class="vest-pf-row-desc">Dotted green line with dashed-outline pill whenever Take Profit is filled in the order ticket.</div>
+                  </div>
+                  <div class="vest-pf-row-ctrl">
+                    <button type="button" class="vest-pf-expand-btn" data-pf-subcard="${firm.id}:ticket-tp">${ticketTpExpanded ? 'Hide Style ▴' : 'Customize ▾'}</button>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-ticket-tp-enabled" ${ticketTpSlCfg.tpEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                </div>
+                <div class="vest-pf-subcard-body">
+                  <div id="vest-pf-ticket-tp-style-grid" class="vest-pf-fields-box" style="${ticketTpSlCfg.tpEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Line &amp; Pill Color</label>
+                        <div class="vest-pf-color-row">
+                          <input type="color" id="vest-pf-ticket-tp-color" class="vest-pf-color-input" value="${escapeHtml(ticketTpSlCfg.tpColor)}" />
+                          <span id="vest-pf-ticket-tp-color-val" class="vest-pf-color-hex">${escapeHtml(ticketTpSlCfg.tpColor)}</span>
+                        </div>
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Line Style</label>
+                        <select class="vest-ed-select" id="vest-pf-ticket-tp-style">
+                          <option value="solid" ${ticketTpSlCfg.tpLineStyle === 'solid' ? 'selected' : ''}>Solid Line (───)</option>
+                          <option value="dashed" ${ticketTpSlCfg.tpLineStyle === 'dashed' ? 'selected' : ''}>Dashed Line (- - -)</option>
+                          <option value="dotted" ${ticketTpSlCfg.tpLineStyle === 'dotted' ? 'selected' : ''}>Dotted Line (···)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Line Size / Thickness <span id="vest-pf-ticket-tp-width-val" class="vest-pf-val-pill">${ticketTpSlCfg.tpLineWidth}px</span></label>
+                        <input type="range" class="vest-ed-range" id="vest-pf-ticket-tp-width" min="1" max="4" step="0.5" value="${ticketTpSlCfg.tpLineWidth}" />
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Line Opacity <span id="vest-pf-ticket-tp-opacity-val" class="vest-pf-val-pill">${ticketTpSlCfg.tpOpacity}%</span></label>
+                        <input type="range" class="vest-ed-range" id="vest-pf-ticket-tp-opacity" min="15" max="100" step="5" value="${ticketTpSlCfg.tpOpacity}" />
+                      </div>
+                    </div>
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Pill Label Text</label>
+                        <input type="text" class="vest-ed-input" id="vest-pf-ticket-tp-text" value="${escapeHtml(ticketTpSlCfg.tpText)}" placeholder="Take Profit" maxlength="48" />
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Pill Font Size <span id="vest-pf-ticket-tp-font-size-val" class="vest-pf-val-pill">${ticketTpSlCfg.tpFontSize}px</span></label>
+                        <input type="range" class="vest-ed-range" id="vest-pf-ticket-tp-font-size" min="8" max="22" step="1" value="${ticketTpSlCfg.tpFontSize}" />
+                      </div>
+                    </div>
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Pill Position</label>
+                      <select class="vest-ed-select" id="vest-pf-ticket-tp-align">
+                        <option value="left" ${ticketTpSlCfg.tpLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                        <option value="center" ${ticketTpSlCfg.tpLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                        <option value="right" ${ticketTpSlCfg.tpLabelAlign === 'right' ? 'selected' : ''}>Right (Near Price Axis)</option>
+                      </select>
+                    </div>
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-pf-compact-toggle">
+                        <span>Show Label Pill</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-ticket-tp-show-label" ${ticketTpSlCfg.tpShowLabel ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                      <div class="vest-pf-compact-toggle">
+                        <span>Include Price in Pill</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-ticket-tp-show-price" ${ticketTpSlCfg.tpShowPrice ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="vest-pf-compact-toggle">
+                      <span>Dashed Outline Around Pill</span>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-ticket-tp-box-dashed" ${ticketTpSlCfg.tpBoxDashedOutline ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Collapsible Sub-Card: Stop Loss Preview Line & Pill -->
+              <div class="vest-pf-subcard is-red is-dashed-accent ${ticketSlExpanded ? 'is-expanded' : ''}" data-pf-subcard-box="${firm.id}:ticket-sl">
+                <div class="vest-pf-subcard-head">
+                  <div class="vest-pf-row-text">
+                    <div class="vest-pf-row-title" style="color:#fca5a5;">Stop Loss Preview Line &amp; Dashed Pill</div>
+                    <div class="vest-pf-row-desc">Dotted red line with dashed-outline pill whenever Stop Loss is filled in the order ticket.</div>
+                  </div>
+                  <div class="vest-pf-row-ctrl">
+                    <button type="button" class="vest-pf-expand-btn" data-pf-subcard="${firm.id}:ticket-sl">${ticketSlExpanded ? 'Hide Style ▴' : 'Customize ▾'}</button>
+                    <label class="vest-tvs-switch">
+                      <input type="checkbox" id="vest-pf-ticket-sl-enabled" ${ticketTpSlCfg.slEnabled ? 'checked' : ''} />
+                      <span class="vest-tvs-switch-slider"></span>
+                    </label>
+                  </div>
+                </div>
+                <div class="vest-pf-subcard-body">
+                  <div id="vest-pf-ticket-sl-style-grid" class="vest-pf-fields-box" style="${ticketTpSlCfg.slEnabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Line &amp; Pill Color</label>
+                        <div class="vest-pf-color-row">
+                          <input type="color" id="vest-pf-ticket-sl-color" class="vest-pf-color-input" value="${escapeHtml(ticketTpSlCfg.slColor)}" />
+                          <span id="vest-pf-ticket-sl-color-val" class="vest-pf-color-hex">${escapeHtml(ticketTpSlCfg.slColor)}</span>
+                        </div>
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Line Style</label>
+                        <select class="vest-ed-select" id="vest-pf-ticket-sl-style">
+                          <option value="solid" ${ticketTpSlCfg.slLineStyle === 'solid' ? 'selected' : ''}>Solid Line (───)</option>
+                          <option value="dashed" ${ticketTpSlCfg.slLineStyle === 'dashed' ? 'selected' : ''}>Dashed Line (- - -)</option>
+                          <option value="dotted" ${ticketTpSlCfg.slLineStyle === 'dotted' ? 'selected' : ''}>Dotted Line (···)</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Line Size / Thickness <span id="vest-pf-ticket-sl-width-val" class="vest-pf-val-pill">${ticketTpSlCfg.slLineWidth}px</span></label>
+                        <input type="range" class="vest-ed-range" id="vest-pf-ticket-sl-width" min="1" max="4" step="0.5" value="${ticketTpSlCfg.slLineWidth}" />
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Line Opacity <span id="vest-pf-ticket-sl-opacity-val" class="vest-pf-val-pill">${ticketTpSlCfg.slOpacity}%</span></label>
+                        <input type="range" class="vest-ed-range" id="vest-pf-ticket-sl-opacity" min="15" max="100" step="5" value="${ticketTpSlCfg.slOpacity}" />
+                      </div>
+                    </div>
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Pill Label Text</label>
+                        <input type="text" class="vest-ed-input" id="vest-pf-ticket-sl-text" value="${escapeHtml(ticketTpSlCfg.slText)}" placeholder="Stop Loss" maxlength="48" />
+                      </div>
+                      <div class="vest-ed-field" style="margin:0;">
+                        <label class="vest-ed-label">Pill Font Size <span id="vest-pf-ticket-sl-font-size-val" class="vest-pf-val-pill">${ticketTpSlCfg.slFontSize}px</span></label>
+                        <input type="range" class="vest-ed-range" id="vest-pf-ticket-sl-font-size" min="8" max="22" step="1" value="${ticketTpSlCfg.slFontSize}" />
+                      </div>
+                    </div>
+                    <div class="vest-ed-field" style="margin:0;">
+                      <label class="vest-ed-label">Pill Position</label>
+                      <select class="vest-ed-select" id="vest-pf-ticket-sl-align">
+                        <option value="left" ${ticketTpSlCfg.slLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                        <option value="center" ${ticketTpSlCfg.slLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                        <option value="right" ${ticketTpSlCfg.slLabelAlign === 'right' ? 'selected' : ''}>Right (Near Price Axis)</option>
+                      </select>
+                    </div>
+                    <div class="vest-ed-grid-2">
+                      <div class="vest-pf-compact-toggle">
+                        <span>Show Label Pill</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-ticket-sl-show-label" ${ticketTpSlCfg.slShowLabel ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                      <div class="vest-pf-compact-toggle">
+                        <span>Include Price in Pill</span>
+                        <label class="vest-tvs-switch">
+                          <input type="checkbox" id="vest-pf-ticket-sl-show-price" ${ticketTpSlCfg.slShowPrice ? 'checked' : ''} />
+                          <span class="vest-tvs-switch-slider"></span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="vest-pf-compact-toggle">
+                      <span>Dashed Outline Around Pill</span>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-ticket-sl-box-dashed" ${ticketTpSlCfg.slBoxDashedOutline ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        const chartLinesPanelHtml = `
           <div class="vest-pf-tab-panel ${isTabActive('chart') ? 'is-active' : ''}" data-pf-panel="chart">
+            ${hnVis ? `
             <div class="vest-pf-card is-sky">
               <div class="vest-pf-card-head">
                 <div class="vest-pf-card-head-left">
@@ -15179,8 +15940,10 @@
                 </div>` : ''}
               </div>
             </div>
+            ` : ''}
+            ${orderTicketTpSlPreviewCardHtml}
           </div>
-        ` : '';
+        `;
 
         // -----------------------------------------------------------
         // TAB 3: ALERTS (Global Voice, Trade Outcome SL/TP & Price Alerts)
@@ -18637,6 +19400,8 @@
       if (hnShowBottomTickerEl) firm.showBottomTickerBar = Boolean(hnShowBottomTickerEl.checked);
       const hnShowTvBottomBarEl = overlay.querySelector('#vest-pf-hn-show-tv-bottom-bar');
       if (hnShowTvBottomBarEl) firm.showTvBottomBar = Boolean(hnShowTvBottomBarEl.checked);
+      const hnDisableChartClickLimitEl = overlay.querySelector('#vest-pf-hn-disable-chart-click-limit');
+      if (hnDisableChartClickLimitEl) firm.disableChartClickLimitSwitch = Boolean(hnDisableChartClickLimitEl.checked);
       const hnTopBarPnlEl = overlay.querySelector('#vest-pf-hn-topbar-account-pnl');
       if (hnTopBarPnlEl) firm.showTopBarAccountPnl = Boolean(hnTopBarPnlEl.checked);
       const hnTopBarDailyFloorEl = overlay.querySelector('#vest-pf-hn-topbar-daily-floor');
@@ -18764,6 +19529,38 @@
             firm.hypernovaVisuals = { ...nextVisuals };
           }
         }
+      }
+
+      const ticketMasterEn = overlay.querySelector('#vest-pf-ticket-tpsl-enabled');
+      if (ticketMasterEn) {
+        const prevTicket = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
+        const q = (sel) => overlay.querySelector(sel);
+        draftSettings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig({
+          ...prevTicket,
+          enabled: Boolean(ticketMasterEn.checked),
+          tpEnabled: q('#vest-pf-ticket-tp-enabled') ? Boolean(q('#vest-pf-ticket-tp-enabled').checked) : prevTicket.tpEnabled,
+          tpColor: q('#vest-pf-ticket-tp-color') ? q('#vest-pf-ticket-tp-color').value : prevTicket.tpColor,
+          tpLineStyle: q('#vest-pf-ticket-tp-style') ? q('#vest-pf-ticket-tp-style').value : prevTicket.tpLineStyle,
+          tpLineWidth: q('#vest-pf-ticket-tp-width') ? Number(q('#vest-pf-ticket-tp-width').value) : prevTicket.tpLineWidth,
+          tpOpacity: q('#vest-pf-ticket-tp-opacity') ? Number(q('#vest-pf-ticket-tp-opacity').value) : prevTicket.tpOpacity,
+          tpText: q('#vest-pf-ticket-tp-text') ? q('#vest-pf-ticket-tp-text').value : prevTicket.tpText,
+          tpFontSize: q('#vest-pf-ticket-tp-font-size') ? Number(q('#vest-pf-ticket-tp-font-size').value) : prevTicket.tpFontSize,
+          tpLabelAlign: q('#vest-pf-ticket-tp-align') ? q('#vest-pf-ticket-tp-align').value : prevTicket.tpLabelAlign,
+          tpShowLabel: q('#vest-pf-ticket-tp-show-label') ? Boolean(q('#vest-pf-ticket-tp-show-label').checked) : prevTicket.tpShowLabel,
+          tpShowPrice: q('#vest-pf-ticket-tp-show-price') ? Boolean(q('#vest-pf-ticket-tp-show-price').checked) : prevTicket.tpShowPrice,
+          tpBoxDashedOutline: q('#vest-pf-ticket-tp-box-dashed') ? Boolean(q('#vest-pf-ticket-tp-box-dashed').checked) : prevTicket.tpBoxDashedOutline,
+          slEnabled: q('#vest-pf-ticket-sl-enabled') ? Boolean(q('#vest-pf-ticket-sl-enabled').checked) : prevTicket.slEnabled,
+          slColor: q('#vest-pf-ticket-sl-color') ? q('#vest-pf-ticket-sl-color').value : prevTicket.slColor,
+          slLineStyle: q('#vest-pf-ticket-sl-style') ? q('#vest-pf-ticket-sl-style').value : prevTicket.slLineStyle,
+          slLineWidth: q('#vest-pf-ticket-sl-width') ? Number(q('#vest-pf-ticket-sl-width').value) : prevTicket.slLineWidth,
+          slOpacity: q('#vest-pf-ticket-sl-opacity') ? Number(q('#vest-pf-ticket-sl-opacity').value) : prevTicket.slOpacity,
+          slText: q('#vest-pf-ticket-sl-text') ? q('#vest-pf-ticket-sl-text').value : prevTicket.slText,
+          slFontSize: q('#vest-pf-ticket-sl-font-size') ? Number(q('#vest-pf-ticket-sl-font-size').value) : prevTicket.slFontSize,
+          slLabelAlign: q('#vest-pf-ticket-sl-align') ? q('#vest-pf-ticket-sl-align').value : prevTicket.slLabelAlign,
+          slShowLabel: q('#vest-pf-ticket-sl-show-label') ? Boolean(q('#vest-pf-ticket-sl-show-label').checked) : prevTicket.slShowLabel,
+          slShowPrice: q('#vest-pf-ticket-sl-show-price') ? Boolean(q('#vest-pf-ticket-sl-show-price').checked) : prevTicket.slShowPrice,
+          slBoxDashedOutline: q('#vest-pf-ticket-sl-box-dashed') ? Boolean(q('#vest-pf-ticket-sl-box-dashed').checked) : prevTicket.slBoxDashedOutline
+        });
       }
     }
     function syncCurrentPaneToDraft() {
@@ -19507,6 +20304,7 @@
       renderStudioHeaderPill();
       if (typeof syncMobileDockSpikeGuardChip === 'function') syncMobileDockSpikeGuardChip();
       if (typeof syncFloorGuardTicketBanner === 'function') syncFloorGuardTicketBanner();
+      if (typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') syncOrderTicketTpSlPreviewToMainWorld(true);
       if (typeof renderChartNewsBox === 'function') renderChartNewsBox();
       if (typeof renderChartTradesBox === 'function') renderChartTradesBox();
       if (typeof renderChartRangeBox === 'function') renderChartRangeBox();
@@ -20920,6 +21718,54 @@
             });
           }
 
+          const ticketMasterToggle = detailCard.querySelector('#vest-pf-ticket-tpsl-enabled');
+          const ticketMasterBody = detailCard.querySelector('#vest-pf-ticket-tpsl-body');
+          if (ticketMasterToggle && ticketMasterBody) {
+            ticketMasterToggle.addEventListener('change', () => {
+              ticketMasterBody.style.opacity = ticketMasterToggle.checked ? '1' : '0.45';
+              ticketMasterBody.style.pointerEvents = ticketMasterToggle.checked ? 'auto' : 'none';
+            });
+          }
+
+          ['tp', 'sl'].forEach((kind) => {
+            const enToggle = detailCard.querySelector(`#vest-pf-ticket-${kind}-enabled`);
+            const gridEl = detailCard.querySelector(`#vest-pf-ticket-${kind}-style-grid`);
+            if (enToggle && gridEl) {
+              enToggle.addEventListener('change', () => {
+                gridEl.style.opacity = enToggle.checked ? '1' : '0.45';
+                gridEl.style.pointerEvents = enToggle.checked ? 'auto' : 'none';
+              });
+            }
+            const colorInp = detailCard.querySelector(`#vest-pf-ticket-${kind}-color`);
+            const colorVal = detailCard.querySelector(`#vest-pf-ticket-${kind}-color-val`);
+            if (colorInp && colorVal) {
+              colorInp.addEventListener('input', () => {
+                colorVal.textContent = colorInp.value;
+              });
+            }
+            const widthInp = detailCard.querySelector(`#vest-pf-ticket-${kind}-width`);
+            const widthVal = detailCard.querySelector(`#vest-pf-ticket-${kind}-width-val`);
+            if (widthInp && widthVal) {
+              widthInp.addEventListener('input', () => {
+                widthVal.textContent = `${widthInp.value}px`;
+              });
+            }
+            const opInp = detailCard.querySelector(`#vest-pf-ticket-${kind}-opacity`);
+            const opVal = detailCard.querySelector(`#vest-pf-ticket-${kind}-opacity-val`);
+            if (opInp && opVal) {
+              opInp.addEventListener('input', () => {
+                opVal.textContent = `${opInp.value}%`;
+              });
+            }
+            const fontInp = detailCard.querySelector(`#vest-pf-ticket-${kind}-font-size`);
+            const fontVal = detailCard.querySelector(`#vest-pf-ticket-${kind}-font-size-val`);
+            if (fontInp && fontVal) {
+              fontInp.addEventListener('input', () => {
+                fontVal.textContent = `${fontInp.value}px`;
+              });
+            }
+          });
+
           const hnTradeAlertsToggle = detailCard.querySelector('#vest-pf-hn-trade-alerts-enabled');
           const hnTradeAlertsGrid = detailCard.querySelector('#vest-pf-hn-trade-alerts-grid');
           if (hnTradeAlertsToggle && hnTradeAlertsGrid) {
@@ -21077,6 +21923,7 @@
             'vest-pf-hn-order-entry-pullout',
             'vest-pf-hn-show-bottom-ticker',
             'vest-pf-hn-show-tv-bottom-bar',
+            'vest-pf-hn-disable-chart-click-limit',
             'vest-pf-hn-topbar-account-pnl',
             'vest-pf-hn-topbar-daily-floor',
             'vest-pf-hn-topbar-target-left'
@@ -21114,8 +21961,8 @@
               }
               syncCurrentFirmToDraft();
               if (el.id && WORKSPACE_TOGGLE_IDS.has(el.id)) {
-                applyPerpFirmWorkspaceLive(el.id === 'vest-pf-hn-show-tv-bottom-bar');
-              } else if (el.id && el.id.startsWith('vest-pf-hn-')) {
+                applyPerpFirmWorkspaceLive(el.id === 'vest-pf-hn-show-tv-bottom-bar' || el.id === 'vest-pf-hn-disable-chart-click-limit');
+              } else if (el.id && (el.id.startsWith('vest-pf-hn-') || el.id.startsWith('vest-pf-ticket-'))) {
                 broadcastLiveSessionDraft();
               }
             });
@@ -21123,7 +21970,7 @@
             if (!isDiscreteControl) {
               el.addEventListener('input', () => {
                 syncCurrentFirmToDraft();
-                if (el.id && el.id.startsWith('vest-pf-hn-')) {
+                if (el.id && (el.id.startsWith('vest-pf-hn-') || el.id.startsWith('vest-pf-ticket-'))) {
                   if (pfInputDebounceTimer) clearTimeout(pfInputDebounceTimer);
                   pfInputDebounceTimer = setTimeout(() => {
                     pfInputDebounceTimer = null;
@@ -29112,6 +29959,7 @@ if (activeTab === 'diagnostics') {
           autoTrailRecords: normalizeAutoTrailRecords(data.settings.autoTrailRecords),
           spikeGuard: normalizeSpikeGuardConfig(data.settings.spikeGuard),
           floorGuard: normalizeFloorGuardConfig(data.settings.floorGuard),
+          orderTicketTpSlPreview: normalizeOrderTicketTpSlPreviewConfig(data.settings.orderTicketTpSlPreview),
           chartPriceAlerts: normalizeChartPriceAlerts(data.settings.chartPriceAlerts),
           diagnosticsBox: normalizeDiagnosticsBoxConfig(data.settings.diagnosticsBox),
           accountsRiskBox: normalizeAccountsRiskBoxConfig(data.settings.accountsRiskBox),
@@ -29143,6 +29991,7 @@ if (activeTab === 'diagnostics') {
         settings.autoTrailRecords = normalizeAutoTrailRecords(settings.autoTrailRecords);
         settings.spikeGuard = normalizeSpikeGuardConfig(settings.spikeGuard);
         settings.floorGuard = normalizeFloorGuardConfig(settings.floorGuard);
+        settings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(settings.orderTicketTpSlPreview);
         settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);
         settings.diagnosticsBox = normalizeDiagnosticsBoxConfig(settings.diagnosticsBox);
         settings.accountsRiskBox = normalizeAccountsRiskBoxConfig(settings.accountsRiskBox);
@@ -29196,6 +30045,9 @@ if (activeTab === 'diagnostics') {
         initVestAccountTracker();
         if (typeof installFloorGuardListeners === 'function') {
           installFloorGuardListeners();
+        }
+        if (typeof installOrderTicketTpSlPreviewListeners === 'function') {
+          installOrderTicketTpSlPreviewListeners();
         }
         // Run background update check on page refresh / load, then poll every 5 seconds while tab is visible
         triggerQuickUpdateCheck(false);

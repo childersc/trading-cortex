@@ -5316,6 +5316,33 @@
         }
         break;
       }
+      case 'VEST_HN_CHART_MOUSEUP_SUPPRESS': {
+        if (window.top === window && typeof suppressHypernovaChartClickNow === 'function') {
+          suppressHypernovaChartClickNow();
+        }
+        break;
+      }
+      case 'VEST_ORDER_TICKET_TPSL_PREVIEW_UPDATE': {
+        if (payload && typeof payload === 'object') {
+          const tpNum = Number(payload.tpPrice);
+          const slNum = Number(payload.slPrice);
+          liveOrderTicketTpSlPreview = {
+            symbol: String(payload.symbol || '').trim(),
+            tpPrice: Number.isFinite(tpNum) && tpNum > 0 ? tpNum : null,
+            tpDecimals: Number.isInteger(payload.tpDecimals) && payload.tpDecimals >= 0 && payload.tpDecimals <= 8 ? payload.tpDecimals : null,
+            slPrice: Number.isFinite(slNum) && slNum > 0 ? slNum : null,
+            slDecimals: Number.isInteger(payload.slDecimals) && payload.slDecimals >= 0 && payload.slDecimals <= 8 ? payload.slDecimals : null,
+            side: (payload.side === 'short' || payload.side === 'long') ? payload.side : null,
+            tpslEnabled: payload.tpslEnabled !== false,
+            updatedAt: Number(payload.updatedAt) || Date.now()
+          };
+          if (typeof hasActiveOrderTicketTpSlPreview === 'function' && hasActiveOrderTicketTpSlPreview()) {
+            setupIctSessionIndicators();
+          }
+          scheduleIctSessionsRender(false);
+        }
+        break;
+      }
       case 'VEST_TV_GLOBAL_DRAWING_SCOPE_CONFIRMED': {
         if (payload && payload.entityId && payload.drawing) {
           applyConfirmedGlobalSyncForShape(payload.entityId, payload.drawing);
@@ -5409,6 +5436,9 @@
         if (typeof syncTradingViewBottomBarMainWorld === 'function') {
           syncTradingViewBottomBarMainWorld();
         }
+        if (typeof syncHypernovaChartClickLimitBlock === 'function') {
+          syncHypernovaChartClickLimitBlock();
+        }
         restoreGlobalDrawings();
 
         const activeTpl = getActiveTemplate();
@@ -5438,7 +5468,10 @@
           applyCustomCandleWidthToChart(currentSettings.candleOhlc.candleWidthPx, false);
         }
         syncExtendedRectangleTextHooks();
-        if (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) {
+        if (
+          (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
+          (typeof hasActiveOrderTicketTpSlPreview === 'function' && hasActiveOrderTicketTpSlPreview())
+        ) {
           setupIctSessionIndicators();
         }
         scheduleIctSessionsRender(true);
@@ -10003,6 +10036,214 @@
     }
   }
 
+  // === HYPERNOVA DISABLE CHART-CLICK LIMIT ORDER SWITCH ===
+  // Hypernova's trade chart wires TradingView `mouse_down`/`mouse_up` into controller `xx({ isEnabled: () => $e.getState().preferences.chartClickSetsPrice && ... })`
+  // which emits `price:selected` ({ source: 'chart' }) and switches Order Entry to Limit orders.
+  // Dual-layer suppression:
+  //   Layer 1: Sets Hypernova's native `$e` Zustand preferences store `chartClickSetsPrice = false` (and restores cleanly when toggled back OFF).
+  //   Layer 2: Calls `de.current.notifyOverlayAction()` on the chart controller ref on chart pointerup/mouseup (cancels any pending chart click emit even if backend re-hydrates preferences).
+  let hnChartClickPrefStoreApi = null;
+  let hnChartClickControllerRef = null;
+  let hnSavedChartClickPrefBeforeBlock = null;
+  let hnAppliedChartClickBlock = false;
+  let hnChartClickSyncTimer = null;
+  let hnIframeMouseUpHooked = false;
+
+  function isHypernovaChartClickLimitDisabled() {
+    if (getChartVisualsMainWorldFirmId() !== 'hypernova') return false;
+    const firms = currentSettings && Array.isArray(currentSettings.perpFirms) ? currentSettings.perpFirms : [];
+    const hnFirm = firms.find(f => f && f.id === 'hypernova');
+    return Boolean(hnFirm && hnFirm.enabled !== false && hnFirm.disableChartClickLimitSwitch === true);
+  }
+
+  function scanHypernovaChartClickHandlesFromFiber() {
+    if (window.top !== window) return { prefStore: null, controller: null };
+    let prefStore = hnChartClickPrefStoreApi;
+    let controller = hnChartClickControllerRef;
+
+    const checkObj = (obj) => {
+      if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return;
+      // Layer 1: Zustand preferences store API ({ getState, setState }) with `preferences.chartClickSetsPrice` + `setPreference`
+      if (typeof obj.getState === 'function' && typeof obj.setState === 'function') {
+        try {
+          const snap = obj.getState();
+          if (snap && snap.preferences && typeof snap.preferences === 'object' && 'chartClickSetsPrice' in snap.preferences) {
+            prefStore = obj;
+          }
+        } catch (e) {}
+      }
+      // Layer 2: Chart click controller ref `de.current` (`xx()` instance: onMouseDown + onMouseUp + onCrossHairMoved + notifyOverlayAction)
+      if (
+        typeof obj.onMouseDown === 'function' &&
+        typeof obj.onMouseUp === 'function' &&
+        typeof obj.onCrossHairMoved === 'function' &&
+        typeof obj.notifyOverlayAction === 'function'
+      ) {
+        controller = obj;
+      }
+      if (
+        obj.current &&
+        typeof obj.current === 'object' &&
+        typeof obj.current.onMouseDown === 'function' &&
+        typeof obj.current.onMouseUp === 'function' &&
+        typeof obj.current.onCrossHairMoved === 'function' &&
+        typeof obj.current.notifyOverlayAction === 'function'
+      ) {
+        controller = obj.current;
+      }
+    };
+
+    try {
+      const roots = document.querySelectorAll('#root, #__next, main, [class*="chart" i], header');
+      const visited = new Set();
+      const queue = [];
+      for (let i = 0; i < roots.length; i++) {
+        const f = typeof getReactFiberFromElement === 'function' ? getReactFiberFromElement(roots[i]) : null;
+        if (f && !visited.has(f)) {
+          visited.add(f);
+          queue.push(f);
+        }
+      }
+      let steps = 0;
+      while (queue.length > 0 && steps < 900 && (!prefStore || !controller)) {
+        const node = queue.shift();
+        steps++;
+        if (!node) continue;
+        let st = node.memoizedState;
+        let hDepth = 0;
+        while (st && hDepth < 100 && (!prefStore || !controller)) {
+          hDepth++;
+          const v = st.memoizedState;
+          if (v && (typeof v === 'object' || typeof v === 'function')) {
+            checkObj(v);
+            if (Array.isArray(v)) {
+              if (v.length > 0 && v[0] && (typeof v[0] === 'object' || typeof v[0] === 'function')) checkObj(v[0]);
+              if (v.length > 1 && Array.isArray(v[1])) {
+                for (let d = 0; d < v[1].length && d < 8; d++) {
+                  if (v[1][d] && (typeof v[1][d] === 'object' || typeof v[1][d] === 'function')) checkObj(v[1][d]);
+                }
+              }
+            }
+          }
+          st = st.next;
+        }
+        if (node.child && !visited.has(node.child)) {
+          visited.add(node.child);
+          queue.push(node.child);
+        }
+        if (node.sibling && !visited.has(node.sibling)) {
+          visited.add(node.sibling);
+          queue.push(node.sibling);
+        }
+      }
+    } catch (e) {}
+
+    if (prefStore) hnChartClickPrefStoreApi = prefStore;
+    if (controller) hnChartClickControllerRef = controller;
+    return { prefStore: hnChartClickPrefStoreApi, controller: hnChartClickControllerRef };
+  }
+
+  function suppressHypernovaChartClickNow() {
+    if (!isHypernovaChartClickLimitDisabled()) return false;
+    const { controller } = scanHypernovaChartClickHandlesFromFiber();
+    if (controller && typeof controller.notifyOverlayAction === 'function') {
+      try {
+        controller.notifyOverlayAction();
+        return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  function ensureHypernovaChartIframeClickSuppressor() {
+    if (hnIframeMouseUpHooked) return;
+    if (getChartVisualsMainWorldFirmId() !== 'hypernova') return;
+    hnIframeMouseUpHooked = true;
+    const onChartPointerEnd = () => {
+      if (!isHypernovaChartClickLimitDisabled()) return;
+      if (window.top === window) {
+        suppressHypernovaChartClickNow();
+      } else {
+        try {
+          window.top.postMessage({ type: 'VEST_HN_CHART_MOUSEUP_SUPPRESS' }, '*');
+        } catch (e) {}
+      }
+    };
+    try {
+      window.addEventListener('pointerup', onChartPointerEnd, true);
+      window.addEventListener('mouseup', onChartPointerEnd, true);
+    } catch (e) {}
+  }
+
+  function syncHypernovaChartClickLimitBlock() {
+    if (getChartVisualsMainWorldFirmId() !== 'hypernova') return;
+    ensureHypernovaChartIframeClickSuppressor();
+    if (window.top !== window) return;
+
+    const shouldDisable = isHypernovaChartClickLimitDisabled();
+    const { prefStore, controller } = scanHypernovaChartClickHandlesFromFiber();
+
+    if (shouldDisable) {
+      if (prefStore && typeof prefStore.getState === 'function') {
+        try {
+          const snap = prefStore.getState();
+          const curVal = Boolean(snap && snap.preferences && snap.preferences.chartClickSetsPrice);
+          if (!hnAppliedChartClickBlock) {
+            hnSavedChartClickPrefBeforeBlock = curVal;
+          }
+          if (curVal !== false) {
+            if (typeof snap.setPreference === 'function') {
+              snap.setPreference('chartClickSetsPrice', false);
+            } else if (typeof prefStore.setState === 'function') {
+              prefStore.setState((s) => ({
+                ...s,
+                preferences: { ...(s && s.preferences ? s.preferences : {}), chartClickSetsPrice: false }
+              }));
+            }
+          }
+          hnAppliedChartClickBlock = true;
+        } catch (e) {}
+      }
+      if (controller && typeof controller.notifyOverlayAction === 'function') {
+        try { controller.notifyOverlayAction(); } catch (e) {}
+      }
+      if (!hnChartClickSyncTimer) {
+        hnChartClickSyncTimer = setInterval(() => {
+          if (!isHypernovaChartClickLimitDisabled()) {
+            clearInterval(hnChartClickSyncTimer);
+            hnChartClickSyncTimer = null;
+            return;
+          }
+          syncHypernovaChartClickLimitBlock();
+        }, 2500);
+      }
+    } else {
+      if (hnChartClickSyncTimer) {
+        clearInterval(hnChartClickSyncTimer);
+        hnChartClickSyncTimer = null;
+      }
+      if (hnAppliedChartClickBlock && prefStore && typeof prefStore.getState === 'function') {
+        try {
+          const restoreVal = hnSavedChartClickPrefBeforeBlock !== null ? hnSavedChartClickPrefBeforeBlock : true;
+          const snap = prefStore.getState();
+          if (snap && snap.preferences && snap.preferences.chartClickSetsPrice !== restoreVal) {
+            if (typeof snap.setPreference === 'function') {
+              snap.setPreference('chartClickSetsPrice', restoreVal);
+            } else if (typeof prefStore.setState === 'function') {
+              prefStore.setState((s) => ({
+                ...s,
+                preferences: { ...(s && s.preferences ? s.preferences : {}), chartClickSetsPrice: restoreVal }
+              }));
+            }
+          }
+        } catch (e) {}
+      }
+      hnAppliedChartClickBlock = false;
+      hnSavedChartClickPrefBeforeBlock = null;
+    }
+  }
+  // === END HYPERNOVA DISABLE CHART-CLICK LIMIT ORDER SWITCH ===
+
   function getHypernovaVisualsConfig() {
     const defaults = {
       enabled: true,
@@ -10176,6 +10417,321 @@
       priceAlertRearmSeconds: Number.isFinite(rearmSeconds) ? Math.max(0, Math.min(3600, Math.round(rearmSeconds))) : defaults.priceAlertRearmSeconds
     };
   }
+
+  // === ORDER-TICKET TP & SL PREVIEW LINES & DASHED-OUTLINE PILLS (ALL NETWORKS) ===
+  let liveOrderTicketTpSlPreview = {
+    symbol: '',
+    tpPrice: null,
+    tpDecimals: null,
+    slPrice: null,
+    slDecimals: null,
+    side: null,
+    tpslEnabled: false,
+    updatedAt: 0
+  };
+  let latestHypernovaVisualPillRects = [];
+
+  function getOrderTicketTpSlPreviewConfig() {
+    const defaults = {
+      enabled: true,
+      tpEnabled: true,
+      tpColor: '#22c55e',
+      tpLineStyle: 'dotted',
+      tpLineWidth: 1.5,
+      tpOpacity: 90,
+      tpText: 'Take Profit',
+      tpFontSize: 11,
+      tpShowLabel: true,
+      tpShowPrice: true,
+      tpLabelAlign: 'right',
+      tpBoxDashedOutline: true,
+      slEnabled: true,
+      slColor: '#ef4444',
+      slLineStyle: 'dotted',
+      slLineWidth: 1.5,
+      slOpacity: 90,
+      slText: 'Stop Loss',
+      slFontSize: 11,
+      slShowLabel: true,
+      slShowPrice: true,
+      slLabelAlign: 'right',
+      slBoxDashedOutline: true
+    };
+    const raw = (currentSettings && currentSettings.orderTicketTpSlPreview && typeof currentSettings.orderTicketTpSlPreview === 'object')
+      ? currentSettings.orderTicketTpSlPreview
+      : {};
+    const normColor = (val, fallback) =>
+      (typeof val === 'string' && /^#[0-9a-f]{3,8}$/i.test(val.trim())) ? val.trim() : fallback;
+    const normStyle = (val, fallback) =>
+      ['solid', 'dashed', 'dotted'].includes(val) ? val : fallback;
+    const normAlign = (val, fallback) =>
+      ['left', 'center', 'right'].includes(val) ? val : fallback;
+    const normWidth = (val, fallback) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(1, Math.min(4, Math.round(n * 2) / 2)) : fallback;
+    };
+    const normOpacity = (val, fallback) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(15, Math.min(100, Math.round(n))) : fallback;
+    };
+    const normFont = (val, fallback) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(8, Math.min(22, Math.round(n))) : fallback;
+    };
+    return {
+      enabled: raw.enabled !== false,
+      tpEnabled: raw.tpEnabled !== false,
+      tpColor: normColor(raw.tpColor, defaults.tpColor),
+      tpLineStyle: normStyle(raw.tpLineStyle, defaults.tpLineStyle),
+      tpLineWidth: normWidth(raw.tpLineWidth, defaults.tpLineWidth),
+      tpOpacity: normOpacity(raw.tpOpacity, defaults.tpOpacity),
+      tpText: typeof raw.tpText === 'string' ? raw.tpText.slice(0, 48) : defaults.tpText,
+      tpFontSize: normFont(raw.tpFontSize, defaults.tpFontSize),
+      tpShowLabel: raw.tpShowLabel !== false,
+      tpShowPrice: raw.tpShowPrice !== false,
+      tpLabelAlign: normAlign(raw.tpLabelAlign, defaults.tpLabelAlign),
+      tpBoxDashedOutline: raw.tpBoxDashedOutline !== false,
+      slEnabled: raw.slEnabled !== false,
+      slColor: normColor(raw.slColor, defaults.slColor),
+      slLineStyle: normStyle(raw.slLineStyle, defaults.slLineStyle),
+      slLineWidth: normWidth(raw.slLineWidth, defaults.slLineWidth),
+      slOpacity: normOpacity(raw.slOpacity, defaults.slOpacity),
+      slText: typeof raw.slText === 'string' ? raw.slText.slice(0, 48) : defaults.slText,
+      slFontSize: normFont(raw.slFontSize, defaults.slFontSize),
+      slShowLabel: raw.slShowLabel !== false,
+      slShowPrice: raw.slShowPrice !== false,
+      slLabelAlign: normAlign(raw.slLabelAlign, defaults.slLabelAlign),
+      slBoxDashedOutline: raw.slBoxDashedOutline !== false
+    };
+  }
+
+  function hasActiveOrderTicketTpSlPreview(symbolKey = null) {
+    const cfg = getOrderTicketTpSlPreviewConfig();
+    if (!cfg.enabled) return false;
+    const snap = liveOrderTicketTpSlPreview;
+    if (!snap) return false;
+    const hasTp = cfg.tpEnabled && Number.isFinite(snap.tpPrice) && snap.tpPrice > 0;
+    const hasSl = cfg.slEnabled && Number.isFinite(snap.slPrice) && snap.slPrice > 0;
+    if (!hasTp && !hasSl) return false;
+    if (symbolKey && snap.symbol) {
+      const a = typeof normalizeHypernovaMainSymbol === 'function' ? normalizeHypernovaMainSymbol(symbolKey) : String(symbolKey).trim().toUpperCase();
+      const b = typeof normalizeHypernovaMainSymbol === 'function' ? normalizeHypernovaMainSymbol(snap.symbol) : String(snap.symbol).trim().toUpperCase();
+      if (a && b && a !== b) return false;
+    }
+    return true;
+  }
+
+  function orderTicketHexToTintedPillBg(hex, alpha = 0.94) {
+    const fallback = `rgba(11, 17, 32, ${alpha})`;
+    if (typeof hex !== 'string') return fallback;
+    const m = hex.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (!m) return fallback;
+    let h = m[1];
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    const dr = Math.round(7 + r * 0.13);
+    const dg = Math.round(9 + g * 0.13);
+    const db = Math.round(14 + b * 0.13);
+    return `rgba(${dr}, ${dg}, ${db}, ${alpha})`;
+  }
+
+  function renderOrderTicketTpSlPreviewLines(ctx, symbolKey, priceToY, cssWidth, cssHeight, occupiedPillRects = []) {
+    if (!ctx || typeof priceToY !== 'function' || !hasActiveOrderTicketTpSlPreview(symbolKey)) return [];
+    const cfg = getOrderTicketTpSlPreviewConfig();
+    const snap = liveOrderTicketTpSlPreview;
+
+    let topWinW = cssWidth;
+    try {
+      if (window.top && Number.isFinite(window.top.innerWidth) && window.top.innerWidth > 0) {
+        topWinW = window.top.innerWidth;
+      }
+    } catch (e) {}
+    const isCoarseChart = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const isCompactMobileChart = Boolean(cssWidth <= 560 || (topWinW <= 900 && cssWidth <= 700) || (isCoarseChart && cssWidth <= 640));
+    const isUltraNarrowChart = Boolean(cssWidth <= 440 || topWinW <= 480);
+
+    const occupied = Array.isArray(occupiedPillRects) ? occupiedPillRects.filter(Boolean).slice() : [];
+    const renderedRects = [];
+
+    const items = [];
+    if (cfg.tpEnabled && Number.isFinite(snap.tpPrice) && snap.tpPrice > 0) {
+      items.push({
+        kind: 'tp',
+        price: snap.tpPrice,
+        decimals: snap.tpDecimals,
+        color: cfg.tpColor,
+        lineStyle: cfg.tpLineStyle,
+        lineWidth: cfg.tpLineWidth,
+        opacity: cfg.tpOpacity,
+        baseText: (cfg.tpText || '').trim(),
+        compactDefaultPrefix: 'TP',
+        defaultTextRe: /^take\s*profit$/i,
+        fontSize: cfg.tpFontSize,
+        showLabel: cfg.tpShowLabel,
+        showPrice: cfg.tpShowPrice,
+        labelAlign: cfg.tpLabelAlign,
+        boxDashedOutline: cfg.tpBoxDashedOutline
+      });
+    }
+    if (cfg.slEnabled && Number.isFinite(snap.slPrice) && snap.slPrice > 0) {
+      items.push({
+        kind: 'sl',
+        price: snap.slPrice,
+        decimals: snap.slDecimals,
+        color: cfg.slColor,
+        lineStyle: cfg.slLineStyle,
+        lineWidth: cfg.slLineWidth,
+        opacity: cfg.slOpacity,
+        baseText: (cfg.slText || '').trim(),
+        compactDefaultPrefix: 'SL',
+        defaultTextRe: /^stop\s*loss$/i,
+        fontSize: cfg.slFontSize,
+        showLabel: cfg.slShowLabel,
+        showPrice: cfg.slShowPrice,
+        labelAlign: cfg.slLabelAlign,
+        boxDashedOutline: cfg.slBoxDashedOutline
+      });
+    }
+
+    const fmtDisplay = (p, dec) => {
+      if (Number.isInteger(dec) && dec >= 0 && dec <= 8) return `$${p.toFixed(dec)}`;
+      if (typeof formatHypernovaDisplayPrice === 'function') return `$${formatHypernovaDisplayPrice(p)}`;
+      return `$${p.toFixed(p >= 100 ? 2 : 4)}`;
+    };
+
+    for (const item of items) {
+      const y = priceToY(item.price);
+      if (y === null || !Number.isFinite(y)) continue;
+
+      const isOnScreen = (y >= -4 && y <= cssHeight + 4);
+      if (isOnScreen) {
+        const clampedY = Math.max(2, Math.min(cssHeight - 2, y));
+        ctx.save();
+        ctx.strokeStyle = typeof hypernovaHexToRgba === 'function'
+          ? hypernovaHexToRgba(item.color, item.opacity)
+          : item.color;
+        ctx.lineWidth = Math.max(1, Math.min(4, Number(item.lineWidth) || 1.5));
+        if (item.lineStyle === 'dotted') ctx.setLineDash([2, 4]);
+        else if (item.lineStyle === 'dashed') ctx.setLineDash([7, 5]);
+        else ctx.setLineDash([]);
+        ctx.shadowColor = typeof hypernovaHexToRgba === 'function'
+          ? hypernovaHexToRgba(item.color, Math.min(60, item.opacity))
+          : item.color;
+        ctx.shadowBlur = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, clampedY);
+        ctx.lineTo(cssWidth, clampedY);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (!item.showLabel) continue;
+
+      const priceFormatted = fmtDisplay(item.price, item.decimals);
+      const effectiveBase = (isUltraNarrowChart && item.defaultTextRe.test(item.baseText) && item.showPrice)
+        ? item.compactDefaultPrefix
+        : item.baseText;
+      const labelBase = effectiveBase
+        ? (item.showPrice ? `${effectiveBase} · ${priceFormatted}` : effectiveBase)
+        : (item.showPrice ? priceFormatted : '');
+      if (!labelBase) continue;
+
+      const isAbove = y < -4;
+      const isBelow = y > cssHeight + 4;
+      const labelStr = isAbove
+        ? (isUltraNarrowChart ? `▲ ${labelBase}` : `▲ Above chart · ${labelBase}`)
+        : (isBelow ? (isUltraNarrowChart ? `▼ ${labelBase}` : `▼ Below chart · ${labelBase}`) : labelBase);
+
+      const fontSize = Math.max(8, Math.min(22, Number(item.fontSize) || 11));
+      const dotRadius = isCompactMobileChart ? 2 : Math.max(2.5, Math.min(5, fontSize * 0.27));
+      const dotSpace = Math.round(dotRadius * 2 + (isCompactMobileChart ? 4 : 6));
+      const padX = isCompactMobileChart ? 5 : Math.max(6, Math.round(fontSize * 0.72));
+      const pillH = Math.round(fontSize + (isCompactMobileChart ? 6 : 9));
+
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.96;
+      ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+      const textW = ctx.measureText(labelStr).width;
+      const pillW = textW + dotSpace + padX * 2;
+      const edgeMargin = isCompactMobileChart ? 6 : 10;
+
+      let pillX = cssWidth - pillW - edgeMargin;
+      if (item.labelAlign === 'left') pillX = edgeMargin;
+      else if (item.labelAlign === 'center') pillX = Math.round((cssWidth - pillW) / 2);
+      pillX = Math.max(4, Math.min(cssWidth - pillW - 4, pillX));
+
+      let pillY;
+      if (isAbove) {
+        pillY = 8;
+      } else if (isBelow) {
+        pillY = Math.max(4, cssHeight - pillH - 8);
+      } else {
+        pillY = Math.max(4, Math.min(cssHeight - pillH - 4, y - pillH / 2));
+      }
+
+      // Smart anti-overlap nudge against Current Price, Breach, and sibling TP/SL pills
+      for (let pass = 0; pass < occupied.length + 1; pass++) {
+        let collided = null;
+        for (const rect of occupied) {
+          const overlapX = pillX < (rect.x + rect.w + 4) && (pillX + pillW + 4) > rect.x;
+          const overlapY = pillY < (rect.y + rect.h + 3) && (pillY + pillH + 3) > rect.y;
+          if (overlapX && overlapY) {
+            collided = rect;
+            break;
+          }
+        }
+        if (!collided) break;
+        const preferBelow = y >= (collided.y + collided.h / 2);
+        const primaryY = preferBelow ? collided.y + collided.h + 4 : collided.y - pillH - 4;
+        const altY = preferBelow ? collided.y - pillH - 4 : collided.y + collided.h + 4;
+        if (primaryY >= 4 && primaryY + pillH <= cssHeight - 4) {
+          pillY = primaryY;
+        } else if (altY >= 4 && altY + pillH <= cssHeight - 4) {
+          pillY = altY;
+        } else {
+          pillY = Math.max(4, Math.min(cssHeight - pillH - 4, primaryY));
+          break;
+        }
+      }
+
+      const finalRect = { kind: item.kind, x: pillX, y: pillY, w: pillW, h: pillH, price: item.price };
+      occupied.push(finalRect);
+      renderedRects.push(finalRect);
+
+      // Pill body + dashed outline (matching Current Price pill aesthetic with dashed outline)
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, Math.max(4, Math.round(pillH * 0.28)));
+      ctx.fillStyle = orderTicketHexToTintedPillBg(item.color, 0.94);
+      ctx.fill();
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = isCompactMobileChart ? 1.1 : 1.45;
+      if (item.boxDashedOutline !== false) {
+        ctx.setLineDash([4, 3]);
+      } else {
+        ctx.setLineDash([]);
+      }
+      ctx.stroke();
+
+      // Glowing indicator dot (solid fill, no dash)
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(pillX + padX + dotRadius, pillY + pillH / 2, dotRadius, 0, Math.PI * 2);
+      ctx.fillStyle = item.color;
+      ctx.fill();
+
+      // Crisp label text
+      ctx.fillStyle = '#f8fafc';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labelStr, pillX + padX + dotSpace, pillY + pillH / 2 + 0.5);
+      ctx.restore();
+    }
+
+    return renderedRects;
+  }
+  // === END ORDER-TICKET TP & SL PREVIEW LINES & DASHED-OUTLINE PILLS ===
 
   function evaluateChartPriceAlertTrigger(alert, runtime, prevPrice, livePrice, tickSize, cfg, nowMs = Date.now()) {
     const rt = runtime && typeof runtime === 'object' ? { ...runtime } : {
@@ -13581,6 +14137,7 @@
     const mobileFontMax = 24;
 
     let curPillRect = null;
+    latestHypernovaVisualPillRects = [];
     if (hnCfg.currentPriceLineEnabled && hnCfg.currentPriceShowLabel && liveCurY !== null && Number.isFinite(liveCurY) && liveCurY >= -4 && liveCurY <= cssHeight + 4) {
       const clampedY = Math.max(2, Math.min(cssHeight - 2, liveCurY));
       const baseText = (hnCfg.currentPriceText || '').trim();
@@ -13610,6 +14167,7 @@
         pillX = Math.max(4, Math.min(cssWidth - pillW - 4, pillX));
         const pillY = Math.max(4, Math.min(cssHeight - pillH - 4, clampedY - pillH / 2));
         curPillRect = { x: pillX, y: pillY, w: pillW, h: pillH };
+        latestHypernovaVisualPillRects.push(curPillRect);
 
         ctx.beginPath();
         ctx.roundRect(pillX, pillY, pillW, pillH, Math.max(4, Math.round(pillH * 0.28)));
@@ -13739,6 +14297,8 @@
             }
           }
 
+          latestHypernovaVisualPillRects.push({ x: pillX, y: pillY, w: pillW, h: pillH });
+
           ctx.beginPath();
           ctx.roundRect(pillX, pillY, pillW, pillH, Math.max(4, Math.round(pillH * 0.28)));
           ctx.fillStyle = 'rgba(28, 10, 16, 0.94)';
@@ -13850,6 +14410,8 @@
               }
             }
           }
+
+          latestHypernovaVisualPillRects.push({ x: pillX, y: pillY, w: pillW, h: pillH });
 
           ctx.beginPath();
           ctx.roundRect(pillX, pillY, pillW, pillH, Math.max(4, Math.round(pillH * 0.28)));
@@ -21973,6 +22535,7 @@
     const marketStructureEnabled = Boolean(marketStructureConfig && marketStructureConfig.enabled);
     const accountsRiskEnabled = Boolean(accountsRiskConfig && accountsRiskConfig.enabled);
     const hypernovaVisualsEnabled = isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled;
+    const orderTicketTpSlPreviewActive = hasActiveOrderTicketTpSlPreview();
     const autoTrailEnabled = isAutoTrailActiveMainWorldHost();
     const spikeGuardEnabled = isSpikeGuardActiveMainWorldHost();
     const floorGuardEnabled = Boolean(
@@ -22029,7 +22592,7 @@
       syncCortexManualBuyButton(false, '', null);
     };
 
-    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled) {
+    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !orderTicketTpSlPreviewActive && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled) {
       clearAllChartOverlays();
       return;
     }
@@ -22312,7 +22875,7 @@
     const hasCanvasFvgs = autoFvgEnabled && !fvgConfig.syncNativeDrawings && cachedComputedAutoFvgs.length > 0;
     const hasCanvasOrderBlocks = orderBlocksEnabled && (cachedComputedOrderBlocks.length > 0 || cachedComputedMtfOrderBlocks.length > 0);
     const hasCanvasMarketStructure = marketStructureEnabled && cachedComputedMarketStructure.length > 0;
-    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !autoTrailEnabled && !spikeGuardEnabled) {
+    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !orderTicketTpSlPreviewActive && !autoTrailEnabled && !spikeGuardEnabled) {
       lastRenderedCandleOhlcHitBoxes = [];
       clearIctPriceScaleBadges();
       removeHypernovaOverlayWidgets();
@@ -23437,6 +24000,18 @@
         removeSpikeGuardPill();
         postSpikeGuardStatusToTop({ active: false });
       }
+      latestHypernovaVisualPillRects = [];
+    }
+
+    if (orderTicketTpSlPreviewActive) {
+      renderOrderTicketTpSlPreviewLines(
+        ctx,
+        symbolKey,
+        priceToY,
+        cssWidth,
+        cssHeight,
+        hypernovaVisualsEnabled ? latestHypernovaVisualPillRects : []
+      );
     }
 
     ctx.restore();
@@ -25719,6 +26294,7 @@
         (currentSettings.orderBlocks && currentSettings.orderBlocks.enabled) ||
         (currentSettings.marketStructure && currentSettings.marketStructure.enabled) ||
         (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
+        hasActiveOrderTicketTpSlPreview() ||
         isAutoTrailActiveMainWorldHost() ||
         isSpikeGuardActiveMainWorldHost() ||
         (typeof isAutoTrailSupportedMainWorldHost === 'function' && isAutoTrailSupportedMainWorldHost() && (!currentSettings.floorGuard || currentSettings.floorGuard.enabled !== false)))

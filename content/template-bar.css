@@ -4857,6 +4857,17 @@ body.vest-cortex-top-bar-active {
   --pf-accent-soft: rgba(239, 68, 68, 0.14);
 }
 
+.vest-pf-subcard.is-red.is-dashed-accent {
+  border-left-style: dashed;
+}
+
+.vest-pf-subcard.is-green {
+  --pf-accent: #22c55e;
+  --pf-accent-soft: rgba(34, 197, 94, 0.14);
+  border-style: solid;
+  border-left-style: dashed;
+}
+
 .vest-pf-subcard.is-blue {
   --pf-accent: #3b82f6;
   --pf-accent-soft: rgba(59, 130, 246, 0.14);

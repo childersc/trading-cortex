@@ -1,6 +1,25 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.191`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.192`) are documented in this file.
+
+---
+
+## [v1.1.192] — 2026-12-03
+
+### 🛑 Hypernova Disable Chart-Click Limit Order Switch + 🎯 All-Networks Order-Ticket TP & SL Preview Pills
+- **Hypernova — Disable Chart-Click Limit Order Switch (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Investigated Hypernova's live trade bundle (`hn_trade.js` / `hn_app.js`) and identified the exact chart-click → Limit order pipeline (`xx({ isEnabled: () => $e.getState().preferences.chartClickSetsPrice && ... })` emitting `price:selected` `{ source: 'chart' }`).
+  - Added a dedicated toggle **Disable Chart-Click Limit Order Switch** (`disableChartClickLimitSwitch`, default `OFF`) under **Perp Firm Settings → Hypernova → Workspace → Panels & Bars**.
+  - Implemented dual-layer Main-World suppression so Order Book clicks & manual Limit tab keep working normally while chart clicks stop flipping Order Entry to Limit orders:
+    1. **Layer 1**: Sets Hypernova's native `$e` Zustand store preference `chartClickSetsPrice = false` (remembering and cleanly restoring your prior preference if toggled back OFF).
+    2. **Layer 2**: Listens on chart `pointerup`/`mouseup` (across TradingView chart iframes via `VEST_HN_CHART_MOUSEUP_SUPPRESS`) and invokes `xx.notifyOverlayAction()` to cancel any pending chart-click `price:selected` emission even if preferences re-hydrate.
+- **All-Networks Order-Ticket TP & SL Preview Lines & Dashed-Outline Pills (`content/content-isolated.js`, `content/content-main.js`, `content/template-bar.css`)**:
+  - Added global **Order-Ticket TP & SL Preview Pills (All Networks)** (`orderTicketTpSlPreview`) that works across **Hypernova**, **Vest Markets**, **My Funded Perpetuals**, **Kalshi Pro**, and **custom venues** on both desktop & mobile — printing a Current-Price-style pill and horizontal preview line on the chart anytime Take Profit or Stop Loss is filled in the order ticket!
+  - Defaults to **dotted lines** (`[2, 4]`) with **dashed pill outlines** (`[4, 3]`), **green** (`#22c55e`) for Take Profit and **red** (`#ef4444`) for Stop Loss, with smart off-screen clamping (`▲ Above chart` / `▼ Below chart`) and automatic anti-overlap nudging against the Current Price pill, Breach pills, and each other.
+  - Added full customization under **Perp Firm Settings → `📈 Chart & Lines`** on **every firm** (including **Vest Markets** & custom firms): independent **Color** pickers, **Line Size / Thickness** (`1px–4px`), **Line Style** (**Solid**, **Dashed**, **Dotted**), **Opacity**, **Label Text**, **Font Size**, **Position** (`left`/`center`/`right`), **Show Pill**, **Include Price**, and **Dashed Outline Around Pill** toggles for both Take Profit and Stop Loss.
+  - Built a universal cross-venue order-ticket scraper handling Hypernova direct price inputs (`tpsl-tp-price-input`/`tpsl-sl-price-input`) AND compact inline `%` stepper rows (`TP | - _ % + | --` — reading right-hand rendered prices or computing ROE% trigger prices from leverage + entry price when `Amount` is `0`), Vest Markets (`tpsl-toggle`, `At Price`, `In %`, `In $`, `tpsl-est-*`), My Funded Perps (`#take-profit-price`/`#stop-loss-price`), Kalshi Pro (`#perps-tpsl-tp-price`/`#perps-tpsl-sl-price`), and generic labeled inputs — clearing immediately when emptied or unchecked.
+- **Tests (`tests/ticket-tpsl-and-hn-chart-click.test.js`)**:
+  - Added full VM + structural coverage for Hypernova's dual-layer chart-click blocker, TP/SL config normalization, all-network Settings UI rendering, multi-venue DOM scraping (Hypernova price/inline-%/calc, Vest price/%, MFP, Kalshi), and Main-World canvas rendering (dotted/dashed/solid dashes, dashed pill outlines, custom colors/widths, off-screen clamping & anti-overlap).
 
 ---
 

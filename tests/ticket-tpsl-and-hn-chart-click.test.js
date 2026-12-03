@@ -1,0 +1,677 @@
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+console.log('Running Hypernova Chart-Click Limit Disable & All-Networks Order-Ticket TP/SL Preview Tests...');
+
+const isolatedSrc = fs.readFileSync(path.join(__dirname, '../content/content-isolated.js'), 'utf8');
+const mainSrc = fs.readFileSync(path.join(__dirname, '../content/content-main.js'), 'utf8');
+const cssSrc = fs.readFileSync(path.join(__dirname, '../content/template-bar.css'), 'utf8');
+
+function extractBlock(src, startMarker, endMarker) {
+  const s = src.indexOf(startMarker);
+  assert(s !== -1, `Start marker not found: ${startMarker}`);
+  const e = src.indexOf(endMarker, s);
+  assert(e !== -1, `End marker not found: ${endMarker}`);
+  return src.slice(s, e);
+}
+
+// ============================================================================
+// PART 1: Feature 1 — Hypernova Disable Chart-Click Limit Order Switch
+// ============================================================================
+{
+  // 1a. Structural checks in content-isolated.js & content-main.js
+  assert.strictEqual(isolatedSrc.includes('disableChartClickLimitSwitch: false'), true, 'Hypernova default must include disableChartClickLimitSwitch: false');
+  assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-disable-chart-click-limit"'), true, 'Hypernova Workspace UI must render disable chart-click toggle');
+  assert.strictEqual(isolatedSrc.includes("'vest-pf-hn-disable-chart-click-limit'"), true, 'Toggle must be in WORKSPACE_TOGGLE_IDS for instant live apply');
+  assert.strictEqual(isolatedSrc.includes("el.id === 'vest-pf-hn-disable-chart-click-limit'"), true, 'Toggle must trigger Main-World sync immediately');
+  assert.strictEqual(mainSrc.includes("case 'VEST_HN_CHART_MOUSEUP_SUPPRESS':"), true, 'Main world must handle VEST_HN_CHART_MOUSEUP_SUPPRESS');
+  assert.strictEqual(mainSrc.includes('syncHypernovaChartClickLimitBlock();'), true, 'VEST_TV_CONFIG_UPDATE must sync Hypernova chart-click block');
+
+  // 1b. Real VM execution of Feature 1 dual-layer Main-World blocker
+  const hnBlockSrc = extractBlock(
+    mainSrc,
+    '// === HYPERNOVA DISABLE CHART-CLICK LIMIT ORDER SWITCH ===',
+    '// === END HYPERNOVA DISABLE CHART-CLICK LIMIT ORDER SWITCH ==='
+  );
+
+  // Build mock React Fiber tree containing BOTH Hypernova's $e Zustand store AND xx() controller
+  let prefState = { chartClickSetsPrice: true, otherPref: 42 };
+  const setPreferenceCalls = [];
+  const mockZustandStore = {
+    getState: () => ({
+      preferences: { ...prefState },
+      setPreference: (k, v) => {
+        setPreferenceCalls.push({ k, v });
+        prefState[k] = v;
+      },
+      setSkip: () => {}
+    }),
+    setState: (updater) => {
+      const next = typeof updater === 'function' ? updater({ preferences: { ...prefState } }) : updater;
+      if (next && next.preferences) prefState = { ...prefState, ...next.preferences };
+    }
+  };
+  let overlayNotifyCount = 0;
+  const mockChartClickController = {
+    onMouseDown: () => {},
+    onMouseUp: () => {},
+    onCrossHairMoved: () => {},
+    notifyOverlayAction: () => { overlayNotifyCount++; }
+  };
+
+  const mockFiberRoot = {
+    memoizedState: {
+      memoizedState: [() => {}, [mockZustandStore]],
+      next: {
+        memoizedState: { current: mockChartClickController },
+        next: null
+      }
+    },
+    child: null,
+    sibling: null
+  };
+
+  const mockEl = { __reactFiber$abc: mockFiberRoot };
+  let activeHost = 'hypernova';
+  const ctx = {
+    window: { top: null, location: { hostname: 'app.hypernova.xyz' }, addEventListener: () => {} },
+    document: {
+      body: mockEl,
+      getElementById: () => null,
+      querySelectorAll: () => [mockEl]
+    },
+    getReactFiberFromElement: (el) => (el && el.__reactFiber$abc) || null,
+    currentSettings: {
+      perpFirms: [{ id: 'hypernova', enabled: true, disableChartClickLimitSwitch: false }]
+    },
+    getChartVisualsMainWorldFirmId: () => activeHost,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    Set,
+    WeakSet
+  };
+  ctx.window.top = ctx.window;
+
+  vm.runInNewContext(
+    `${hnBlockSrc}
+     this.isHypernovaChartClickLimitDisabled = isHypernovaChartClickLimitDisabled;
+     this.syncHypernovaChartClickLimitBlock = syncHypernovaChartClickLimitBlock;
+     this.suppressHypernovaChartClickNow = suppressHypernovaChartClickNow;`,
+    ctx
+  );
+
+  // Initially OFF -> should not touch chartClickSetsPrice or call notifyOverlayAction
+  assert.strictEqual(ctx.isHypernovaChartClickLimitDisabled(), false);
+  ctx.syncHypernovaChartClickLimitBlock();
+  assert.strictEqual(prefState.chartClickSetsPrice, true, 'OFF state must preserve chartClickSetsPrice=true');
+  ctx.suppressHypernovaChartClickNow();
+  assert.strictEqual(overlayNotifyCount, 0, 'OFF state must not suppress chart clicks');
+
+  // Toggle ON -> Layer 1 sets chartClickSetsPrice=false, Layer 2 invokes notifyOverlayAction()
+  ctx.currentSettings.perpFirms[0].disableChartClickLimitSwitch = true;
+  assert.strictEqual(ctx.isHypernovaChartClickLimitDisabled(), true);
+  ctx.syncHypernovaChartClickLimitBlock();
+  assert.strictEqual(prefState.chartClickSetsPrice, false, 'ON state must disable Hypernova chartClickSetsPrice preference');
+  const countBeforeMouseUp = overlayNotifyCount;
+  ctx.suppressHypernovaChartClickNow();
+  assert.strictEqual(overlayNotifyCount, countBeforeMouseUp + 1, 'ON state must call xx.notifyOverlayAction() on chart mouseup suppress');
+
+  // Toggle back OFF -> Layer 1 cleanly restores user preference to true
+  ctx.currentSettings.perpFirms[0].disableChartClickLimitSwitch = false;
+  ctx.syncHypernovaChartClickLimitBlock();
+  assert.strictEqual(prefState.chartClickSetsPrice, true, 'Turning toggle OFF must restore prior chartClickSetsPrice=true');
+
+  // Non-Hypernova host -> strictly inactive
+  ctx.currentSettings.perpFirms[0].disableChartClickLimitSwitch = true;
+  activeHost = null;
+  assert.strictEqual(ctx.isHypernovaChartClickLimitDisabled(), false, 'Non-Hypernova host must never activate Hypernova chart-click blocker');
+
+  console.log('✓ Hypernova Disable Chart-Click Limit Order Switch (Settings UI + Layer 1 Zustand + Layer 2 notifyOverlayAction) verified');
+}
+
+// ============================================================================
+// PART 2: Feature 2 — Order-Ticket TP & SL Preview Config & Settings UI (All Networks)
+// ============================================================================
+{
+  // 2a. Config normalization in content-isolated.js
+  const cfgBlock = extractBlock(
+    isolatedSrc,
+    'const DEFAULT_ORDER_TICKET_TPSL_PREVIEW =',
+    'const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS ='
+  );
+  const cfgCtx = {};
+  vm.runInNewContext(
+    `${cfgBlock}
+     this.DEFAULT_ORDER_TICKET_TPSL_PREVIEW = DEFAULT_ORDER_TICKET_TPSL_PREVIEW;
+     this.normalizeOrderTicketTpSlPreviewConfig = normalizeOrderTicketTpSlPreviewConfig;`,
+    cfgCtx
+  );
+
+  const defCfg = cfgCtx.normalizeOrderTicketTpSlPreviewConfig(null);
+  assert.strictEqual(defCfg.enabled, true);
+  assert.strictEqual(defCfg.tpEnabled, true);
+  assert.strictEqual(defCfg.tpColor, '#22c55e', 'Default TP color must be green (#22c55e)');
+  assert.strictEqual(defCfg.tpLineStyle, 'dotted', 'Default TP line style must be dotted');
+  assert.strictEqual(defCfg.tpLineWidth, 1.5);
+  assert.strictEqual(defCfg.tpBoxDashedOutline, true, 'Default TP pill must have dashed outline');
+  assert.strictEqual(defCfg.slEnabled, true);
+  assert.strictEqual(defCfg.slColor, '#ef4444', 'Default SL color must be red (#ef4444)');
+  assert.strictEqual(defCfg.slLineStyle, 'dotted', 'Default SL line style must be dotted');
+  assert.strictEqual(defCfg.slLineWidth, 1.5);
+  assert.strictEqual(defCfg.slBoxDashedOutline, true, 'Default SL pill must have dashed outline');
+
+  const customCfg = cfgCtx.normalizeOrderTicketTpSlPreviewConfig({
+    tpColor: '#10b981',
+    tpLineStyle: 'solid',
+    tpLineWidth: 3.4,
+    tpOpacity: 120,
+    tpBoxDashedOutline: false,
+    slColor: 'not-a-color',
+    slLineStyle: 'dashed',
+    slLineWidth: 0.2,
+    slFontSize: 30,
+    slLabelAlign: 'left'
+  });
+  assert.strictEqual(customCfg.tpColor, '#10b981');
+  assert.strictEqual(customCfg.tpLineStyle, 'solid');
+  assert.strictEqual(customCfg.tpLineWidth, 3.5, 'Line width should round to nearest 0.5px');
+  assert.strictEqual(customCfg.tpOpacity, 100, 'Opacity should clamp at 100');
+  assert.strictEqual(customCfg.tpBoxDashedOutline, false);
+  assert.strictEqual(customCfg.slColor, '#ef4444', 'Invalid hex must fall back to default red');
+  assert.strictEqual(customCfg.slLineStyle, 'dashed');
+  assert.strictEqual(customCfg.slLineWidth, 1, 'Line width should clamp minimum at 1px');
+  assert.strictEqual(customCfg.slFontSize, 22, 'Font size should clamp maximum at 22px');
+  assert.strictEqual(customCfg.slLabelAlign, 'left');
+
+  // 2b. Verify Settings UI renders Order-Ticket TP & SL Preview card on ALL firms (including Vest Markets!)
+  assert.strictEqual(cssSrc.includes('.vest-pf-subcard.is-green'), true, 'CSS must style green Take Profit subcard');
+  assert.strictEqual(cssSrc.includes('.vest-pf-subcard.is-red.is-dashed-accent'), true, 'CSS must style dashed red Stop Loss subcard');
+
+  const renderStart = isolatedSrc.indexOf('function renderPerpFirmsHtml() {');
+  const renderEnd = isolatedSrc.indexOf('function renderRightPaneContent() {', renderStart);
+  const renderBlock = isolatedSrc.slice(renderStart, renderEnd);
+  const firmsFixture = [
+    { id: 'vestmarkets', name: 'Vest Markets', url: 'https://next.vestmarkets.com/trade', matchPatterns: ['next.vestmarkets.com'], enabled: true, accountTier: 'Live DEX' },
+    { id: 'hypernova', name: 'Hypernova', url: 'https://app.hypernova.xyz/trade', matchPatterns: ['app.hypernova.xyz'], enabled: true, accountTier: 'Prop Perps' },
+    { id: 'myfundedperpetuals', name: 'My Funded Perpetuals', url: 'https://myfundedperpetuals.com/trade/', matchPatterns: ['myfundedperpetuals.com'], enabled: true, accountTier: 'Evaluation' },
+    { id: 'kalshipro', name: 'Kalshi Pro', url: 'https://pro.kalshi.com', matchPatterns: ['pro.kalshi.com'], enabled: true, accountTier: 'Perpetuals' }
+  ];
+  const renderSandbox = {
+    Set, Array, Number, String, Boolean,
+    CHART_VISUALS_SUPPORTED_FIRM_IDS: ['hypernova', 'myfundedperpetuals', 'kalshipro'],
+    WORKSPACE_PANELS_SUPPORTED_FIRM_IDS: ['hypernova', 'myfundedperpetuals', 'vestmarkets'],
+    draftSettings: { perpFirms: firmsFixture, orderTicketTpSlPreview: defCfg },
+    settings: { chartPriceAlerts: [] },
+    currentInstrument: 'NVDA',
+    selectedFirmId: 'vestmarkets',
+    selectedFirmSubTab: 'chart',
+    expandedFirmSubcards: new Set(['vestmarkets:ticket-tp', 'vestmarkets:ticket-sl']),
+    normalizePerpFirmsConfig: (list) => list || firmsFixture,
+    normalizeOrderTicketTpSlPreviewConfig: cfgCtx.normalizeOrderTicketTpSlPreviewConfig,
+    getActivePerpFirm: () => firmsFixture[0],
+    getPropFirmLogoSvg: () => '<svg></svg>',
+    normalizeHypernovaVisualsConfig: () => ({
+      enabled: true, positionOverlayEnabled: true, tpSlBoxesEnabled: true, reverseButtonEnabled: true,
+      tradeBoxesFontSize: 11, mobileTradeBoxesFontSize: 12, tradeLineStyle: 'solid', tradeLineWidth: 1.5,
+      currentPriceLineEnabled: true, currentPriceColor: '#38bdf8', currentPriceStyle: 'dashed', currentPriceWidth: 1.5, currentPriceOpacity: 85, currentPriceText: 'Current Price', currentPriceFontSize: 11, currentPriceShowLabel: true, currentPriceShowPrice: true, currentPriceLabelAlign: 'right',
+      breachPriceLineEnabled: true, breachPriceColor: '#ef4444', breachPriceStyle: 'dashed', breachPriceWidth: 1.5, breachPriceOpacity: 90, breachPriceText: 'Breach Price', breachPriceFontSize: 11, breachPriceShowLabel: true, breachPriceShowPrice: true, breachPriceLabelAlign: 'right',
+      breachTradeLineEnabled: true, breachTradeColor: '#3b82f6', breachTradeStyle: 'dashed', breachTradeWidth: 1.5, breachTradeOpacity: 90, breachTradeText: 'Breach Trade', breachTradeFontSize: 11, breachTradeShowLabel: true, breachTradeShowPrice: true, breachTradeBoxDashedOutline: true,
+      tradeAlertsEnabled: true, stopOutAlertEnabled: true, profitTargetAlertEnabled: true, tradeAlertVoiceEnabled: true, tradeAlertChimeEnabled: true, stopOutAlertTemplate: '', profitTargetAlertTemplate: '',
+      priceAlertsEnabled: true, priceAlertVoiceEnabled: true, priceAlertChimeEnabled: true, priceAlertTemplate: '', priceAlertApproachTicks: 3, priceAlertRearmSeconds: 0, priceAlertColor: '#f59e0b', priceAlertLineStyle: 'dashed'
+    }),
+    normalizeChartPriceAlerts: () => [],
+    normalizeHypernovaBaseSymbol: (s) => String(s || '').toUpperCase(),
+    getGlobalCortexAlertVoiceLabel: () => 'Default',
+    escapeHtml: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  };
+  vm.createContext(renderSandbox);
+  vm.runInContext(renderBlock, renderSandbox);
+
+  for (const firm of firmsFixture) {
+    renderSandbox.selectedFirmId = firm.id;
+    renderSandbox.selectedFirmSubTab = 'chart';
+    const html = renderSandbox.renderPerpFirmsHtml();
+    assert(html.includes('data-pf-subtab="chart"'), `${firm.id} must show Chart & Lines subtab`);
+    assert(html.includes('id="vest-pf-ticket-tpsl-enabled"'), `${firm.id} must show Order-Ticket TP/SL master toggle`);
+    assert(html.includes('id="vest-pf-ticket-tp-color"'), `${firm.id} must show TP color picker`);
+    assert(html.includes('id="vest-pf-ticket-tp-style"'), `${firm.id} must show TP solid/dashed/dotted selector`);
+    assert(html.includes('id="vest-pf-ticket-tp-width"'), `${firm.id} must show TP line thickness slider`);
+    assert(html.includes('id="vest-pf-ticket-tp-box-dashed"'), `${firm.id} must show TP dashed outline toggle`);
+    assert(html.includes('id="vest-pf-ticket-sl-color"'), `${firm.id} must show SL color picker`);
+    assert(html.includes('id="vest-pf-ticket-sl-style"'), `${firm.id} must show SL solid/dashed/dotted selector`);
+    assert(html.includes('id="vest-pf-ticket-sl-width"'), `${firm.id} must show SL line thickness slider`);
+    assert(html.includes('id="vest-pf-ticket-sl-box-dashed"'), `${firm.id} must show SL dashed outline toggle`);
+  }
+  console.log('✓ Order-Ticket TP/SL Preview config normalization & all-network Settings UI (Vest, Hypernova, MFP, Kalshi) verified');
+}
+
+// ============================================================================
+// PART 3: Feature 2 — Cross-Venue DOM Order-Ticket TP & SL Scraper VM Tests
+// ============================================================================
+{
+  const scraperBlock = extractBlock(
+    isolatedSrc,
+    '// === ORDER-TICKET TP & SL PREVIEW SCRAPER (ALL NETWORKS) ===',
+    '// === END ORDER-TICKET TP & SL PREVIEW SCRAPER (ALL NETWORKS) ==='
+  );
+
+  // Tiny DOM builder for realistic multi-venue order tickets
+  function makeEl(tag, opts = {}) {
+    const attrs = { ...(opts.attrs || {}) };
+    if (opts.id) attrs.id = opts.id;
+    if (opts.testId) attrs['data-testid'] = opts.testId;
+    if (opts.className) attrs.class = opts.className;
+    if (opts.ariaLabel) attrs['aria-label'] = opts.ariaLabel;
+    if (opts.placeholder) attrs.placeholder = opts.placeholder;
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: opts.id || '',
+      type: opts.type || (tag === 'input' ? 'text' : ''),
+      name: opts.name || '',
+      value: opts.value !== undefined ? String(opts.value) : '',
+      checked: Boolean(opts.checked),
+      className: opts.className || '',
+      parentElement: null,
+      children: [],
+      _ownText: opts.text || '',
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+      getBoundingClientRect() { return opts.hidden ? { width: 0, height: 0 } : { width: 120, height: 28 }; },
+      get textContent() {
+        return this._ownText + (this.children.length ? ' ' + this.children.map(c => c.textContent).join(' ') : '');
+      },
+      get innerText() { return this.textContent; },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (matchesSimpleSelector(cur, sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const parts = sel.split(',').map(s => s.trim()).filter(Boolean);
+        const walk = (node) => {
+          for (const ch of node.children) {
+            if (parts.some(p => matchesDescendantSelector(ch, p, node))) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] || null;
+      }
+    };
+    if (Array.isArray(opts.children)) {
+      for (const ch of opts.children) {
+        ch.parentElement = el;
+        el.children.push(ch);
+      }
+    }
+    return el;
+  }
+
+  function matchesSimpleSelector(el, sel) {
+    if (!el || !sel) return false;
+    let rest = sel.trim();
+    const tagMatch = rest.match(/^([a-z0-9]+)/i);
+    if (tagMatch) {
+      if (el.tagName !== tagMatch[1].toUpperCase()) return false;
+      rest = rest.slice(tagMatch[0].length);
+    }
+    while (rest.length) {
+      if (rest[0] === '#') {
+        const m = rest.match(/^#([a-z0-9_-]+)/i);
+        if (!m || el.id !== m[1]) return false;
+        rest = rest.slice(m[0].length);
+      } else if (rest[0] === '.') {
+        const m = rest.match(/^\.([a-z0-9_-]+)/i);
+        if (!m || !String(el.className || '').split(/\s+/).includes(m[1])) return false;
+        rest = rest.slice(m[0].length);
+      } else if (rest[0] === '[') {
+        const m = rest.match(/^\[([a-z0-9_-]+)(?:(\^|\$|\*)?="([^"]*)")?\]/i);
+        if (!m) return false;
+        const val = el.getAttribute(m[1]);
+        if (m[3] === undefined) {
+          if (val === null) return false;
+        } else if (m[2] === '^') {
+          if (!val || !val.startsWith(m[3])) return false;
+        } else if (m[2] === '$') {
+          if (!val || !val.endsWith(m[3])) return false;
+        } else if (m[2] === '*') {
+          if (!val || !val.includes(m[3])) return false;
+        } else {
+          if (val !== m[3]) return false;
+        }
+        rest = rest.slice(m[0].length);
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function matchesDescendantSelector(el, sel, root) {
+    const tokens = sel.trim().split(/\s+/);
+    if (!matchesSimpleSelector(el, tokens[tokens.length - 1])) return false;
+    let cur = el.parentElement;
+    for (let i = tokens.length - 2; i >= 0; i--) {
+      let found = false;
+      while (cur && cur !== root.parentElement) {
+        if (matchesSimpleSelector(cur, tokens[i])) { found = true; cur = cur.parentElement; break; }
+        cur = cur.parentElement;
+      }
+      if (!found) return false;
+    }
+    return true;
+  }
+
+  const scraperCtx = {
+    window: { getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) },
+    document: { querySelector: () => null, querySelectorAll: () => [] },
+    isTopWindow: true,
+    isElementInsideCortexMobileUi: () => false,
+    latestChartMarketTelemetry: { symbol: 'NVDA', livePrice: 154.0, updatedAt: Date.now() },
+    getCurrentTopChartSymbolForFlatCheck: () => 'NVDA',
+    normalizeHypernovaBaseSymbol: (s) => String(s || '').replace(/-USD$/i, '').toUpperCase(),
+    normalizeOrderTicketTpSlPreviewConfig: (x) => x || { enabled: true },
+    settings: { orderTicketTpSlPreview: { enabled: true } },
+    postToMainWorlds: () => {},
+    isExtensionValid: () => true,
+    findActiveOrderTicketPanel: () => null
+  };
+
+  vm.runInNewContext(
+    `${scraperBlock}
+     this.scrapeLiveOrderTicketTpSlPreview = scrapeLiveOrderTicketTpSlPreview;
+     this.scrapeOrderTicketTpSlFromContainer = scrapeOrderTicketTpSlFromContainer;
+     this.detectOrderTicketSideAndContext = detectOrderTicketSideAndContext;`,
+    scraperCtx
+  );
+
+  // Case A: Hypernova explicit TP/SL price inputs
+  const hnPricePanel = makeEl('div', {
+    children: [
+      makeEl('button', { text: 'Long', attrs: { 'aria-selected': 'true' } }),
+      makeEl('div', { text: 'TP/SL', children: [makeEl('input', { type: 'checkbox', checked: true })] }),
+      makeEl('input', { testId: 'tpsl-tp-price-input', value: '162.50' }),
+      makeEl('input', { testId: 'tpsl-sl-price-input', value: '148.25' })
+    ]
+  });
+  const resHnPrice = scraperCtx.scrapeLiveOrderTicketTpSlPreview(hnPricePanel);
+  assert.strictEqual(resHnPrice.tpPrice, 162.5);
+  assert.strictEqual(resHnPrice.tpDecimals, 2);
+  assert.strictEqual(resHnPrice.slPrice, 148.25);
+  assert.strictEqual(resHnPrice.slDecimals, 2);
+
+  // Case B: Hypernova compact inline screenshot rows ("TP | - _ % + | $157.08" & "SL | - _ % + | $152.46")
+  const hnInlineRenderedPanel = makeEl('div', {
+    children: [
+      makeEl('span', { text: '4x' }),
+      makeEl('button', { text: 'Long NVDA' }),
+      makeEl('div', { text: 'TP/SL', children: [makeEl('input', { type: 'checkbox', checked: true })] }),
+      makeEl('div', {
+        children: [
+          makeEl('span', { text: 'TP' }),
+          makeEl('button', { text: '-' }),
+          makeEl('div', { children: [makeEl('input', { value: '8' }), makeEl('span', { text: '%' })] }),
+          makeEl('button', { text: '+' }),
+          makeEl('span', { text: '$157.08' })
+        ]
+      }),
+      makeEl('div', {
+        children: [
+          makeEl('span', { text: 'SL' }),
+          makeEl('button', { text: '-' }),
+          makeEl('div', { children: [makeEl('input', { value: '-4' }), makeEl('span', { text: '%' })] }),
+          makeEl('button', { text: '+' }),
+          makeEl('span', { text: '$152.46' })
+        ]
+      })
+    ]
+  });
+  const resHnInlineRendered = scraperCtx.scrapeLiveOrderTicketTpSlPreview(hnInlineRenderedPanel);
+  assert.strictEqual(resHnInlineRendered.tpPrice, 157.08, 'Must read exact rendered right-hand TP price');
+  assert.strictEqual(resHnInlineRendered.slPrice, 152.46, 'Must read exact rendered right-hand SL price');
+
+  // Case C: Hypernova inline screenshot rows while Amount = 0 (right side shows "--", must compute from ROE% / 4x leverage!)
+  const hnInlineCalcPanel = makeEl('div', {
+    children: [
+      makeEl('span', { text: '4x' }),
+      makeEl('button', { text: 'Long NVDA' }),
+      makeEl('div', { text: 'TP/SL', children: [makeEl('input', { type: 'checkbox', checked: true })] }),
+      makeEl('div', {
+        children: [
+          makeEl('span', { text: 'TP' }),
+          makeEl('button', { text: '-' }),
+          makeEl('div', { children: [makeEl('input', { value: '8' }), makeEl('span', { text: '%' })] }),
+          makeEl('button', { text: '+' }),
+          makeEl('span', { text: '--' })
+        ]
+      }),
+      makeEl('div', {
+        children: [
+          makeEl('span', { text: 'SL' }),
+          makeEl('button', { text: '-' }),
+          makeEl('div', { children: [makeEl('input', { value: '-' }), makeEl('span', { text: '%' })] }),
+          makeEl('button', { text: '+' }),
+          makeEl('span', { text: '--' })
+        ]
+      })
+    ]
+  });
+  const resHnInlineCalc = scraperCtx.scrapeLiveOrderTicketTpSlPreview(hnInlineCalcPanel);
+  assert.strictEqual(resHnInlineCalc.tpPrice, 157.08, 'Must compute 154 * (1 + 8%/4) = 157.08 when right side is --');
+  assert.strictEqual(resHnInlineCalc.slPrice, null, 'Empty sign "-" in SL input must NOT create a false SL pill');
+
+  // Case D: Hypernova unchecked TP/SL checkbox clears preview cleanly
+  const hnOffPanel = makeEl('div', {
+    children: [
+      makeEl('div', { text: 'TP/SL', children: [makeEl('input', { type: 'checkbox', checked: false })] })
+    ]
+  });
+  const resHnOff = scraperCtx.scrapeLiveOrderTicketTpSlPreview(hnOffPanel);
+  assert.strictEqual(resHnOff.tpPrice, null);
+  assert.strictEqual(resHnOff.slPrice, null);
+
+  // Case E: Vest Markets (At Price mode + toggled OFF)
+  const vestPricePanel = makeEl('div', {
+    children: [
+      makeEl('button', { testId: 'tpsl-toggle', attrs: { role: 'checkbox', 'aria-checked': 'true', 'data-state': 'checked' } }),
+      makeEl('button', { testId: 'tpsl-unit-price', attrs: { 'data-state': 'active' }, text: 'At Price' }),
+      makeEl('button', { testId: 'tpsl-unit-pct', attrs: { 'data-state': 'inactive' }, text: 'In %' }),
+      makeEl('input', { testId: 'tpsl-input-tp', value: '160.25' }),
+      makeEl('input', { testId: 'tpsl-input-sl', value: '149.75' })
+    ]
+  });
+  const resVestPrice = scraperCtx.scrapeLiveOrderTicketTpSlPreview(vestPricePanel);
+  assert.strictEqual(resVestPrice.tpPrice, 160.25);
+  assert.strictEqual(resVestPrice.slPrice, 149.75);
+
+  // Case F: Vest Markets (In % mode using rendered estimate)
+  const vestPctPanel = makeEl('div', {
+    children: [
+      makeEl('button', { testId: 'tpsl-toggle', attrs: { role: 'checkbox', 'aria-checked': 'true', 'data-state': 'checked' } }),
+      makeEl('button', { testId: 'tpsl-unit-pct', attrs: { 'data-state': 'active' }, text: 'In %' }),
+      makeEl('input', { testId: 'tpsl-input-tp', value: '10' }),
+      makeEl('span', { testId: 'tpsl-est-tp-long', text: 'Long @ $159.50' }),
+      makeEl('input', { testId: 'tpsl-input-sl', value: '5' }),
+      makeEl('span', { testId: 'tpsl-est-sl-long', text: 'Long @ $150.10' })
+    ]
+  });
+  const resVestPct = scraperCtx.scrapeLiveOrderTicketTpSlPreview(vestPctPanel);
+  assert.strictEqual(resVestPct.tpPrice, 159.5);
+  assert.strictEqual(resVestPct.slPrice, 150.1);
+
+  // Case G: My Funded Perpetuals & Kalshi Pro direct price inputs
+  const mfpPanel = makeEl('div', {
+    children: [
+      makeEl('input', { id: 'take-profit-price', value: '165.00' }),
+      makeEl('input', { id: 'stop-loss-price', value: '145.50' })
+    ]
+  });
+  const resMfp = scraperCtx.scrapeLiveOrderTicketTpSlPreview(mfpPanel);
+  assert.strictEqual(resMfp.tpPrice, 165);
+  assert.strictEqual(resMfp.slPrice, 145.5);
+
+  const kalshiPanel = makeEl('div', {
+    children: [
+      makeEl('input', { id: 'perps-tpsl-tp-price', value: '68.400' }),
+      makeEl('input', { id: 'perps-tpsl-sl-price', value: '61.200' })
+    ]
+  });
+  const resKalshi = scraperCtx.scrapeLiveOrderTicketTpSlPreview(kalshiPanel);
+  assert.strictEqual(resKalshi.tpPrice, 68.4);
+  assert.strictEqual(resKalshi.tpDecimals, 3);
+  assert.strictEqual(resKalshi.slPrice, 61.2);
+  assert.strictEqual(resKalshi.slDecimals, 3);
+
+  console.log('✓ Cross-venue order-ticket TP/SL scraping (Hypernova price/inline-%/calc, Vest price/%, MFP, Kalshi) verified');
+}
+
+// ============================================================================
+// PART 4: Feature 2 — Main-World Canvas Renderer (Dotted Line + Dashed Pill + Custom Styling + Anti-Overlap)
+// ============================================================================
+{
+  const previewBlock = extractBlock(
+    mainSrc,
+    '// === ORDER-TICKET TP & SL PREVIEW LINES & DASHED-OUTLINE PILLS (ALL NETWORKS) ===',
+    '// === END ORDER-TICKET TP & SL PREVIEW LINES & DASHED-OUTLINE PILLS ==='
+  );
+
+  // Also check that boot gates include orderTicketTpSlPreviewActive / hasActiveOrderTicketTpSlPreview
+  assert.strictEqual(mainSrc.includes('const orderTicketTpSlPreviewActive = hasActiveOrderTicketTpSlPreview();'), true, 'renderIctSessionIndicators must compute orderTicketTpSlPreviewActive');
+  assert.strictEqual(mainSrc.includes('!orderTicketTpSlPreviewActive'), true, 'Render loop early-exit gates must include !orderTicketTpSlPreviewActive');
+  assert.strictEqual(mainSrc.includes('hasActiveOrderTicketTpSlPreview() ||'), true, 'Boot polling loop must check hasActiveOrderTicketTpSlPreview()');
+  assert.strictEqual(mainSrc.includes('renderOrderTicketTpSlPreviewLines('), true, 'Render loop must invoke renderOrderTicketTpSlPreviewLines for all networks');
+
+  const mainCtx = {
+    window: { top: { innerWidth: 1440 }, matchMedia: () => ({ matches: false }) },
+    currentSettings: {},
+    normalizeHypernovaMainSymbol: (s) => String(s || '').replace(/-USD$/i, '').toUpperCase(),
+    hypernovaHexToRgba: (hex, op) => `${hex}@${op}`,
+    formatHypernovaDisplayPrice: (p) => Number(p).toFixed(2)
+  };
+  vm.runInNewContext(
+    `${previewBlock}
+     this.setLive = (v) => { liveOrderTicketTpSlPreview = v; };
+     this.getOrderTicketTpSlPreviewConfig = getOrderTicketTpSlPreviewConfig;
+     this.hasActiveOrderTicketTpSlPreview = hasActiveOrderTicketTpSlPreview;
+     this.renderOrderTicketTpSlPreviewLines = renderOrderTicketTpSlPreviewLines;`,
+    mainCtx
+  );
+
+  function createMockCanvasCtx() {
+    const ops = [];
+    let curDash = [];
+    const ctx = {
+      strokeStyle: '',
+      fillStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      font: '',
+      textBaseline: 'alphabetic',
+      shadowColor: '',
+      shadowBlur: 0,
+      save() {},
+      restore() {},
+      setLineDash(d) { curDash = Array.from(d || []); },
+      beginPath() { this._pathKind = null; },
+      moveTo(x, y) { this._pathKind = 'line'; this._y = y; },
+      lineTo() {},
+      roundRect(x, y, w, h) { this._pathKind = 'pill'; this._rect = { x, y, w, h }; },
+      arc(x, y, r) { this._pathKind = 'dot'; this._dot = { x, y, r }; },
+      stroke() {
+        ops.push({
+          type: 'stroke',
+          pathKind: this._pathKind,
+          dash: curDash.slice(),
+          strokeStyle: this.strokeStyle,
+          lineWidth: this.lineWidth,
+          y: this._y,
+          rect: this._rect
+        });
+      },
+      fill() {
+        ops.push({ type: 'fill', pathKind: this._pathKind, fillStyle: this.fillStyle });
+      },
+      measureText(str) { return { width: str.length * 6.5 }; },
+      fillText(str, x, y) { ops.push({ type: 'text', text: str, x, y }); },
+      _ops: ops
+    };
+    return ctx;
+  }
+
+  // Price -> Y linear mapper (170 -> y=0, 130 -> y=400; 10px per $1)
+  const priceToY = (p) => (170 - p) * 10;
+
+  // 4a. Default styling: Green TP + Red SL, dotted lines [2, 4], dashed pill outlines [4, 3]
+  mainCtx.setLive({ symbol: 'NVDA', tpPrice: 160, tpDecimals: 2, slPrice: 150, slDecimals: 2, side: 'long', tpslEnabled: true });
+  assert.strictEqual(mainCtx.hasActiveOrderTicketTpSlPreview('NVDA-USD'), true, 'Must activate for matching symbol across any network');
+  assert.strictEqual(mainCtx.hasActiveOrderTicketTpSlPreview('BTC-USD'), false, 'Must ignore mismatched symbol');
+
+  const c1 = createMockCanvasCtx();
+  const rects1 = mainCtx.renderOrderTicketTpSlPreviewLines(c1, 'NVDA-USD', priceToY, 900, 400, []);
+  assert.strictEqual(rects1.length, 2, 'Should render both TP and SL pills');
+
+  const lineStrokes1 = c1._ops.filter(o => o.type === 'stroke' && o.pathKind === 'line');
+  const pillStrokes1 = c1._ops.filter(o => o.type === 'stroke' && o.pathKind === 'pill');
+  const texts1 = c1._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.strictEqual(lineStrokes1.length, 2);
+  assert.deepStrictEqual(lineStrokes1[0].dash, [2, 4], 'Default TP line must be dotted [2, 4]');
+  assert.strictEqual(lineStrokes1[0].strokeStyle, '#22c55e@90', 'Default TP line must be green');
+  assert.deepStrictEqual(lineStrokes1[1].dash, [2, 4], 'Default SL line must be dotted [2, 4]');
+  assert.strictEqual(lineStrokes1[1].strokeStyle, '#ef4444@90', 'Default SL line must be red');
+  assert.strictEqual(pillStrokes1.length, 2);
+  assert.deepStrictEqual(pillStrokes1[0].dash, [4, 3], 'Default TP pill must have dashed outline [4, 3]');
+  assert.strictEqual(pillStrokes1[0].strokeStyle, '#22c55e');
+  assert.deepStrictEqual(pillStrokes1[1].dash, [4, 3], 'Default SL pill must have dashed outline [4, 3]');
+  assert.strictEqual(pillStrokes1[1].strokeStyle, '#ef4444');
+  assert.strictEqual(texts1[0], 'Take Profit · $160.00');
+  assert.strictEqual(texts1[1], 'Stop Loss · $150.00');
+
+  // 4b. Custom colors, line widths, solid/dashed styles, solid pill outline toggle
+  mainCtx.currentSettings.orderTicketTpSlPreview = {
+    enabled: true,
+    tpColor: '#a855f7',
+    tpLineStyle: 'solid',
+    tpLineWidth: 3.5,
+    tpBoxDashedOutline: false,
+    slColor: '#f59e0b',
+    slLineStyle: 'dashed',
+    slLineWidth: 2.5,
+    slBoxDashedOutline: true
+  };
+  const c2 = createMockCanvasCtx();
+  mainCtx.renderOrderTicketTpSlPreviewLines(c2, 'NVDA', priceToY, 900, 400, []);
+  const lineStrokes2 = c2._ops.filter(o => o.type === 'stroke' && o.pathKind === 'line');
+  const pillStrokes2 = c2._ops.filter(o => o.type === 'stroke' && o.pathKind === 'pill');
+  assert.deepStrictEqual(lineStrokes2[0].dash, [], 'Custom solid TP line must use empty dash []');
+  assert.strictEqual(lineStrokes2[0].lineWidth, 3.5);
+  assert.strictEqual(lineStrokes2[0].strokeStyle, '#a855f7@90');
+  assert.deepStrictEqual(pillStrokes2[0].dash, [], 'TP pill with boxDashedOutline=false must use solid outline []');
+  assert.deepStrictEqual(lineStrokes2[1].dash, [7, 5], 'Custom dashed SL line must use [7, 5]');
+  assert.strictEqual(lineStrokes2[1].lineWidth, 2.5);
+  assert.strictEqual(lineStrokes2[1].strokeStyle, '#f59e0b@90');
+  assert.deepStrictEqual(pillStrokes2[1].dash, [4, 3]);
+
+  // 4c. Off-screen clamping & smart anti-overlap nudging against Current Price pill
+  mainCtx.currentSettings.orderTicketTpSlPreview = { enabled: true };
+  mainCtx.setLive({ symbol: 'NVDA', tpPrice: 185, tpDecimals: 2, slPrice: 150, slDecimals: 2, side: 'long', tpslEnabled: true });
+  const c3 = createMockCanvasCtx();
+  const fakeCurrentPricePill = { x: 750, y: 190, w: 140, h: 20 }; // sits right at y=200 (price=150)
+  const rects3 = mainCtx.renderOrderTicketTpSlPreviewLines(c3, 'NVDA', priceToY, 900, 400, [fakeCurrentPricePill]);
+  const texts3 = c3._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.strictEqual(texts3[0], '▲ Above chart · Take Profit · $185.00', 'Off-screen TP above viewport must clamp with ▲ Above chart');
+  const slRect = rects3.find(r => r.kind === 'sl');
+  const overlapsCurrent = slRect.y < (fakeCurrentPricePill.y + fakeCurrentPricePill.h + 3) && (slRect.y + slRect.h + 3) > fakeCurrentPricePill.y;
+  assert.strictEqual(overlapsCurrent, false, 'SL preview pill must nudge cleanly to avoid colliding with Current Price pill');
+
+  console.log('✓ Main-World canvas renderer (dotted/dashed/solid lines, dashed pill outlines, custom colors/widths, clamping & anti-overlap) verified');
+}
+
+console.log('All Hypernova Chart-Click & Order-Ticket TP/SL Preview Tests Passed!');

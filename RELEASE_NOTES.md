@@ -1,3 +1,11 @@
+Trading Cortex v1.1.192 — Hypernova Disable Chart-Click Limit Switch + All-Networks Order-Ticket TP & SL Preview Pills
+
+- **Hypernova — Disable Chart-Click Limit Order Switch (`v1.1.192`)**:
+  - Added a **Disable Chart-Click Limit Order Switch** toggle under **Perp Firm Settings → Hypernova → Workspace → Panels & Bars**. Turning it ON stops clicking anywhere on the chart from pushing Hypernova's Order Entry window over to Limit orders (disabling Hypernova's `chartClickSetsPrice` preference + cancelling chart-click `price:selected` events cleanly while keeping Order Book clicks and manual Limit orders untouched).
+- **All-Networks Order-Ticket TP & SL Preview Lines & Dashed-Outline Pills (`v1.1.192`)**:
+  - Anytime you fill in a **Take Profit** or **Stop Loss** in the order ticket on **any network** (**Hypernova**, **Vest Markets**, **My Funded Perps**, **Kalshi Pro**, or custom firms — desktop & mobile, price OR `%` modes!), Cortex now prints a **Current-Price-style pill with a dashed outline** and a **dotted horizontal line** right on the chart (**green** for Take Profit, **red** for Stop Loss) with smart anti-overlap & off-screen clamping.
+  - Customize **Colors**, **Line Sizing (`1px–4px`)**, **Line Style (`Solid` / `Dashed` / `Dotted`)**, **Dashed Pill Outline**, **Opacity**, **Font Size**, and **Label Text/Position** independently for Take Profit and Stop Loss under **Perp Firm Settings → 📈 Chart & Lines** on any firm!
+
 Trading Cortex v1.1.191 — True 1-Tap Account Switching (Vest 2.0 Zustand v5 Store Extraction + Guaranteed Native Auto-Click on Vest & Hypernova)
 
 - **Instant 1-Tap Account Switching Without Making You Tap the Site Menu (`v1.1.191`)**:
