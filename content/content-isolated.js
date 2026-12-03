@@ -6340,8 +6340,13 @@
       const titleParts = String(document.title || '').split(/[|·\-]/);
       for (const part of titleParts) {
         const p = part.trim();
-        if (!p || /^[\d$,.\s]+$/.test(p) || /hypernova|kalshi|funded/i.test(p)) continue;
+        if (!p || /^[\d$,.\s]+$/.test(p) || /hypernova|kalshi|funded|vest|markets/i.test(p)) continue;
         const sym = extractSymbolFromCellText(p);
+        if (sym) return sym;
+      }
+      const pathMatch = String((typeof window !== 'undefined' && window.location && window.location.pathname) || '').match(/\/trade\/([A-Z0-9._-]{2,24})/i);
+      if (pathMatch && pathMatch[1]) {
+        const sym = normalizeHypernovaBaseSymbol(pathMatch[1]);
         if (sym) return sym;
       }
     } catch (e) {}
@@ -9409,11 +9414,13 @@
     }
 
     const candidates = [
-      document.querySelector('[data-testid="order-details-breach-price"]')?.closest('#rail-right, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside, div'),
+      document.querySelector('[data-testid="order-form"]'),
+      document.querySelector('.vest-cortex-oe-drawer'),
+      document.querySelector('[data-testid="order-details-breach-price"]')?.closest('.trade-right-column, #rail-right, [data-testid="order-form"], .vest-cortex-oe-drawer, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside'),
       document.querySelector('#rail-right'),
       document.querySelector('.trade-right-column'),
-      document.querySelector('[data-testid="order-form"]'),
       document.querySelector('[data-testid="trade-panel"]'),
+      document.querySelector('[data-testid="tpsl-toggle"], [data-testid="tpsl-input-tp"], [data-testid="tpsl-input-sl"], [data-testid="tpsl-tp-price-input"], [data-testid="tpsl-sl-price-input"]')?.closest('[data-testid="order-form"], .vest-cortex-oe-drawer, .trade-right-column, #rail-right, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside'),
       typeof getOrderTicketPanel === 'function' ? getOrderTicketPanel() : null,
       ...Array.from(document.querySelectorAll('[role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"]'))
     ].filter(Boolean);
@@ -9948,28 +9955,37 @@
   let orderTicketTpSlPreviewDebounce = null;
   let orderTicketTpSlPreviewInterval = null;
   let lastBroadcastOrderTicketTpSlSig = '';
+  let lastInteractedOrderSide = null;
 
   function parseOrderTicketPriceToken(rawStr) {
     if (rawStr === null || rawStr === undefined) return null;
     const cleaned = String(rawStr).replace(/[$,\s]/g, '').trim();
     if (!cleaned || /^[-–—]+$/.test(cleaned) || /n\/a/i.test(cleaned)) return null;
-    if (!/^[+-]?\d+(?:\.\d+)?$/.test(cleaned)) return null;
+    if (!/^[+-]?\d+(?:\.\d*)?$/.test(cleaned)) return null;
     const val = Number(cleaned);
     if (!Number.isFinite(val) || val <= 0) return null;
     const dotIdx = cleaned.indexOf('.');
-    const decimals = dotIdx >= 0 ? Math.min(8, cleaned.length - dotIdx - 1) : 0;
+    const decimals = dotIdx >= 0 ? Math.min(8, Math.max(0, cleaned.length - dotIdx - 1)) : 0;
     return { price: val, decimals };
   }
 
   function isOrderTicketElementVisible(el) {
     if (!el || isElementInsideCortexMobileUi(el)) return false;
+    try {
+      if (el.closest && el.closest('[hidden], [data-slot="collapsible-content"][data-state="closed"]')) return false;
+    } catch (e) {}
     if (typeof el.getBoundingClientRect === 'function') {
       const r = el.getBoundingClientRect();
       if (r && (r.width === 0 && r.height === 0)) return false;
     }
     try {
       const cs = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null;
-      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) return false;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+      // Allow elements inside a collapsed right-edge pull-out Order Entry drawer (opacity: 0) so TP/SL preview lines stay visible on the chart!
+      if (cs && cs.opacity === '0') {
+        const insidePullout = Boolean(el.closest && el.closest('.vest-cortex-oe-drawer, #rail-right, .trade-right-column'));
+        if (!insidePullout) return false;
+      }
     } catch (e) {}
     return true;
   }
@@ -9997,6 +10013,7 @@
         }
       }
     }
+    if (!side && lastInteractedOrderSide) side = lastInteractedOrderSide;
     if (!side) side = 'long';
 
     // Extract Limit Price if entered in Limit tab, else live market price
@@ -10026,6 +10043,14 @@
         .match(/(?:Mark|Mid\s*Price|Index\s*Price)\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
       if (markMatch && markMatch[1]) {
         const v = Number(markMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v > 0) entryPrice = v;
+      }
+    }
+    if (!entryPrice && typeof document !== 'undefined' && document.title) {
+      // Vest Markets / Hypernova title often begins with live price e.g. "$149.40 | NVDA | Vest Markets"
+      const titlePx = String(document.title).match(/^\s*\$?\s*([\d,]+(?:\.\d+)?)\s*[|·\-]/);
+      if (titlePx && titlePx[1]) {
+        const v = Number(titlePx[1].replace(/,/g, ''));
         if (Number.isFinite(v) && v > 0) entryPrice = v;
       }
     }
@@ -10184,16 +10209,19 @@
       const tid = String(inp.getAttribute('data-testid') || '');
       const isVestInput = tid === 'tpsl-input-tp' || tid === 'tpsl-input-sl';
       if (isVestInput && vestUnitMode !== 'price') {
-        // Check Vest's rendered estimate elements first (e.g. tpsl-est-tp-long / short)
+        // Check Vest's rendered estimate elements first:
+        // Vest w4 renders e.g. "Long Est. fill price: $158.40 (+$24.50)" or "Long @ $158.40"
         const sideOrder = ctx.side === 'short' ? ['short', 'long'] : ['long', 'short'];
         for (const s of sideOrder) {
           const estEl = container.querySelector(`[data-testid="tpsl-est-${kind}-${s}"]`);
           if (estEl) {
             const txt = String(estEl.textContent || '');
-            // Look for "@ $158.40" or trigger price matching entry price band
-            const atMatch = txt.match(/@\s*\$?\s*([\d,]+(?:\.\d+)?)/);
-            if (atMatch && atMatch[1]) {
-              const p = parseOrderTicketPriceToken(atMatch[1]);
+            const beforeParen = txt.split('(')[0] || txt;
+            const pxMatch =
+              beforeParen.match(/(?:@|:)\s*\$?\s*([\d,]+(?:\.\d+)?)/) ||
+              beforeParen.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+            if (pxMatch && pxMatch[1]) {
+              const p = parseOrderTicketPriceToken(pxMatch[1]);
               if (p) return p;
             }
           }
@@ -10203,13 +10231,12 @@
       return parseOrderTicketPriceToken(rawVal);
     };
 
-    if (!tpslToggleOff) {
-      if (directTpInp) tp = extractFromVestOrDirectInput('tp', directTpInp);
-      if (directSlInp) sl = extractFromVestOrDirectInput('sl', directSlInp);
-    }
+    // Always read visible direct TP/SL inputs even if a custom venue toggle's checked attribute wasn't recognized
+    if (directTpInp) tp = extractFromVestOrDirectInput('tp', directTpInp);
+    if (directSlInp) sl = extractFromVestOrDirectInput('sl', directSlInp);
 
     // 3. Priority B: Generic & Compact Inline TP/SL rows (including Hypernova inline "TP | - _ % + | --" rows & custom venues)
-    if (!tpslToggleOff && (!tp || !sl)) {
+    if ((!tpslToggleOff || directTpInp || directSlInp) && (!tp || !sl)) {
       const inputs = Array.from(container.querySelectorAll('input')).filter(inp => {
         if (['checkbox', 'radio', 'range', 'hidden', 'button', 'submit'].includes(inp.type)) return false;
         if (!isOrderTicketElementVisible(inp)) return false;
@@ -10304,8 +10331,34 @@
       : String(rawSym || '').trim().toUpperCase();
 
     const containers = [];
+    const addContainer = (el) => {
+      if (el && !containers.includes(el)) containers.push(el);
+    };
     const primaryPanel = panelArg || (typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null);
-    if (primaryPanel) containers.push(primaryPanel);
+    addContainer(primaryPanel);
+
+    // Direct discovery of known venue order forms & any container holding explicit TP/SL inputs
+    // (guarantees scraping works across Vest 2.0, Hypernova, MFP, Kalshi & collapsed pull-out drawers even if panel heuristics change)
+    if (!panelArg && typeof document.querySelectorAll === 'function') {
+      const explicitPanels = [
+        document.querySelector('[data-testid="order-form"]'),
+        document.querySelector('.vest-cortex-oe-drawer'),
+        document.querySelector('.trade-right-column'),
+        document.querySelector('#rail-right')
+      ];
+      for (const ep of explicitPanels) addContainer(ep);
+
+      const knownTpSlAnchors = document.querySelectorAll(
+        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #perps-tpsl-tp-price, #perps-tpsl-sl-price, [data-testid="tpsl-toggle"]'
+      );
+      for (const anchor of knownTpSlAnchors) {
+        if (!anchor || isElementInsideCortexMobileUi(anchor)) continue;
+        const enclosing = (anchor.closest && anchor.closest(
+          '[data-testid="order-form"], .vest-cortex-oe-drawer, .trade-right-column, #rail-right, .tpsl-modal-content, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside'
+        )) || anchor.parentElement?.parentElement?.parentElement || document.body;
+        addContainer(enclosing);
+      }
+    }
 
     // Also inspect any open visible TP/SL modal/drawer (desktop or mobile)
     const dialogs = Array.from(document.querySelectorAll('.tpsl-modal-content, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"]'));
@@ -10313,7 +10366,7 @@
       if (dlg && !containers.includes(dlg) && isOrderTicketElementVisible(dlg)) {
         const txt = String(dlg.textContent || '');
         if (/\b(tp\s*\/\s*sl|take\s*profit|stop\s*loss|tp\s*price|sl\s*price)\b/i.test(txt)) {
-          containers.push(dlg);
+          addContainer(dlg);
         }
       }
     }
@@ -10331,6 +10384,20 @@
       if (!bestTp && res.tp) bestTp = res.tp;
       if (!bestSl && res.sl) bestSl = res.sl;
       if (bestTp && bestSl) break;
+    }
+
+    // Final guaranteed safety net: if explicit direct TP/SL inputs exist in document.body but weren't inside matched containers
+    if (!panelArg && !bestTp && !bestSl && document.body && !containers.includes(document.body)) {
+      const hasDirectInBody = Boolean(document.querySelector(
+        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #perps-tpsl-tp-price, #perps-tpsl-sl-price'
+      ));
+      if (hasDirectInBody) {
+        const ctx = detectOrderTicketSideAndContext(document.body);
+        const res = scrapeOrderTicketTpSlFromContainer(document.body, ctx);
+        if (!res.tpslToggleOff) anyEnabled = true;
+        if (res.tp) bestTp = res.tp;
+        if (res.sl) bestSl = res.sl;
+      }
     }
 
     return {
@@ -10379,7 +10446,18 @@
     };
     document.addEventListener('input', scheduleSync, true);
     document.addEventListener('change', scheduleSync, true);
-    document.addEventListener('click', scheduleSync, true);
+    document.addEventListener('keyup', scheduleSync, true);
+    document.addEventListener('click', (ev) => {
+      try {
+        const btn = ev && ev.target && ev.target.closest && ev.target.closest('button, [role="tab"]');
+        if (btn && !isElementInsideCortexMobileUi(btn)) {
+          const t = String(btn.innerText || btn.textContent || '').replace(/\s+/g, ' ').trim();
+          if (/^(buy\s*\/\s*long|long|buy)$/i.test(t)) lastInteractedOrderSide = 'long';
+          else if (/^(sell\s*\/\s*short|short|sell)$/i.test(t)) lastInteractedOrderSide = 'short';
+        }
+      } catch (e) {}
+      scheduleSync();
+    }, true);
     if (!orderTicketTpSlPreviewInterval) {
       orderTicketTpSlPreviewInterval = setInterval(() => {
         if (!isExtensionValid()) {
@@ -12887,7 +12965,12 @@
     if (!el || el.nodeType !== 1) return false;
     if (el.id && el.id.startsWith('vest-')) return true;
     const cls = typeof el.className === 'string' ? el.className : '';
-    if (/\bvest-/.test(cls)) return true;
+    if (cls) {
+      // Never treat host-site panels that Cortex merely tagged with a layout/drawer helper class as Cortex-owned UI!
+      const HOST_TAG_CLASS_RE = /^(?:vest-cortex-(?:oe-drawer|oe-drawer-ancestor|ob-panel|ob-splitter|oe-splitter|bottom-ticker|hypernova-aligned)|vest-panel-|vest-bottom-panel-managed|vest-dialog-glass-mode)/;
+      const hasOwnedVestClass = cls.split(/\s+/).some(tok => tok.startsWith('vest-') && !HOST_TAG_CLASS_RE.test(tok));
+      if (hasOwnedVestClass) return true;
+    }
     if (el.closest && el.closest('[id^="vest-"], .vest-tvs-overlay, .vest-bottom-panel-detached')) return true;
     return false;
   }

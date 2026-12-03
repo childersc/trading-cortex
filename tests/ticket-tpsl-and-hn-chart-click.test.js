@@ -283,9 +283,10 @@ function extractBlock(src, startMarker, endMarker) {
       },
       get innerText() { return this.textContent; },
       closest(sel) {
+        const parts = String(sel || '').split(',').map(s => s.trim()).filter(Boolean);
         let cur = this;
         while (cur) {
-          if (matchesSimpleSelector(cur, sel)) return cur;
+          if (parts.some(p => matchesSimpleSelector(cur, p))) return cur;
           cur = cur.parentElement;
         }
         return null;
@@ -492,20 +493,60 @@ function extractBlock(src, startMarker, endMarker) {
   assert.strictEqual(resVestPrice.tpPrice, 160.25);
   assert.strictEqual(resVestPrice.slPrice, 149.75);
 
-  // Case F: Vest Markets (In % mode using rendered estimate)
+  // Case F: Vest Markets (In % mode using rendered w4 colon estimate "Long Est. fill price: $159.50 (+$24.50)")
   const vestPctPanel = makeEl('div', {
+    className: 'bg-card vest-panel-managed',
     children: [
       makeEl('button', { testId: 'tpsl-toggle', attrs: { role: 'checkbox', 'aria-checked': 'true', 'data-state': 'checked' } }),
       makeEl('button', { testId: 'tpsl-unit-pct', attrs: { 'data-state': 'active' }, text: 'In %' }),
       makeEl('input', { testId: 'tpsl-input-tp', value: '10' }),
-      makeEl('span', { testId: 'tpsl-est-tp-long', text: 'Long @ $159.50' }),
+      makeEl('p', { testId: 'tpsl-est-tp-long', text: 'Long Est. fill price: $159.50 (+$24.50)' }),
       makeEl('input', { testId: 'tpsl-input-sl', value: '5' }),
-      makeEl('span', { testId: 'tpsl-est-sl-long', text: 'Long @ $150.10' })
+      makeEl('p', { testId: 'tpsl-est-sl-long', text: 'Long Est. fill price: $150.10 (-$12.25)' })
     ]
   });
   const resVestPct = scraperCtx.scrapeLiveOrderTicketTpSlPreview(vestPctPanel);
-  assert.strictEqual(resVestPct.tpPrice, 159.5);
-  assert.strictEqual(resVestPct.slPrice, 150.1);
+  assert.strictEqual(resVestPct.tpPrice, 159.5, 'Must parse Vest w4 colon-formatted TP estimate price');
+  assert.strictEqual(resVestPct.slPrice, 150.1, 'Must parse Vest w4 colon-formatted SL estimate price');
+
+  // Case F2: Mid-typing trailing decimal dot ("155.") & collapsed pull-out drawer (.vest-cortex-oe-drawer with opacity: 0)
+  const drawerPanel = makeEl('div', {
+    className: 'trade-right-column vest-cortex-oe-drawer',
+    children: [
+      makeEl('input', { testId: 'tpsl-input-tp', value: '155.' }),
+      makeEl('input', { testId: 'tpsl-input-sl', value: '145.50' })
+    ]
+  });
+  const prevGetCS = scraperCtx.window.getComputedStyle;
+  scraperCtx.window.getComputedStyle = () => ({ display: 'block', visibility: 'visible', opacity: '0' });
+  const resDrawer = scraperCtx.scrapeLiveOrderTicketTpSlPreview(drawerPanel);
+  scraperCtx.window.getComputedStyle = prevGetCS;
+  assert.strictEqual(resDrawer.tpPrice, 155, 'Trailing dot mid-typing & collapsed pull-out drawer must still resolve TP');
+  assert.strictEqual(resDrawer.slPrice, 145.5, 'Collapsed pull-out drawer must preserve SL preview');
+
+  // Case F3: Verify isCortexOwnedElement() does NOT reject host panels tagged with .vest-cortex-oe-drawer / .vest-panel-managed
+  const ownedFnBlock = extractBlock(
+    isolatedSrc,
+    'function isCortexOwnedElement(el)',
+    'function detectOpenSiteModalOverlay()'
+  );
+  const ownedCtx = {};
+  vm.runInNewContext(`${ownedFnBlock}\nthis.isCortexOwnedElement = isCortexOwnedElement;`, ownedCtx);
+  assert.strictEqual(
+    ownedCtx.isCortexOwnedElement({ nodeType: 1, id: '', className: 'trade-right-column vest-cortex-oe-drawer', closest: () => null }),
+    false,
+    'Host Order Entry drawer tagged with .vest-cortex-oe-drawer must NOT be rejected as Cortex-owned UI'
+  );
+  assert.strictEqual(
+    ownedCtx.isCortexOwnedElement({ nodeType: 1, id: '', className: 'bg-card vest-panel-managed', closest: () => null }),
+    false,
+    'Host Order Form tagged with .vest-panel-managed must NOT be rejected as Cortex-owned UI'
+  );
+  assert.strictEqual(
+    ownedCtx.isCortexOwnedElement({ nodeType: 1, id: 'vest-studio-settings-dialog', className: 'vest-tvs-overlay', closest: () => null }),
+    true,
+    'Real Cortex settings modal must still be classified as Cortex-owned UI'
+  );
 
   // Case G: My Funded Perpetuals & Kalshi Pro direct price inputs
   const mfpPanel = makeEl('div', {
@@ -612,7 +653,19 @@ function extractBlock(src, startMarker, endMarker) {
   // 4a. Default styling: Green TP + Red SL, dotted lines [2, 4], dashed pill outlines [4, 3]
   mainCtx.setLive({ symbol: 'NVDA', tpPrice: 160, tpDecimals: 2, slPrice: 150, slDecimals: 2, side: 'long', tpslEnabled: true });
   assert.strictEqual(mainCtx.hasActiveOrderTicketTpSlPreview('NVDA-USD'), true, 'Must activate for matching symbol across any network');
+  assert.strictEqual(mainCtx.hasActiveOrderTicketTpSlPreview('DEFAULT'), true, 'Must NOT drop preview when chart symbolKey is still DEFAULT');
   assert.strictEqual(mainCtx.hasActiveOrderTicketTpSlPreview('BTC-USD'), false, 'Must ignore mismatched symbol');
+
+  // Verify real normalizeHypernovaMainSymbol strips Vest "Perpetual Future" cleanly
+  const realNormSymBlock = extractBlock(
+    mainSrc,
+    'function normalizeHypernovaMainSymbol(raw)',
+    'function formatHypernovaDisplayPrice('
+  );
+  const symNormCtx = {};
+  vm.runInNewContext(`${realNormSymBlock}\nthis.normalizeHypernovaMainSymbol = normalizeHypernovaMainSymbol;`, symNormCtx);
+  assert.strictEqual(symNormCtx.normalizeHypernovaMainSymbol('NVDA Perpetual Future'), 'NVDA', 'Must normalize Vest "NVDA Perpetual Future" to NVDA');
+  assert.strictEqual(symNormCtx.normalizeHypernovaMainSymbol('NVDA-USD-PERP'), 'NVDA', 'Must normalize Vest "NVDA-USD-PERP" to NVDA');
 
   const c1 = createMockCanvasCtx();
   const rects1 = mainCtx.renderOrderTicketTpSlPreviewLines(c1, 'NVDA-USD', priceToY, 900, 400, []);

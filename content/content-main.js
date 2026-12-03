@@ -5338,6 +5338,7 @@
           };
           if (typeof hasActiveOrderTicketTpSlPreview === 'function' && hasActiveOrderTicketTpSlPreview()) {
             setupIctSessionIndicators();
+            setTimeout(() => scheduleIctSessionsRender(false), 120);
           }
           scheduleIctSessionsRender(false);
         }
@@ -10516,7 +10517,7 @@
     if (symbolKey && snap.symbol) {
       const a = typeof normalizeHypernovaMainSymbol === 'function' ? normalizeHypernovaMainSymbol(symbolKey) : String(symbolKey).trim().toUpperCase();
       const b = typeof normalizeHypernovaMainSymbol === 'function' ? normalizeHypernovaMainSymbol(snap.symbol) : String(snap.symbol).trim().toUpperCase();
-      if (a && b && a !== b) return false;
+      if (a && b && a !== 'DEFAULT' && b !== 'DEFAULT' && a !== b) return false;
     }
     return true;
   }
@@ -11063,7 +11064,7 @@
     rawStr = rawStr.replace(/^.*:/, '').trim();
     const hadPairTag = /\b(PAIR|PAIRS)\b/i.test(rawStr);
     rawStr = rawStr
-      .replace(/\b(PAIR|PAIRS|PERP|PERPETUAL|SPOT|MARGIN|CROSS|ISOLATED|NEUTRAL)\b/gi, ' ')
+      .replace(/\b(PAIR|PAIRS|PERP|PERPETUAL|FUTURE|FUTURES|SPOT|MARGIN|CROSS|ISOLATED|NEUTRAL)\b/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -11092,7 +11093,7 @@
     }
 
     let s = rawStr
-      .replace(/\b(PERP|PERPETUAL|USD|USDT|USDC)\b/gi, '')
+      .replace(/\b(PERP|PERPETUAL|FUTURE|FUTURES|USD|USDT|USDC)\b/gi, '')
       .replace(/[^A-Z0-9]/g, '');
     s = s.replace(/(PERPETUAL|PERP|USDT|USDC|USD)$/i, '');
     s = s.replace(/(PERPETUAL|PERP|USDT|USDC|USD)$/i, '');

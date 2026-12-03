@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.192`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.193`) are documented in this file.
+
+---
+
+## [v1.1.193] — 2026-12-03
+
+### 🔧 Fixed Pre-Order TP & SL Preview Lines Not Displaying When Pull-Out Drawer / Panel Tagging or Vest `In %`/`In $` Modes Are Active
+- **Root Cause Fixed — `isCortexOwnedElement()` False-Positive on Tagged Site Panels (`content/content-isolated.js`)**:
+  - When **Order Entry Right-Edge Pull-Out Tab** (`.vest-cortex-oe-drawer`) or Panel Management (`.vest-panel-managed`) was active on **Vest Markets**, **Hypernova**, or **My Funded Perps**, `isCortexOwnedElement()` matched `/\bvest-/` on those layout-tag classes and caused `findActiveOrderTicketPanel()` and `isOrderTicketElementVisible()` to reject the entire host Order Entry panel as Cortex UI!
+  - Whitelisted host-site layout-tag classes (`vest-cortex-oe-drawer`, `vest-cortex-oe-drawer-ancestor`, `vest-cortex-ob-panel`, `vest-panel-*`, etc.) so host Order Entry panels are always recognized (fixing BOTH pre-order TP/SL preview pills AND Floor Protection Guard!).
+- **Hardened Direct Cross-Venue Scraping & Collapsed Pull-Out Drawer Support (`content/content-isolated.js`)**:
+  - Added direct discovery of `[data-testid="order-form"]`, `.vest-cortex-oe-drawer`, `.trade-right-column`, `#rail-right`, and any container enclosing known TP/SL inputs (`tpsl-input-tp`/`sl`, `tpsl-tp-price-input`/`sl`, `#take-profit-price`/`#stop-loss-price`, `#perps-tpsl-tp-price`/`sl`) plus a `document.body` fallback so pre-order TP/SL lines never depend solely on panel heuristics.
+  - Preserved preview lines when the right-edge pull-out Order Entry drawer is slid closed (`opacity: 0`), allowed trailing decimal dots mid-typing (`"155."`), parsed Vest 2.0's colon-formatted `w4` estimate strings (`Long Est. fill price: $158.40 (+$24.50)`) in `In %` and `In $` modes, added `document.title` live price fallback, and wired `keyup` + side-click tracking.
+- **Fixed Vest Symbol Normalization & `DEFAULT` Fallback (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Updated `normalizeHypernovaMainSymbol()` to strip `FUTURE`/`FUTURES` (so Vest's `"NVDA Perpetual Future"` normalizes cleanly to `"NVDA"`), ignored uninitialized `'DEFAULT'` chart symbol keys in `hasActiveOrderTicketTpSlPreview()`, excluded `vest`/`markets` from title symbol parsing, and added `/trade/<SYMBOL>` URL path extraction.
+- **Tests (`tests/ticket-tpsl-and-hn-chart-click.test.js`)**:
+  - Added regression assertions for `isCortexOwnedElement()` host-drawer tagging, Vest `w4` colon estimate parsing, collapsed `.vest-cortex-oe-drawer` (`opacity: 0`), trailing decimal dots, `"NVDA Perpetual Future"` normalization, and `'DEFAULT'` symbol key tolerance.
 
 ---
 

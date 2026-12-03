@@ -1,3 +1,9 @@
+Trading Cortex v1.1.193 — Fixed Pre-Order TP & SL Preview Lines on Vest Markets, Hypernova & Pull-Out Order Drawer
+
+- **Fixed Pre-Order TP & SL Preview Lines Not Rendering (`v1.1.193`)**:
+  - Fixed the root cause where Cortex's own host-panel layout classes (`.vest-cortex-oe-drawer` from Order Entry Pull-Out Tab and `.vest-panel-managed`) caused `isCortexOwnedElement()` to mistakenly skip the entire Order Entry panel on **Vest Markets**, **Hypernova**, and **My Funded Perps**.
+  - Added direct TP/SL input discovery (works even when the right-edge pull-out Order Entry drawer is slid closed), fixed Vest 2.0 `In %` / `In $` colon-formatted estimate parsing (`Est. fill price: $...`), added `keyup` + mid-typing decimal support (`"155."`), and fixed Vest `"Perpetual Future"` / `'DEFAULT'` symbol matching so dotted TP/SL lines and dashed-outline pills display immediately as soon as you type a TP or SL before entering an order.
+
 Trading Cortex v1.1.192 — Hypernova Disable Chart-Click Limit Switch + All-Networks Order-Ticket TP & SL Preview Pills
 
 - **Hypernova — Disable Chart-Click Limit Order Switch (`v1.1.192`)**:
