@@ -598,7 +598,7 @@ function createMainEngineHarness(initialSettings, initialAccount = { firmId: 'hy
     latestAutoTrailBarIntervalSec: 60,
     normalizeHypernovaMainSymbol: (s) => String(s || '').toUpperCase().replace(/[-/_].*$/, ''),
     formatHypernovaDisplayPrice: (p) => Number(p).toFixed(2),
-    ensureHypernovaOverlayStyles: () => {},
+    ensureHypernovaVisualStyles: () => {},
     handleAtButtonClick: (args) => { atClicks.push(args); return { armed: true }; },
     scheduleIctSessionsRender: () => { renderRequests++; },
     Date,

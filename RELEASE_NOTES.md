@@ -1,3 +1,9 @@
+Trading Cortex v1.1.195 — Fixed Missing Entry, TP & SL Chart Lines Upon Refresh
+
+- **Fixed Missing Position Entry, TP, SL & Order-Ticket Chart Lines on Refresh (`v1.1.195`)**:
+  - Fixed a `ReferenceError` inside `renderSpikeGuardPill()` and `renderStandaloneAutoTrailPill()` (`ensureHypernovaOverlayStyles` → `ensureHypernovaVisualStyles`) that caused `renderHypernovaChartVisuals()` to abort right after suppressing native Hypernova lines whenever **Spike Flatten Guard** (or the standalone Auto-Trail pill) was active on an open trade — leaving only the right-axis price tags and **Current Price** pill while hiding the Entry, TP, SL, and Order-Ticket preview lines.
+  - Added fault isolation around Spike Guard, Auto-Trail, Hypernova Visuals, and Order-Ticket Preview rendering, and deferred native-line suppression until after Cortex finishes drawing its Entry/TP/SL overlays (with automatic fallback restoration if coordinates are unavailable).
+
 Trading Cortex v1.1.194 — My Funded Perpetuals Pre-Order Trailing Stop Loss Dotted Pill & Estimated Loss
 
 - **My Funded Perpetuals — Trailing Stop Loss Chart Pill (`v1.1.194`)**:

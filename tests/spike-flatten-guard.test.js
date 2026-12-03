@@ -74,7 +74,7 @@ function createMainWorldEngineContext(initialSpikeGuardCfg = {}) {
     normalizeHypernovaMainSymbol: (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''),
     makeAutoTrailPositionKey: (pos) => `${String(pos.symbol || '').toUpperCase()}:${pos.side}:${pos.entryPrice}`,
     formatHypernovaDisplayPrice: (p) => Number(p).toFixed(2),
-    ensureHypernovaOverlayStyles: () => {},
+    ensureHypernovaVisualStyles: () => {},
     scheduleIctSessionsRender: () => { renderScheduled++; },
     window: {
       top: {
@@ -565,6 +565,7 @@ async function runTests() {
     assert.ok(isolatedSrc.includes('id="vest-sg-speed-sec"'), 'Settings UI must render speed window input');
     assert.ok(isolatedSrc.includes("if (typeof syncMobileDockSpikeGuardChip === 'function')"), 'ensureMobileTopDock must typeof-guard syncMobileDockSpikeGuardChip');
     assert.ok(mainSrc.includes('vest-cortex-spike-guard-pill'), 'Main world must include chart Spike Guard pill & styles');
+    assert.strictEqual(mainSrc.includes('ensureHypernovaOverlayStyles'), false, 'content-main.js must NEVER call undefined ensureHypernovaOverlayStyles (must use ensureHypernovaVisualStyles)');
     assert.ok(mainSrc.includes('VEST_TV_SPIKE_GUARD_TOGGLE_PAUSE'), 'Main world must listen for pause toggle');
     assert.ok(cssSrc.includes('.vest-mobile-dock-sg-btn'), 'CSS must style Mobile Top Dock Spike Guard chip');
     console.log('  PASS 10: Structural Settings UI, dropdown, main-world & CSS checks');

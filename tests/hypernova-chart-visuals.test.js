@@ -2518,6 +2518,293 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(cssSrc.includes('z-index: 2147483500 !important;'), true, 'Order Entry drawer must render strictly top-most when pulled out');
       assert.strictEqual(cssSrc.includes('z-index: 2147483600 !important;'), true, 'Real Radix popovers/modals must still render cleanly above the pulled-out drawer');
       console.log('✓ Multi-Venue Workspace Panels (Hypernova, MFP, Vest: Order Book, Order Drawer, Ticker, TV Bottom Bar, Desktop & Mobile Top-Bar Account Stats & Anti-Lockup Guards) verified');
+
+      // 18. Regression: Hypernova Refresh with Spike Guard Enabled + Open Position Entry/TP/SL Lines & Safe Native Suppression
+      {
+        assert.strictEqual(
+          mainSrc.includes('ensureHypernovaOverlayStyles'),
+          false,
+          'content-main.js must NEVER reference undefined ensureHypernovaOverlayStyles (caused Entry/TP/SL lines to vanish on refresh when Spike Guard or Standalone AT was active)'
+        );
+
+        const visualsStart = mainSrc.indexOf('function normalizeHypernovaMainSymbol(raw)');
+        const visualsEnd = mainSrc.indexOf('// === CORTEX AUTO-TRAIL STOP ENGINE ===');
+        assert.ok(visualsStart > 0 && visualsEnd > visualsStart, 'Must locate Hypernova visuals block');
+        const visualsBlock = mainSrc.slice(visualsStart, visualsEnd);
+        const spikeBlock = extractBlock(
+          mainSrc,
+          '// === CORTEX SPIKE FLATTEN GUARD ENGINE ===',
+          '// === END CORTEX SPIKE FLATTEN GUARD ENGINE ==='
+        );
+
+        const createdEls = [];
+        const makeDomEl = (tag) => {
+          const classes = new Set();
+          const styleProps = {};
+          const children = [];
+          const el = {
+            tagName: String(tag || 'DIV').toUpperCase(),
+            id: '',
+            className: '',
+            textContent: '',
+            title: '',
+            isConnected: false,
+            parentElement: null,
+            children,
+            offsetWidth: 180,
+            offsetHeight: 42,
+            style: new Proxy(styleProps, {
+              get: (t, k) => {
+                if (k === 'setProperty') return (p, v) => { t[p] = v; };
+                return t[k] || '';
+              },
+              set: (t, k, v) => { t[k] = v; return true; }
+            }),
+            classList: {
+              add: (c) => classes.add(c),
+              remove: (c) => classes.delete(c),
+              toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (force ? classes.add(c) : classes.delete(c))),
+              contains: (c) => classes.has(c)
+            },
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            appendChild(child) {
+              child.parentElement = el;
+              child.isConnected = true;
+              children.push(child);
+              return child;
+            },
+            remove() {
+              el.isConnected = false;
+              if (el.parentElement) {
+                const idx = el.parentElement.children.indexOf(el);
+                if (idx >= 0) el.parentElement.children.splice(idx, 1);
+                el.parentElement = null;
+              }
+            },
+            querySelector(sel) {
+              if (!this._subCache) this._subCache = new Map();
+              if (!this._subCache.has(sel)) {
+                this._subCache.set(sel, makeDomEl('span'));
+              }
+              return this._subCache.get(sel);
+            },
+            querySelectorAll: () => []
+          };
+          Object.defineProperty(el, 'innerHTML', {
+            get: () => el._html || '',
+            set: (v) => { el._html = String(v || ''); }
+          });
+          createdEls.push(el);
+          return el;
+        };
+
+        const paneParent = makeDomEl('div');
+        paneParent.isConnected = true;
+        const headEl = makeDomEl('head');
+        headEl.isConnected = true;
+        const ownerDoc = {
+          head: headEl,
+          documentElement: makeDomEl('html'),
+          defaultView: { getComputedStyle: () => ({ position: 'relative' }) },
+          getElementById: (id) => headEl.children.find(c => c.id === id) || null,
+          createElement: (tag) => makeDomEl(tag),
+          querySelector: () => null,
+          querySelectorAll: () => []
+        };
+        const targetCanvas = {
+          ownerDocument: ownerDoc,
+          parentElement: paneParent,
+          getBoundingClientRect: () => ({ left: 0, top: 0, width: 1100, height: 600 })
+        };
+
+        const strokeLines = [];
+        const mockCanvasCtx = {
+          save: () => {},
+          restore: () => {},
+          setLineDash: () => {},
+          beginPath: () => { mockCanvasCtx._curPath = []; },
+          moveTo: (x, y) => { mockCanvasCtx._curPath = [{ x, y }]; },
+          lineTo: (x, y) => {
+            if (mockCanvasCtx._curPath && mockCanvasCtx._curPath.length === 1) {
+              strokeLines.push({ x1: mockCanvasCtx._curPath[0].x, y1: mockCanvasCtx._curPath[0].y, x2: x, y2: y, color: mockCanvasCtx.strokeStyle });
+            }
+          },
+          stroke: () => {},
+          fill: () => {},
+          roundRect: () => {},
+          arc: () => {},
+          fillText: () => {},
+          measureText: (s) => ({ width: String(s || '').length * 6.5 }),
+          strokeStyle: '',
+          fillStyle: '',
+          lineWidth: 1,
+          globalAlpha: 1,
+          shadowColor: '',
+          shadowBlur: 0,
+          font: '',
+          textBaseline: 'middle'
+        };
+
+        const origPosRenderer = { draw() {}, hitTest() { return null; } };
+        const origSlRenderer = { draw() {}, hitTest() { return null; } };
+        const posPv = { renderer: () => origPosRenderer };
+        const slPv = { renderer: () => origSlRenderer };
+        const mockPosSrc = {
+          toolname: 'LineToolOrder',
+          adapter: () => ({
+            getPrice: () => 51806,
+            getText: () => '+$61.69',
+            getQuantity: () => '',
+            getCancelTooltip: () => 'Close position',
+            getLineColor: () => '#f43f5e',
+            onCancel: () => {}
+          }),
+          paneViews: () => [posPv]
+        };
+        const mockSlSrc = {
+          toolname: 'LineToolOrder',
+          adapter: () => ({
+            getPrice: () => 51916,
+            getText: () => 'SL 0.18283 -$20.11',
+            getQuantity: () => '',
+            getCancelTooltip: () => 'Cancel SL',
+            getLineColor: () => '#ef4444',
+            onCancel: () => {}
+          }),
+          paneViews: () => [slPv]
+        };
+        let updateViewsCalls = 0;
+        const mockModel = {
+          mainSeries: () => ({}),
+          panes: () => [{ dataSources: () => [mockPosSrc, mockSlSrc] }],
+          sources: () => [mockPosSrc, mockSlSrc],
+          updateAllViews: () => { updateViewsCalls++; },
+          lightUpdate: () => {}
+        };
+
+        const baselineBars = Array.from({ length: 16 }, (_, i) => ({
+          timeSec: 1700000000 + i * 60,
+          open: 51400,
+          high: 51440,
+          low: 51380,
+          close: 51406
+        }));
+
+        const priceToY = (px) => 300 - (px - 51406) * 0.4;
+        const yToPrice = (y) => 51406 + (300 - y) / 0.4;
+
+        const regCtx = {
+          Date, Math, Number, String, Boolean, Array, Object, JSON, Set, Map, Infinity, isFinite, parseFloat, console,
+          document: ownerDoc,
+          window: {
+            top: { innerWidth: 1440, postMessage: () => {} },
+            matchMedia: () => ({ matches: false })
+          },
+          currentSettings: {
+            spikeGuard: { enabled: true, autoArmOnOpenTrade: true, sizeMultiplier: 2.0, lookbackBars: 14, speedWindowSec: 15, pullbackPct: 10, showChartPill: true, showTriggerLine: true },
+            autoTrail: { enabled: false, showAtButton: true },
+            chartPriceAlerts: []
+          },
+          ictSessionsCanvas: targetCanvas,
+          latestChartMarketPrice: 51406,
+          latestAutoTrailChartBars: baselineBars,
+          latestAutoTrailBarIntervalSec: 60,
+          activeTradingAccount: { firmId: 'hypernova', accountId: 'A17', accountLabel: 'A17' },
+          liveHypernovaPositions: [{
+            symbol: 'BTC',
+            side: 'short',
+            entryPrice: 51806,
+            markPrice: 51435,
+            sizeQty: 0.18283,
+            notionalUsd: 9383.67,
+            unrealizedPnl: 61.69,
+            tpPrice: null,
+            slPrice: 51916,
+            breachPrice: 52884,
+            source: 'dom'
+          }],
+          liveHypernovaOrderTicketBreach: null,
+          hypernovaManualTpSlBySymbol: {},
+          mfpCachedChartTpSlBySymbol: {},
+          activeHypernovaDrag: null,
+          activePriceAlertDrag: null,
+          latestHypernovaVisualPillRects: [],
+          latestHypernovaYToPriceFn: null,
+          latestHypernovaCanvasEl: null,
+          latestHypernovaPaneRect: null,
+          latestHypernovaSymbolKey: '',
+          latestHypernovaMainSeries: null,
+          latestHypernovaTickSize: 0.1,
+          hypernovaOverlayEls: { entry: null, tp: null, sl: null },
+          hypernovaPriceAlertEls: new Map(),
+          prevChartPriceForAlertsByKey: new Map(),
+          chartPriceAlertRuntimeById: new Map(),
+          mobileTradeTabExpanded: { entry: false, tp: false, sl: false },
+          isHypernovaMainWorldHost: () => true,
+          getChartVisualsMainWorldFirmId: () => 'hypernova',
+          getAutoTrailMainWorldFirmId: () => 'hypernova',
+          isAutoTrailSupportedMainWorldHost: () => true,
+          getHypernovaVisualsConfig: () => ({
+            enabled: true,
+            positionOverlayEnabled: true,
+            tpSlBoxesEnabled: true,
+            reverseButtonEnabled: true,
+            tradeBoxesFontSize: 11,
+            mobileTradeBoxesFontSize: 12,
+            tradeLineStyle: 'solid',
+            tradeLineWidth: 1.5,
+            currentPriceLineEnabled: true,
+            currentPriceColor: '#38bdf8',
+            currentPriceShowLabel: true,
+            currentPriceShowPrice: true,
+            currentPriceText: 'Current Price',
+            currentPriceFontSize: 11,
+            currentPriceLabelAlign: 'right',
+            breachPriceLineEnabled: true,
+            breachTradeLineEnabled: true,
+            priceAlertsEnabled: true
+          }),
+          getAutoTrailConfig: () => ({ enabled: false, showAtButton: true, showPreviewLine: true }),
+          hasPersistedAutoTrailForPosition: () => false,
+          runAutoTrailForActivePosition: () => null,
+          clearAutoTrailStateForSymbol: () => {},
+          makeAutoTrailPositionKey: (p) => `${p.symbol}:${p.side}:${p.entryPrice}`,
+          resolveAutoTrailTickSize: () => 0.1,
+          syncHypernovaNativeCurrentPriceLine: () => {},
+          restoreHypernovaNativeCurrentPriceLine: () => {},
+          removeHypernovaPriceAlertWidgets: () => {},
+          hypernovaHexToRgba: (hex) => hex,
+          scheduleIctSessionsRender: () => {}
+        };
+
+        vm.runInNewContext(
+          `${visualsBlock}
+           ${spikeBlock}
+           this.renderHypernovaChartVisuals = renderHypernovaChartVisuals;
+           this.EMPTY_NATIVE_LINE_RENDERER = EMPTY_NATIVE_LINE_RENDERER;`,
+          regCtx
+        );
+
+        // Execute renderHypernovaChartVisuals with Spike Guard ENABLED on BTC short ($51,806 entry / $51,916 SL)
+        regCtx.renderHypernovaChartVisuals(mockCanvasCtx, targetCanvas, 'BTC/USD', mockModel, {}, priceToY, yToPrice, 1100, 600);
+
+        const mountedIds = paneParent.children.map(c => c.id);
+        assert.ok(mountedIds.includes('vest-cortex-spike-guard-pill'), 'Spike Guard pill must mount without crashing');
+        assert.ok(mountedIds.includes('vest-hn-position-box'), 'Cortex Position Entry box must render even when Spike Guard is enabled');
+        assert.ok(mountedIds.includes('vest-hn-sl-box'), 'Cortex SL box must render even when Spike Guard is enabled');
+        assert.strictEqual(strokeLines.length >= 2, true, 'Must draw BOTH Entry and SL horizontal lines across chart canvas');
+        assert.strictEqual(posPv.renderer(), regCtx.EMPTY_NATIVE_LINE_RENDERER, 'Native Position line must be suppressed after Cortex renders Entry box');
+        assert.strictEqual(slPv.renderer(), regCtx.EMPTY_NATIVE_LINE_RENDERER, 'Native SL line must be suppressed after Cortex renders SL box');
+
+        // Defense-in-depth: if priceToY fails (returns null) so Cortex cannot draw lines, native lines MUST immediately un-suppress!
+        regCtx.renderHypernovaChartVisuals(mockCanvasCtx, targetCanvas, 'BTC/USD', mockModel, {}, () => null, yToPrice, 1100, 600);
+        assert.strictEqual(posPv.renderer(), origPosRenderer, 'Native Position line must auto-restore if Cortex cannot draw coordinates');
+        assert.strictEqual(slPv.renderer(), origSlRenderer, 'Native SL line must auto-restore if Cortex cannot draw coordinates');
+        assert.ok(updateViewsCalls >= 2, 'Model views must refresh when suppression state changes');
+        console.log('✓ Regression verified: Hypernova Entry/TP/SL & Spike Guard render together on refresh + native lines never stuck hidden');
+      }
+
       console.log('All Hypernova Chart Visuals tests passed!');
     });
   }).catch(err => {

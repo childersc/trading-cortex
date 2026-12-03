@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.194`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.195`) are documented in this file.
+
+---
+
+## [v1.1.195] — 2026-12-03
+
+### 🔧 Fixed Missing Entry, TP & SL Lines on Chart Upon Refresh (Hypernova / Spike Guard / Auto-Trail)
+- **Root Cause Fixed — Undefined `ensureHypernovaOverlayStyles()` Crash (`content/content-main.js`)**:
+  - `renderSpikeGuardPill()` and `renderStandaloneAutoTrailPill()` called the non-existent `ensureHypernovaOverlayStyles(ownerDoc)` instead of `ensureHypernovaVisualStyles(ownerDoc)`.
+  - Whenever **Spike Flatten Guard** was enabled while a position was open (or when the standalone **Auto-Trail `AT` pill** rendered), `renderHypernovaChartVisuals()` drew **Current Price** and suppressed Hypernova's native Position/TP/SL lines, then threw `ReferenceError: ensureHypernovaOverlayStyles is not defined` **before** drawing Cortex's **Entry**, **TP**, and **SL** lines/boxes or **Order-Ticket TP/SL preview lines** (and before `ctx.restore()`).
+  - Replaced both broken calls with `ensureHypernovaVisualStyles(ownerDoc)` so Spike Guard, Auto-Trail, Position Entry, TP, SL, and Order-Ticket preview lines all render together cleanly on refresh.
+- **Fault Isolation & Safe Native Line Suppression (`content/content-main.js`)**:
+  - Wrapped Spike Guard, Auto-Trail, `renderHypernovaChartVisuals`, and `renderOrderTicketTpSlPreviewLines` in isolated `try/catch` guards so no individual sub-feature error can ever abort Entry/TP/SL/order-ticket rendering or leak canvas `ctx.save()` state.
+  - Deferred `syncHypernovaNativeTradeLineSuppression()` until **after** Cortex renders its replacement Entry/TP/SL overlays and added automatic native-line restoration (`hypernovaSuppressionSuspendedByEmptyOrError`) whenever no drawable coordinates exist or an error occurs, guaranteeing native lines can never remain blanked out on the chart.
+- **Tests (`tests/hypernova-chart-visuals.test.js`, `tests/spike-flatten-guard.test.js`, `tests/auto-trail-stop.test.js`)**:
+  - Removed misleading `ensureHypernovaOverlayStyles` test mocks (replacing with `ensureHypernovaVisualStyles`), asserted zero references to `ensureHypernovaOverlayStyles` in `content/content-main.js`, and added an end-to-end Hypernova refresh regression test reproducing BTC short (`$51,806` entry / `$51,916` SL) with Spike Guard enabled plus automatic native-line restoration.
 
 ---
 

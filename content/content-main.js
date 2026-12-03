@@ -11214,6 +11214,7 @@
     hitTest() { return null; }
   };
   let lastNativeTradeLineSuppressionSig = '';
+  let hypernovaSuppressionSuspendedByEmptyOrError = false;
 
   function getHypernovaTvLineStyleCode(styleName) {
     if (styleName === 'dotted') return 1;
@@ -11565,7 +11566,7 @@
     pv.__cortexHnTradeLineWrapped = true;
     pv.renderer = function (...args) {
       try {
-        if (isHypernovaMainWorldHost()) {
+        if (!hypernovaSuppressionSuspendedByEmptyOrError && isHypernovaMainWorldHost()) {
           const cfg = getHypernovaVisualsConfig();
           const activeRole = pv.__cortexHnTradeRole;
           if (cfg.enabled) {
@@ -11609,7 +11610,7 @@
     }
 
     const sig = hnCfg
-      ? `${Boolean(hnCfg.enabled)}|${Boolean(hnCfg.tpSlBoxesEnabled)}|${Boolean(hnCfg.positionOverlayEnabled)}|${hnCfg.tradeLineStyle || 'solid'}|${hnCfg.tradeLineWidth || 1.5}|${nativeLines ? nativeLines.tpLines.length : 0}|${nativeLines ? nativeLines.slLines.length : 0}|${nativeLines ? nativeLines.positionLines.length : 0}`
+      ? `${Boolean(hnCfg.enabled)}|${Boolean(hnCfg.tpSlBoxesEnabled)}|${Boolean(hnCfg.positionOverlayEnabled)}|${Boolean(hypernovaSuppressionSuspendedByEmptyOrError)}|${hnCfg.tradeLineStyle || 'solid'}|${hnCfg.tradeLineWidth || 1.5}|${nativeLines ? nativeLines.tpLines.length : 0}|${nativeLines ? nativeLines.slLines.length : 0}|${nativeLines ? nativeLines.positionLines.length : 0}`
       : 'off';
 
     if (hookedNew || sig !== lastNativeTradeLineSuppressionSig) {
@@ -13630,7 +13631,7 @@
 
     const ownerDoc = targetCanvas.ownerDocument || document;
     const parentEl = targetCanvas.parentElement;
-    ensureHypernovaOverlayStyles(ownerDoc);
+    ensureHypernovaVisualStyles(ownerDoc);
     try {
       const parentPos = ownerDoc.defaultView ? ownerDoc.defaultView.getComputedStyle(parentEl).position : '';
       if (!parentPos || parentPos === 'static') {
@@ -14263,7 +14264,10 @@
     const resolvedSlForSuppress = (activeHypernovaDrag && activeHypernovaDrag.kind === 'sl')
       ? activeHypernovaDrag.previewPrice
       : (pos && pos.slPrice);
-    syncHypernovaNativeTradeLineSuppression(model, pos ? pos._nativeLines : null, hnCfg);
+    if (!pos) {
+      hypernovaSuppressionSuspendedByEmptyOrError = true;
+      syncHypernovaNativeTradeLineSuppression(model, null, hnCfg);
+    }
     syncMfpNativeChartLabelSuppression(ownerDoc, hnCfg, {
       hasPos: Boolean(pos),
       hasTp: Number.isFinite(Number(resolvedTpForSuppress)) && Number(resolvedTpForSuppress) > 0,
@@ -14742,35 +14746,41 @@
     }
 
     const spikeGuardCfg = getSpikeGuardConfig();
-    const spikeGuardEval = spikeGuardCfg.enabled
-      ? runSpikeGuardForActivePosition({
-          pos,
-          symbolKey,
-          bars: latestAutoTrailChartBars,
-          livePrice: latestChartMarketPrice
-        })
-      : (removeSpikeGuardPill(), postSpikeGuardStatusToTop({ active: false }), null);
-    if (spikeGuardEval) {
-      drawSpikeGuardTriggerLine(ctx, spikeGuardCfg, spikeGuardEval, priceToY, cssWidth, cssHeight, isCompactMobileChart);
-      renderSpikeGuardPill({ targetCanvas, pos, symbolKey, cssWidth, cfg: spikeGuardCfg, evalRes: spikeGuardEval });
-    }
+    let spikeGuardEval = null;
+    try {
+      spikeGuardEval = spikeGuardCfg.enabled
+        ? runSpikeGuardForActivePosition({
+            pos,
+            symbolKey,
+            bars: latestAutoTrailChartBars,
+            livePrice: latestChartMarketPrice
+          })
+        : (removeSpikeGuardPill(), postSpikeGuardStatusToTop({ active: false }), null);
+      if (spikeGuardEval) {
+        drawSpikeGuardTriggerLine(ctx, spikeGuardCfg, spikeGuardEval, priceToY, cssWidth, cssHeight, isCompactMobileChart);
+        renderSpikeGuardPill({ targetCanvas, pos, symbolKey, cssWidth, cfg: spikeGuardCfg, evalRes: spikeGuardEval });
+      }
+    } catch (e) {}
 
     const autoTrailCfg = getAutoTrailConfig();
-    const shouldRunAutoTrail = Boolean(
-      autoTrailCfg.enabled ||
-      autoTrailCfg.showAtButton ||
-      hasPersistedAutoTrailForPosition(pos)
-    );
-    const autoTrailEval = shouldRunAutoTrail
-      ? runAutoTrailForActivePosition({
-          pos,
-          symbolKey,
-          mainSeries,
-          bars: latestAutoTrailChartBars,
-          barIntervalSec: latestAutoTrailBarIntervalSec,
-          livePrice: latestChartMarketPrice
-        })
-      : null;
+    let autoTrailEval = null;
+    try {
+      const shouldRunAutoTrail = Boolean(
+        autoTrailCfg.enabled ||
+        autoTrailCfg.showAtButton ||
+        hasPersistedAutoTrailForPosition(pos)
+      );
+      autoTrailEval = shouldRunAutoTrail
+        ? runAutoTrailForActivePosition({
+            pos,
+            symbolKey,
+            mainSeries,
+            bars: latestAutoTrailChartBars,
+            barIntervalSec: latestAutoTrailBarIntervalSec,
+            livePrice: latestChartMarketPrice
+          })
+        : null;
+    } catch (e) {}
 
     const activeTpPrice = (activeHypernovaDrag && activeHypernovaDrag.kind === 'tp')
       ? activeHypernovaDrag.previewPrice
@@ -14784,7 +14794,9 @@
     const slY = activeSlPrice ? priceToY(activeSlPrice) : null;
 
     // 2a-pre. Auto-Trail Dotted Preview Line (shows live target SL level while armed & tracking)
-    drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, activeSlPrice, priceToY, cssWidth, cssHeight, boxesFontSize, isCompactMobileChart);
+    try {
+      drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, activeSlPrice, priceToY, cssWidth, cssHeight, boxesFontSize, isCompactMobileChart);
+    } catch (e) {}
 
     // 2a. Entry Line + Position Control Box (LONG/SHORT + BE + TP + SL + AT + X)
     if (hnCfg.positionOverlayEnabled && entryY !== null && Number.isFinite(entryY)) {
@@ -15030,17 +15042,19 @@
     } else {
       removeHypernovaOverlayWidgets('entry');
       if (autoTrailCfg && (autoTrailCfg.showAtButton !== false || autoTrailCfg.enabled || (autoTrailEval && autoTrailEval.armed))) {
-        renderStandaloneAutoTrailPill({
-          targetCanvas,
-          pos,
-          symbolKey,
-          mainSeries,
-          priceToY,
-          cssWidth,
-          cssHeight,
-          autoTrailCfg,
-          autoTrailEval
-        });
+        try {
+          renderStandaloneAutoTrailPill({
+            targetCanvas,
+            pos,
+            symbolKey,
+            mainSeries,
+            priceToY,
+            cssWidth,
+            cssHeight,
+            autoTrailCfg,
+            autoTrailEval
+          });
+        } catch (e) {}
       } else {
         removeStandaloneAutoTrailPill();
       }
@@ -15245,6 +15259,15 @@
 
     renderTpSlLineAndBox('tp', activeTpPrice, tpY);
     renderTpSlLineAndBox('sl', activeSlPrice, slY);
+
+    // Only suppress native Hypernova Entry/TP/SL lines AFTER Cortex has successfully rendered its replacement overlay!
+    const hasDrawableCoord = Boolean(
+      (entryY !== null && Number.isFinite(entryY)) ||
+      (tpY !== null && Number.isFinite(tpY)) ||
+      (slY !== null && Number.isFinite(slY))
+    );
+    hypernovaSuppressionSuspendedByEmptyOrError = !hasDrawableCoord;
+    syncHypernovaNativeTradeLineSuppression(model, pos._nativeLines, hnCfg);
   }
 
   // === CORTEX AUTO-TRAIL STOP ENGINE ===
@@ -16523,7 +16546,7 @@
     }
     const ownerDoc = targetCanvas.ownerDocument || document;
     const parentEl = targetCanvas.parentElement;
-    ensureHypernovaOverlayStyles(ownerDoc);
+    ensureHypernovaVisualStyles(ownerDoc);
     try {
       const parentPos = ownerDoc.defaultView ? ownerDoc.defaultView.getComputedStyle(parentEl).position : '';
       if (!parentPos || parentPos === 'static') {
@@ -23983,80 +24006,95 @@
     latestAutoTrailChartBars = bars;
     latestAutoTrailBarIntervalSec = barIntervalSec;
     if (hypernovaVisualsEnabled) {
-      renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, extracted.model, mainSeries, priceToY, hypernovaYToPrice, cssWidth, cssHeight);
+      try {
+        renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, extracted.model, mainSeries, priceToY, hypernovaYToPrice, cssWidth, cssHeight);
+      } catch (e) {
+        hypernovaSuppressionSuspendedByEmptyOrError = true;
+        try {
+          if (extracted && extracted.model && typeof extracted.model.updateAllViews === 'function') {
+            extracted.model.updateAllViews();
+          }
+        } catch (_) {}
+      }
     } else {
       restoreHypernovaNativeCurrentPriceLine(extracted.model, mainSeries);
       removeHypernovaOverlayWidgets('entry');
       removeHypernovaOverlayWidgets('tp');
       removeHypernovaOverlayWidgets('sl');
       if (autoTrailEnabled || spikeGuardEnabled) {
-        const ownerDoc = targetCanvas.ownerDocument || document;
-        const paneRect = typeof targetCanvas.getBoundingClientRect === 'function'
-          ? targetCanvas.getBoundingClientRect()
-          : { left: 0, top: 0, width: cssWidth, height: cssHeight };
-        let bgPos = resolveActiveHypernovaPosition(symbolKey, extracted.model, latestChartMarketPrice, ownerDoc, priceToY, hypernovaYToPrice, paneRect);
-        let extPillInfo = null;
-        if (!bgPos) {
-          extPillInfo = findExternalPositionPillInfo(ownerDoc, paneRect, null, null, symbolKey, latestChartMarketPrice);
-          if (extPillInfo && extPillInfo.parsedPos) {
-            const p = { ...extPillInfo.parsedPos };
-            if (!p.entryPrice && typeof hypernovaYToPrice === 'function' && Number.isFinite(extPillInfo.localCenterY)) {
-              const inferredPx = hypernovaYToPrice(extPillInfo.localCenterY);
-              if (Number.isFinite(inferredPx) && inferredPx > 0) p.entryPrice = inferredPx;
-            }
-            if (Number.isFinite(p.entryPrice) && p.entryPrice > 0) {
-              bgPos = p;
+        try {
+          const ownerDoc = targetCanvas.ownerDocument || document;
+          const paneRect = typeof targetCanvas.getBoundingClientRect === 'function'
+            ? targetCanvas.getBoundingClientRect()
+            : { left: 0, top: 0, width: cssWidth, height: cssHeight };
+          let bgPos = resolveActiveHypernovaPosition(symbolKey, extracted.model, latestChartMarketPrice, ownerDoc, priceToY, hypernovaYToPrice, paneRect);
+          let extPillInfo = null;
+          if (!bgPos) {
+            extPillInfo = findExternalPositionPillInfo(ownerDoc, paneRect, null, null, symbolKey, latestChartMarketPrice);
+            if (extPillInfo && extPillInfo.parsedPos) {
+              const p = { ...extPillInfo.parsedPos };
+              if (!p.entryPrice && typeof hypernovaYToPrice === 'function' && Number.isFinite(extPillInfo.localCenterY)) {
+                const inferredPx = hypernovaYToPrice(extPillInfo.localCenterY);
+                if (Number.isFinite(inferredPx) && inferredPx > 0) p.entryPrice = inferredPx;
+              }
+              if (Number.isFinite(p.entryPrice) && p.entryPrice > 0) {
+                bgPos = p;
+              }
             }
           }
-        }
-        if (bgPos) {
-          if (autoTrailEnabled) {
-            const autoTrailCfg = getAutoTrailConfig();
-            const autoTrailEval = runAutoTrailForActivePosition({
-              pos: bgPos,
-              symbolKey,
-              mainSeries,
-              bars,
-              barIntervalSec,
-              livePrice: latestChartMarketPrice
-            });
-            drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, bgPos.slPrice, priceToY, cssWidth, cssHeight, 11, cssWidth <= 560);
-            renderStandaloneAutoTrailPill({
-              targetCanvas,
-              pos: bgPos,
-              symbolKey,
-              mainSeries,
-              priceToY,
-              cssWidth,
-              cssHeight,
-              autoTrailCfg,
-              autoTrailEval,
-              externalPillInfo: extPillInfo
-            });
+          if (bgPos) {
+            if (autoTrailEnabled) {
+              try {
+                const autoTrailCfg = getAutoTrailConfig();
+                const autoTrailEval = runAutoTrailForActivePosition({
+                  pos: bgPos,
+                  symbolKey,
+                  mainSeries,
+                  bars,
+                  barIntervalSec,
+                  livePrice: latestChartMarketPrice
+                });
+                drawAutoTrailPreviewLine(ctx, autoTrailCfg, autoTrailEval, bgPos.slPrice, priceToY, cssWidth, cssHeight, 11, cssWidth <= 560);
+                renderStandaloneAutoTrailPill({
+                  targetCanvas,
+                  pos: bgPos,
+                  symbolKey,
+                  mainSeries,
+                  priceToY,
+                  cssWidth,
+                  cssHeight,
+                  autoTrailCfg,
+                  autoTrailEval,
+                  externalPillInfo: extPillInfo
+                });
+              } catch (e) {}
+            } else {
+              removeStandaloneAutoTrailPill();
+            }
+            if (spikeGuardEnabled) {
+              try {
+                const sgCfg = getSpikeGuardConfig();
+                const sgEval = runSpikeGuardForActivePosition({
+                  pos: bgPos,
+                  symbolKey,
+                  bars,
+                  livePrice: latestChartMarketPrice
+                });
+                if (sgEval) {
+                  drawSpikeGuardTriggerLine(ctx, sgCfg, sgEval, priceToY, cssWidth, cssHeight, cssWidth <= 560);
+                  renderSpikeGuardPill({ targetCanvas, pos: bgPos, symbolKey, cssWidth, cfg: sgCfg, evalRes: sgEval });
+                }
+              } catch (e) {}
+            } else {
+              removeSpikeGuardPill();
+              postSpikeGuardStatusToTop({ active: false });
+            }
           } else {
+            clearAutoTrailStateForSymbol(symbolKey);
             removeStandaloneAutoTrailPill();
+            clearSpikeGuardStateForSymbol(symbolKey);
           }
-          if (spikeGuardEnabled) {
-            const sgCfg = getSpikeGuardConfig();
-            const sgEval = runSpikeGuardForActivePosition({
-              pos: bgPos,
-              symbolKey,
-              bars,
-              livePrice: latestChartMarketPrice
-            });
-            if (sgEval) {
-              drawSpikeGuardTriggerLine(ctx, sgCfg, sgEval, priceToY, cssWidth, cssHeight, cssWidth <= 560);
-              renderSpikeGuardPill({ targetCanvas, pos: bgPos, symbolKey, cssWidth, cfg: sgCfg, evalRes: sgEval });
-            }
-          } else {
-            removeSpikeGuardPill();
-            postSpikeGuardStatusToTop({ active: false });
-          }
-        } else {
-          clearAutoTrailStateForSymbol(symbolKey);
-          removeStandaloneAutoTrailPill();
-          clearSpikeGuardStateForSymbol(symbolKey);
-        }
+        } catch (e) {}
       } else {
         removeStandaloneAutoTrailPill();
         removeSpikeGuardPill();
@@ -24066,14 +24104,16 @@
     }
 
     if (orderTicketTpSlPreviewActive) {
-      renderOrderTicketTpSlPreviewLines(
-        ctx,
-        symbolKey,
-        priceToY,
-        cssWidth,
-        cssHeight,
-        hypernovaVisualsEnabled ? latestHypernovaVisualPillRects : []
-      );
+      try {
+        renderOrderTicketTpSlPreviewLines(
+          ctx,
+          symbolKey,
+          priceToY,
+          cssWidth,
+          cssHeight,
+          hypernovaVisualsEnabled ? latestHypernovaVisualPillRects : []
+        );
+      } catch (e) {}
     }
 
     ctx.restore();
