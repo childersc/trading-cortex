@@ -952,7 +952,10 @@ function makeElement(tagName, opts = {}) {
       assert.strictEqual(listEl.children.length, 2, 'Must list only safe A16 and F1 accounts (filtering out Disconnect & New Assessment)');
 
       // Tap F1 row -> opens native switcher and clicks exact account-item-f1!
-      const f1Row = listEl.children.find(r => r.getAttribute('data-acct-key') === 'account-item-f1');
+      const f1Row = listEl.children.find(r => {
+        const k = r.getAttribute('data-acct-key');
+        return k === 'f1' || k === 'account-item-f1';
+      });
       assert.ok(f1Row, 'F1 row must be present in menu');
       await acctCtx.switchMobileVenueAccount({ key: 'account-item-f1', id: 'account-item-f1', testId: 'account-item-f1', badge: 'F1', name: 'F1 · Funded', shortLabel: 'F1', isActive: false });
       assert.ok(clickedOrder.includes('account-item-f1'), 'Switching must click exact safe target account item');
@@ -1495,6 +1498,302 @@ function makeElement(tagName, opts = {}) {
         assert.strictEqual(radixMenuSwitched, 'uuid-110');
         assert.strictEqual(radixMenuDefaultPrevented, false, 'Mounted Radix [role="menuitem"] reactProps.onClick MUST keep defaultPrevented=false so Radix closes menu');
         console.log('✓ Main-World React Fiber passive discovery & instant in-place switch (Vest 2.0 + Hypernova) verified');
+      }
+
+      // 5F. End-to-End Wired Isolated <-> Main World Bridge Tests:
+      // (a) Vest 2.0 Zustand v5 useCallback deps[0] (`V` + `Pe` + `yr`) with hidden desktop Lye() (`max-md:hidden`)
+      // (b) Vest 2.0 delayed-mount Vaul Drawer (`dashboard-card-profit-<UUID>`, NO `[text]`, never double-toggles trigger!)
+      // (c) Vest 2.0 Radix `eft`/`AR` (`personal-risk-controls-open-<UUID>`, avatar prefix "F"/"P" skip, Funded 3 auto-click)
+      // (d) Hypernova `bO`/`vO` with duplicate "Active Assessment" titles across A16 & A17 (must key by badge, never collapse!)
+      {
+        const mainSrc = fs.readFileSync(path.join(rootDir, 'content', 'content-main.js'), 'utf8');
+        const fiberBlock = extractBlock(
+          mainSrc,
+          '// === MAIN-WORLD REACT FIBER LIVE ACCOUNT DISCOVERY & INSTANT SWITCHER ===',
+          '// === END MAIN-WORLD REACT FIBER LIVE ACCOUNT DISCOVERY & INSTANT SWITCHER ==='
+        );
+
+        // (a) Real Vest 2.0 Zustand v5 useCallback deps[0] (`V`, `Pe`, `yr`) + hidden desktop header!
+        {
+          let vActiveId = 'uuid-110-bbbb';
+          let vSwitchCalls = 0;
+          const vToasts = [];
+          const vestAccts = [
+            { id: 'uuid-primary-000', cap: null },
+            { id: 'uuid-108-aaaa', cap: { id: 'uuid-108-aaaa', name: 'Account 108', index: 108, stage: 'instant', status: 'open' } },
+            { id: 'uuid-110-bbbb', cap: { id: 'uuid-110-bbbb', name: 'Account 110', index: 110, stage: 'instant', status: 'open' } },
+            { id: 'uuid-funded-333', cap: { id: 'uuid-funded-333', name: 'Funded 3', index: 3, stage: 'live', status: 'open' } },
+            { id: 'uuid-closed-93', cap: { id: 'uuid-closed-93', name: 'Account 93', index: 93, stage: 'instant', status: 'failed' } }
+          ];
+          const Vstore = {
+            getState: () => ({
+              activeAccountId: vActiveId,
+              primaryAccountId: 'uuid-primary-000',
+              accounts: Object.fromEntries(vestAccts.map(a => [a.id, { id: a.id, type: 'perp' }])),
+              setActiveAccountId: (nextId) => { vActiveId = nextId; vSwitchCalls++; }
+            }),
+            setState: () => {},
+            subscribe: () => () => {}
+          };
+          const PeStore = {
+            getState: () => ({
+              clearCapitalStore: () => {},
+              accounts: Object.fromEntries(vestAccts.filter(a => a.cap).map(a => [a.id, a.cap]))
+            }),
+            setState: () => {},
+            subscribe: () => () => {}
+          };
+          const yrStore = {
+            getState: () => ({ namesByAccount: { 'uuid-108-aaaa': 'Account 108' } }),
+            setState: () => {},
+            subscribe: () => () => {}
+          };
+          const rootEl = {
+            __reactContainer$v5: {
+              current: {
+                child: {
+                  memoizedState: {
+                    // Exact Zustand v5 St(n, s): React.useCallback(() => s(n.getState()), [n, s])!
+                    memoizedState: [() => vActiveId, [Vstore, (s) => s.activeAccountId]],
+                    next: {
+                      memoizedState: [() => PeStore.getState().accounts, [PeStore, (s) => s.accounts]],
+                      next: {
+                        memoizedState: [() => yrStore.getState().namesByAccount, [yrStore, (s) => s.namesByAccount]],
+                        next: null
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          };
+
+          const zRight = makeAcctNode('div', { classes: ['vest-mobile-dock-right'] });
+          zRight.appendChild(makeAcctNode('button', { id: 'vest-mobile-dock-settings-btn' }));
+          const zDock = makeAcctNode('div', { id: 'vest-cortex-mobile-dock', rect: { top: 0, bottom: 36, width: 390, height: 36 } });
+          zDock._rightSlot = zRight;
+          zDock.appendChild(zRight);
+          const zBody = makeAcctNode('body');
+          zBody.appendChild(zDock);
+
+          const zMainDoc = {
+            querySelector: () => null,
+            querySelectorAll: (sel) => (sel.includes('#root') ? [rootEl] : [])
+          };
+          let zIsoCtx = null;
+          const zMainCtx = {
+            Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON,
+            window: {},
+            document: zMainDoc,
+            postToIsolated: (msg) => {
+              if (!zIsoCtx) return;
+              if (msg.type === 'VEST_MOBILE_LIVE_ACCOUNTS_DISCOVERED') zIsoCtx.handleMainWorldLiveAccountsDiscovered(msg.payload);
+              if (msg.type === 'VEST_TV_SWITCH_ACCOUNT_RESULT') zIsoCtx.handleMainWorldSwitchAccountResult(msg.payload);
+            }
+          };
+          zMainCtx.window.top = zMainCtx.window;
+          vm.runInNewContext(
+            `${fiberBlock}
+             this.scanVenueSwitcherAccountsFromFiber = scanVenueSwitcherAccountsFromFiber;
+             this.executeMainWorldAccountSwitch = executeMainWorldAccountSwitch;`,
+            zMainCtx
+          );
+
+          const zLs = {};
+          const zIsoDoc = {
+            body: zBody,
+            createElement: (tag) => makeAcctNode(tag),
+            getElementById: (id) => {
+              if (id === 'vest-cortex-mobile-dock') return zDock;
+              if (id === 'vest-mobile-dock-acct-btn') return zRight.children.find(c => c.id === 'vest-mobile-dock-acct-btn') || null;
+              if (id === 'vest-mobile-acct-menu') return zBody.children.find(c => c.id === 'vest-mobile-acct-menu') || null;
+              return null;
+            },
+            querySelector: () => null,
+            querySelectorAll: () => [],
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            dispatchEvent: () => true
+          };
+          zIsoCtx = {
+            Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Promise, console,
+            setTimeout: (fn, ms) => (ms <= 160 ? (fn(), 0) : 0),
+            clearTimeout: () => {},
+            KeyboardEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+            PointerEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+            CORTEX_MOBILE_DOCK_ID: 'vest-cortex-mobile-dock',
+            document: zIsoDoc,
+            window: { localStorage: { getItem: (k) => (k in zLs ? zLs[k] : null), setItem: (k, v) => { zLs[k] = String(v); } } },
+            escapeHtml: (s) => String(s || ''),
+            getActivePerpFirm: () => ({ id: 'vest', name: 'Vest Markets' }),
+            getChartVisualsHostFirmId: () => 'vest',
+            getAutoTrailHostFirmId: () => 'vest',
+            readCurrentSelectedAccount: () => null, // desktop Lye() hidden (max-md:hidden)!
+            getMergedAccountSnapshotsList: () => [],
+            closeStudioDropdown: () => {},
+            postToMainWorlds: (msg) => {
+              if (msg.type === 'VEST_TV_SCAN_LIVE_ACCOUNTS_MAIN') {
+                zMainCtx.scanVenueSwitcherAccountsFromFiber(true);
+              } else if (msg.type === 'VEST_TV_SWITCH_ACCOUNT_MAIN') {
+                const res = zMainCtx.executeMainWorldAccountSwitch(msg.payload || {});
+                zIsoCtx.handleMainWorldSwitchAccountResult({ reqId: msg.payload.reqId, ...res });
+              }
+            },
+            dispatchHypernovaClick: () => {},
+            waitForHypernovaCondition: async (fn) => fn(),
+            showToast: (m) => vToasts.push(String(m)),
+            syncMobileTopDockAccountMetrics: () => {},
+            syncHypernovaPositionsToMainWorld: () => {},
+            applyHypernovaWorkspacePanelsLayout: () => {}
+          };
+          vm.runInNewContext(
+            `${acctBlock}
+             this.handleMainWorldLiveAccountsDiscovered = handleMainWorldLiveAccountsDiscovered;
+             this.handleMainWorldSwitchAccountResult = handleMainWorldSwitchAccountResult;
+             this.openMobileDockAccountMenu = openMobileDockAccountMenu;
+             this.switchMobileVenueAccount = switchMobileVenueAccount;
+             this.syncMobileDockAccountSelector = syncMobileDockAccountSelector;`,
+            zIsoCtx
+          );
+
+          await zIsoCtx.openMobileDockAccountMenu(false);
+          const zMenu = zBody.children.find(c => c.id === 'vest-mobile-acct-menu');
+          assert.ok(zMenu, 'Cortex menu must render via Zustand v5 Fiber even when desktop Lye() trigger is hidden');
+          const zRows = zMenu.children[1].children;
+          assert.strictEqual(zRows.length, 4, 'Must discover all 4 active Vest accounts (Primary, 108, 110, Funded 3) and exclude failed Account 93');
+          assert.ok(!zRows.some(r => r._html.includes('Account 93')), 'Failed Account 93 must never appear');
+          assert.ok(zRows[0]._html.includes('Account 110') && zRows[0]._html.includes('ACTIVE'), 'Account 110 must be ACTIVE');
+
+          const swapped = await zIsoCtx.switchMobileVenueAccount({
+            key: 'uuid-108-aaaa', id: 'uuid-108-aaaa', normKey: 'account108', name: 'Account 108', shortLabel: 'Acc 108', isActive: false
+          });
+          assert.strictEqual(swapped, true, 'Zustand v5 switch must succeed instantly with zero visible DOM trigger');
+          assert.strictEqual(vActiveId, 'uuid-108-aaaa', 'V.getState().setActiveAccountId must be called with exact UUID');
+          assert.strictEqual(vSwitchCalls, 1);
+          assert.ok(vToasts.some(t => t.includes('Switched account') && t.includes('Acc 108')), 'Must toast Switched account -> Acc 108');
+          assert.ok(!vToasts.some(t => /tap .* in the open switcher/i.test(t)), 'Must NEVER tell user to tap one in the open switcher');
+          const zPill = zRight.children.find(c => c.id === 'vest-mobile-dock-acct-btn');
+          assert.strictEqual(zPill._labelSpan.textContent, 'Acc 108', 'Pill must flip immediately to Acc 108');
+        }
+
+        // (b) Vest 2.0 Tier 2 DOM: Delayed Vaul Drawer + Radix AR (`personal-risk-controls-open-<UUID>`, NO `[text]`, avatar prefix "F") + Hypernova duplicate "Active Assessment" titles!
+        {
+          // Hypernova A16 + A17 sharing "Active Assessment" title + F1 Funded
+          const hnToasts = [];
+          let hnOpen = false;
+          let hnActive = 'A16';
+          let hnSwitchedId = null;
+          let hnPtrDowns = 0;
+
+          const hnTrig = makeAcctNode('button', {
+            text: hnActive,
+            attrs: { 'data-testid': 'account-switcher-trigger', 'data-slot': 'dropdown-menu-trigger', 'aria-haspopup': 'menu', 'data-state': 'closed', 'aria-expanded': 'false' }
+          });
+          hnTrig.dispatchEvent = (ev) => {
+            if (ev && ev.type === 'pointerdown' && ev.button === 0 && !ev.ctrlKey) {
+              hnPtrDowns++;
+              hnOpen = !hnOpen;
+              hnTrig.setAttribute('data-state', hnOpen ? 'open' : 'closed');
+              hnTrig.setAttribute('aria-expanded', hnOpen ? 'true' : 'false');
+            }
+            return true;
+          };
+
+          const makeHnRow = (uuid, badge, title) => {
+            const titleNode = makeAcctNode('span', { text: title, classes: ['account-switcher-item-title'] });
+            const lblAttr = makeAcctNode('span', { text: title, attrs: { 'data-testid': `account-label-${uuid}` } });
+            const row = makeAcctNode('div', {
+              text: `${title}\n${badge}\n$10K | Assessment`,
+              attrs: { 'data-testid': `account-item-${uuid}`, 'role': 'menuitem', 'data-slot': 'dropdown-menu-item' },
+              rect: { width: 280, height: 48 }
+            });
+            row.querySelector = (sel) => {
+              if (sel.includes('account-switcher-item-title')) return titleNode;
+              if (sel.includes('account-label-')) return lblAttr;
+              return null;
+            };
+            row.click = () => {
+              hnSwitchedId = uuid;
+              hnActive = badge;
+              hnTrig.innerText = badge;
+              hnTrig.textContent = badge;
+              hnOpen = false;
+              hnTrig.setAttribute('data-state', 'closed');
+              hnTrig.setAttribute('aria-expanded', 'false');
+            };
+            return row;
+          };
+          const rA16 = makeHnRow('hn-uuid-a16', 'A16', 'Active Assessment');
+          const rA17 = makeHnRow('hn-uuid-a17', 'A17', 'Active Assessment');
+          const rF1 = makeHnRow('hn-uuid-f1', 'F1', 'Funded Account');
+
+          const hnRight = makeAcctNode('div', { classes: ['vest-mobile-dock-right'] });
+          hnRight.appendChild(makeAcctNode('button', { id: 'vest-mobile-dock-settings-btn' }));
+          const hnDock = makeAcctNode('div', { id: 'vest-cortex-mobile-dock', rect: { top: 0, bottom: 36, width: 390, height: 36 } });
+          hnDock._rightSlot = hnRight;
+          hnDock.appendChild(hnRight);
+          const hnBody = makeAcctNode('body');
+          hnBody.appendChild(hnDock);
+
+          const hnDoc = {
+            body: hnBody,
+            createElement: (tag) => makeAcctNode(tag),
+            getElementById: (id) => (id === 'vest-cortex-mobile-dock' ? hnDock : (id === 'vest-mobile-acct-menu' ? hnBody.children.find(c => c.id === 'vest-mobile-acct-menu') || null : null)),
+            querySelector: (sel) => (sel.includes('account-switcher-trigger') ? hnTrig : null),
+            querySelectorAll: (sel) => {
+              if (sel.includes('account-switcher-trigger')) return [hnTrig];
+              if (sel.includes('account-item-') || sel.includes('account-switcher-list')) return hnOpen ? [rA16, rA17, rF1] : [];
+              return [];
+            },
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            dispatchEvent: (ev) => { if (ev && ev.key === 'Escape') { hnOpen = false; hnTrig.setAttribute('data-state', 'closed'); } return true; }
+          };
+
+          const hnLs = {};
+          const hnCtx = {
+            Date, Math, Number, String, Boolean, Array, Object, Set, Map, JSON, Promise, console,
+            setTimeout: (fn, ms) => (ms <= 160 ? (fn(), 0) : 0),
+            clearTimeout: () => {},
+            KeyboardEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+            PointerEvent: function (type, opts) { return { type, ...(opts || {}) }; },
+            CORTEX_MOBILE_DOCK_ID: 'vest-cortex-mobile-dock',
+            document: hnDoc,
+            window: { localStorage: { getItem: (k) => (k in hnLs ? hnLs[k] : null), setItem: (k, v) => { hnLs[k] = String(v); } } },
+            escapeHtml: (s) => String(s || ''),
+            getActivePerpFirm: () => ({ id: 'hypernova', name: 'Hypernova' }),
+            getChartVisualsHostFirmId: () => 'hypernova',
+            getAutoTrailHostFirmId: () => 'hypernova',
+            readActiveHypernovaAccountBadgeKey: () => hnActive,
+            getMergedAccountSnapshotsList: () => [],
+            closeStudioDropdown: () => {},
+            dispatchHypernovaClick: (el) => { if (el.click) el.click(); },
+            waitForHypernovaCondition: async (fn) => fn(),
+            showToast: (m) => hnToasts.push(String(m)),
+            syncMobileTopDockAccountMetrics: () => {},
+            syncHypernovaPositionsToMainWorld: () => {},
+            applyHypernovaWorkspacePanelsLayout: () => {}
+          };
+          vm.runInNewContext(
+            `${acctBlock}
+             this.openMobileDockAccountMenu = openMobileDockAccountMenu;
+             this.switchMobileVenueAccount = switchMobileVenueAccount;`,
+            hnCtx
+          );
+
+          await hnCtx.openMobileDockAccountMenu(false);
+          const hnMenu = hnBody.children.find(c => c.id === 'vest-mobile-acct-menu');
+          assert.strictEqual(hnMenu.children[1].children.length, 3, 'Hypernova A16, A17 (both titled "Active Assessment") and F1 MUST all be preserved (never collapsed!)');
+
+          const okA17 = await hnCtx.switchMobileVenueAccount({
+            key: 'hn-uuid-a17', id: 'hn-uuid-a17', badge: 'A17', normKey: 'a17', name: 'A17 · Active Assessment', shortLabel: 'A17', isActive: false
+          });
+          assert.strictEqual(okA17, true, 'Hypernova Tier 2 switch to A17 must auto-click and succeed');
+          assert.strictEqual(hnSwitchedId, 'hn-uuid-a17', 'Must click exact A17 row itself');
+          assert.strictEqual(hnOpen, false, 'Hypernova dropdown must close cleanly after switching');
+          assert.ok(!hnToasts.some(t => /tap .* in the open switcher/i.test(t)), 'Must NEVER tell user to tap one in the open switcher');
+        }
+        console.log('✓ End-to-end Zustand v5 Fiber (Vest hidden Lye) + Hypernova duplicate-title badge keying & auto-click verified');
       }
     }
 

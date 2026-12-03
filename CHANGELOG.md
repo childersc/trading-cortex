@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.190`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.191`) are documented in this file.
+
+---
+
+## [v1.1.191] — 2026-12-02
+
+### ⚡ Instant Zero-Tap Account Switching via Zustand v5 Store Extraction + Guaranteed Tier 2 Auto-Click (`next.vestmarkets.com` & `app.hypernova.xyz`)
+- **Tier 1 — Direct Zustand v5 `V.getState().setActiveAccountId(uuid)` Extraction (`content/content-main.js`)**:
+  - Verified against Vest 2.0's live `state-C6nffy1w.js` bundle that Zustand v5 `useStore(api, selector)` wraps every selector in `React.useCallback(() => selector(api.getState()), [api, selector])`, placing the live store APIs (`V`, `Pe`, `yr`) directly in React's `useCallback` `deps[0]` array (`hook.memoizedState[1][0]`).
+  - Upgraded `scanVenueSwitcherAccountsFromFiber()` (raising hook depth to `120` and running `#root.__reactContainer$` BFS whenever accounts or switch handlers aren't yet captured) to extract `V.getState().setActiveAccountId`, `V.accounts`, `Pe.accounts` (active-only fallback filtering out failed/closed/claimed/breached accounts), and `yr.namesByAccount` even on mobile routes where Vest's desktop header `Lye()` has `max-md:hidden`.
+  - Added `extractDomAccountUuid()` reading real Vest 2.0 & Hypernova DOM UUID testIds (`personal-risk-controls-open-<UUID>`, `dashboard-card-profit-<UUID>`, `edit-account-name-<UUID>`, `account-item-<UUID>`, `account-label-<UUID>`) instead of the non-existent `[text]` HTML attribute (since Vest's `<Ar text={id} />` destructures `text`).
+- **Tier 2 — Guaranteed Native Auto-Click & Hypernova Duplicate-Title Fix (`content/content-isolated.js`)**:
+  - Fixed Hypernova (`vO`) account scraping where multiple active assessments (`A16`, `A17`, …) shared title `"Active Assessment"` and collided on `normKey` — now always keyed by unique badge (`a16`, `a17`, `f1`).
+  - Fixed `openNativeAccountSwitcherTrigger()` so slow mobile drawers/menus (up to `1400ms` mount) never get double-toggled closed once opened, while stale `aria-expanded="true"` never deadlocks opening; added `Enter` keydown fallback after `.click()` + full pointer sequence so Cortex clicks the account itself instead of asking you to tap one.
+  - Fixed `readCurrentSelectedAccount()` & `scrapeNativeAccountMenuItems()` to skip Vest 2.0's `<Xi>` avatar `<span>` (`"110"`, `"F"`, `"P"`, `"3"`) and prefer `span.truncate` / `.account-switcher-item-title`, plus instant optimistic pill sync & immediate-resolve `requestMainWorldAccountsScan()`.
+- **Tests (`tests/mobile-userscript-and-topdock.test.js`)**:
+  - Added Section **5F** end-to-end wired Isolated↔Main integration tests covering Vest 2.0 Zustand v5 `useCallback` `deps[0]` with hidden desktop `Lye()` (`max-md:hidden`) and Hypernova duplicate `"Active Assessment"` badge keying + stale `aria-expanded` auto-click.
 
 ---
 

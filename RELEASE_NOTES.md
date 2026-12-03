@@ -1,3 +1,9 @@
+Trading Cortex v1.1.191 — True 1-Tap Account Switching (Vest 2.0 Zustand v5 Store Extraction + Guaranteed Native Auto-Click on Vest & Hypernova)
+
+- **Instant 1-Tap Account Switching Without Making You Tap the Site Menu (`v1.1.191`)**:
+  - **Vest 2.0 (`next.vestmarkets.com`)**: Cortex now reads Vest's live Zustand v5 store APIs (`V`, `Pe`, `yr`) directly from React's `useCallback` deps and calls `V.getState().setActiveAccountId(uuid)` immediately in place (even on mobile `/trade/...` where Vest hides its desktop header with `max-md:hidden`), switching your active account on the very first tap with zero drawer flash and zero `/portfolio` redirect.
+  - **Tier 2 DOM Fallback (Vest & Hypernova)**: Extracts exact account UUIDs from real Vest/Hypernova DOM testIds (`personal-risk-controls-open-<UUID>`, `dashboard-card-profit-<UUID>`, `account-item-<UUID>`), fixes Hypernova's duplicate `"Active Assessment"` title collision so `A16`/`A17`/`F1` never collapse, skips Vest avatar badges (`110`/`F`/`P`), prevents double-toggling slow mobile drawers, and automatically clicks the target row itself (with pointer + `Enter` fallback) instead of leaving the site switcher open for you to tap.
+
 Trading Cortex v1.1.190 — Fixed Mobile & Desktop Account Switching End-to-End (Vest 2.0 React Fiber + Vaul Drawer / Radix Fixes & Hypernova)
 
 - **Fixed Account Discovery & 1-Tap Switching on Vest 2.0 & Hypernova (`v1.1.190`)**: Resolved all four root causes verified against Vest 2.0's live production bundle (`next.vestmarkets.com`) and Hypernova (`app.hypernova.xyz`):
