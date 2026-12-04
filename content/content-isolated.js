@@ -4878,8 +4878,23 @@
         handleSpikeGuardStatusUpdate(event.data.payload || {});
       }
     } else if (type === 'VEST_TV_LIVE_MARKET_TELEMETRY') {
+      const telPayload = event.data.payload || {};
       if (isTopWindow && typeof handleLiveMarketTelemetryForFloorGuard === 'function') {
-        handleLiveMarketTelemetryForFloorGuard(event.data.payload || {});
+        handleLiveMarketTelemetryForFloorGuard(telPayload);
+      }
+      if (isTopWindow && telPayload.symbol) {
+        const nextTelSym = typeof normalizeHypernovaBaseSymbol === 'function'
+          ? normalizeHypernovaBaseSymbol(telPayload.symbol)
+          : String(telPayload.symbol).trim().toUpperCase();
+        if (nextTelSym && nextTelSym !== 'DEFAULT' && nextTelSym !== lastTelemetryNormalizedSymbol) {
+          lastTelemetryNormalizedSymbol = nextTelSym;
+          if (typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') {
+            syncOrderTicketTpSlPreviewToMainWorld(true);
+          }
+          if (typeof syncHypernovaPositionsToMainWorld === 'function') {
+            syncHypernovaPositionsToMainWorld(true);
+          }
+        }
       }
     } else if (type === 'VEST_MOBILE_LIVE_ACCOUNTS_DISCOVERED') {
       if (isTopWindow && typeof handleMainWorldLiveAccountsDiscovered === 'function') {
@@ -6414,7 +6429,9 @@
 
   function getCurrentTopChartSymbolForFlatCheck() {
     try {
-      const triggerLabel = document.querySelector('[data-testid="symbol-toolbar-trigger-label"]');
+      const activePaneRoot = document.querySelector('.trade-chart-pane-active');
+      const triggerSelectors = '[data-testid="symbol-toolbar-trigger-label"], [data-testid="symbol-toolbar-trigger"] .symbol-toolbar-trigger-symbol, [data-testid="symbol-toolbar-pair-trigger"] .symbol-toolbar-pair-label, .symbol-toolbar-trigger-symbol, .symbol-toolbar-pair-label';
+      const triggerLabel = (activePaneRoot && activePaneRoot.querySelector(triggerSelectors)) || document.querySelector(triggerSelectors);
       if (triggerLabel) {
         const sym = extractSymbolFromCellText(triggerLabel.innerText || triggerLabel.textContent || '');
         if (sym) return sym;
@@ -7156,6 +7173,7 @@
 
   let lastPositionsDomAuthoritative = false;
   let lastSyncedTradingAccountId = '';
+  let lastTelemetryNormalizedSymbol = '';
 
   function getActiveTradingAccountIdentity() {
     const firmId = (typeof getAutoTrailHostFirmId === 'function' ? getAutoTrailHostFirmId() : null) ||

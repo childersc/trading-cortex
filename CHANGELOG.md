@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.198`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.199`) are documented in this file.
+
+---
+
+## [v1.1.199] — 2026-12-04
+
+### 🛡️ Strict Cross-Instrument Isolation for Order, Position, TP/SL & Breach Lines
+- **Prevented BTC / Other-Instrument Order Lines From Bleeding Onto Different Charts (`content/content-main.js`)**:
+  - Updated `getCurrentChartSymbolKey(mainSeries, model)` to prefer the **live `mainSeries` actually being rendered on the active chart canvas** instead of a potentially stale `activeChart.symbol()` reference, and updated `findTradingViewApi()` & `findMainChartPaneCanvas()` to prioritize `.trade-chart-pane-active` on Hypernova multi-pane layouts.
+  - Updated `handleInstrumentOrChartSwitch()` and `renderIctSessionIndicators()` to immediately tear down previous-instrument Entry/TP/SL/Price-Alert/Auto-Trail/Spike-Guard DOM widgets, clear the overlay canvas, and flush stale `liveOrderTicketTpSlPreview`, `liveHypernovaOrderTicketBreach`, `liveFailPrices`, and `liveEstimatedStopLoss` state the instant the instrument changes.
+  - Hardened `resolveActiveHypernovaPosition()`, `resolveActiveHypernovaBreachPrice()`, `resolveActiveHypernovaBreachTradePrice()`, `hasActiveOrderTicketTpSlPreview()`, `renderOrderTicketTpSlPreviewLines()`, and Vest Fail-Price lines with strict symbol + price-scale sanity guards (`isChartPositionPricePlausible`) and authoritative Positions-table cross-symbol matching — blocking leaked BTC Entry, TP, SL, Breach, and preview lines from rendering on ETH/SOL/NVDA/HYPE (including suppressing orphaned cross-instrument native TradingView lines during/after symbol switches).
+- **Accurate Active-Pane Symbol Scraping & Instant Switch Sync (`content/content-isolated.js`)**:
+  - Updated `getCurrentTopChartSymbolForFlatCheck()` to read Hypernova's active-pane `.symbol-toolbar-trigger-symbol` and `.symbol-toolbar-pair-label` selectors so order-ticket TP/SL previews and breach prices always carry the exact active chart symbol.
+  - Triggered immediate `syncOrderTicketTpSlPreviewToMainWorld(true)` and `syncHypernovaPositionsToMainWorld(true)` refreshes when chart telemetry reports a symbol change.
+- **Regression Tests (`tests/hypernova-chart-visuals.test.js`, `tests/ticket-tpsl-and-hn-chart-click.test.js`)**:
+  - Added VM regression tests verifying live `mainSeries` symbol precedence over stale `activeChart`, rejection of leaked BTC native & DOM lines on ETH/NVDA charts, similar-priced cross-symbol isolation (SOL vs NVDA), BTC Breach/Order-Ticket preview rejection on other instruments, and immediate switch cleanup.
 
 ---
 

@@ -1,3 +1,9 @@
+Trading Cortex v1.1.199 — Strict Cross-Instrument Isolation for Position, TP/SL & Order Lines
+
+- **Fixed BTC / Other-Instrument Order Lines Appearing on Different Instruments (`v1.1.199`)**:
+  - Fixed cross-instrument bleed where switching away from an instrument with an open position or order (e.g., switching from **BTC** to **ETH**, **SOL**, **NVDA**, or **HYPE**, or using multi-pane charts) could leave the previous instrument's **Entry, TP, SL, Breach, or Order-Ticket preview lines and boxes** visible on the new chart.
+  - Cortex now binds symbol resolution directly to the active chart's live `mainSeries` (and `.trade-chart-pane-active` on multi-pane Hypernova), immediately clears all previous-instrument overlay boxes and canvas lines on symbol switch, rejects any cross-instrument DOM/native/preview/breach/fail lines that don't match the current chart's symbol and price scale, and reads Hypernova's live toolbar symbol cleanly on every switch.
+
 Trading Cortex v1.1.198 — Fixed X'd Stop Loss / Take Profit Staying Stuck on Chart Until Refresh
 
 - **Fixed Cancelled Stop Loss & Take Profit Boxes Not Disappearing Until Page Refresh (`v1.1.198`)**:

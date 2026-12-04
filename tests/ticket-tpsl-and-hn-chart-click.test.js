@@ -1017,6 +1017,16 @@ function extractBlock(src, startMarker, endMarker) {
   const texts5 = c5._ops.filter(o => o.type === 'text').map(o => o.text);
   assert.strictEqual(texts5[0], 'Trailing Stop Loss · $51,639.92 · Est. -$56.02', 'Main World live fallback must compute estimated loss from latestChartMarketPrice');
 
+  // 4e. Cross-instrument guard: BTC order-ticket SL ($51,756) MUST NEVER render on NVDA ($144) or ETH ($2,500) even if symbol is DEFAULT or empty!
+  mainCtx.latestChartMarketPrice = 144;
+  mainCtx.setLive({ symbol: '', tpPrice: 53000, slPrice: 51756, side: 'long', tpslEnabled: true });
+  assert.strictEqual(mainCtx.hasActiveOrderTicketTpSlPreview('NVDA'), false, 'BTC order-ticket TP/SL ($51,756) must NEVER render on NVDA ($144) even when snap.symbol is empty');
+  assert.strictEqual(mainCtx.hasActiveOrderTicketTpSlPreview('DEFAULT'), false, 'BTC order-ticket TP/SL ($51,756) must NEVER render on DEFAULT chart when livePrice is $144');
+  const c6 = createMockCanvasCtx();
+  const rects6 = mainCtx.renderOrderTicketTpSlPreviewLines(c6, 'NVDA', priceToY, 900, 400, []);
+  assert.strictEqual(rects6.length, 0, 'Must draw zero pills when preview price scale does not match current instrument');
+  mainCtx.latestChartMarketPrice = 51383;
+
   console.log('✓ Main-World canvas renderer (dotted/dashed/solid lines, dashed pill outlines, MFP Trailing Stop Loss + est. loss, clamping & anti-overlap) verified');
 }
 

@@ -1767,8 +1767,16 @@
       }
     }
 
-    const iframes = document.querySelectorAll('iframe');
-    for (const iframe of iframes) {
+    // Multi-pane support (e.g. Hypernova split charts): prefer iframe inside `.trade-chart-pane-active` first!
+    const allIframes = Array.from(document.querySelectorAll('iframe'));
+    const activePaneEl = document.querySelector('.trade-chart-pane-active');
+    const orderedIframes = activePaneEl
+      ? [
+          ...allIframes.filter(ifr => activePaneEl.contains(ifr)),
+          ...allIframes.filter(ifr => !activePaneEl.contains(ifr))
+        ]
+      : allIframes;
+    for (const iframe of orderedIframes) {
       try {
         if (iframe.contentWindow) {
           if (iframe.contentWindow.tradingViewApi) {
@@ -10543,13 +10551,24 @@
     };
   }
 
+  function isOrderTicketPreviewPricePlausibleForChart(price) {
+    const p = Number(price);
+    if (!Number.isFinite(p) || p <= 0) return false;
+    const livePx = (typeof latestChartMarketPrice === 'number' && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0)
+      ? latestChartMarketPrice
+      : null;
+    if (!livePx) return true;
+    const ratio = p / livePx;
+    return ratio >= 0.1 && ratio <= 10;
+  }
+
   function hasActiveOrderTicketTpSlPreview(symbolKey = null) {
     const cfg = getOrderTicketTpSlPreviewConfig();
     if (!cfg.enabled) return false;
     const snap = liveOrderTicketTpSlPreview;
     if (!snap) return false;
-    const hasTp = cfg.tpEnabled && Number.isFinite(snap.tpPrice) && snap.tpPrice > 0;
-    const hasSl = cfg.slEnabled && Number.isFinite(snap.slPrice) && snap.slPrice > 0;
+    const hasTp = cfg.tpEnabled && Number.isFinite(snap.tpPrice) && snap.tpPrice > 0 && isOrderTicketPreviewPricePlausibleForChart(snap.tpPrice);
+    const hasSl = cfg.slEnabled && Number.isFinite(snap.slPrice) && snap.slPrice > 0 && isOrderTicketPreviewPricePlausibleForChart(snap.slPrice);
     if (!hasTp && !hasSl) return false;
     if (symbolKey && snap.symbol) {
       const a = typeof normalizeHypernovaMainSymbol === 'function' ? normalizeHypernovaMainSymbol(symbolKey) : String(symbolKey).trim().toUpperCase();
@@ -10594,7 +10613,7 @@
     const renderedRects = [];
 
     const items = [];
-    if (cfg.tpEnabled && Number.isFinite(snap.tpPrice) && snap.tpPrice > 0) {
+    if (cfg.tpEnabled && Number.isFinite(snap.tpPrice) && snap.tpPrice > 0 && isOrderTicketPreviewPricePlausibleForChart(snap.tpPrice)) {
       items.push({
         kind: 'tp',
         price: snap.tpPrice,
@@ -10613,7 +10632,7 @@
         boxDashedOutline: cfg.tpBoxDashedOutline
       });
     }
-    if (cfg.slEnabled && Number.isFinite(snap.slPrice) && snap.slPrice > 0) {
+    if (cfg.slEnabled && Number.isFinite(snap.slPrice) && snap.slPrice > 0 && isOrderTicketPreviewPricePlausibleForChart(snap.slPrice)) {
       const isTrailing = Boolean(snap.slIsTrailing);
       let estLossUsd = (isTrailing && Number.isFinite(snap.slEstLossUsd) && snap.slEstLossUsd < 0)
         ? snap.slEstLossUsd
@@ -13185,14 +13204,33 @@
     return null;
   }
 
+  function isChartPositionPricePlausible(price, livePrice, minRatio = 0.15, maxRatio = 6.5) {
+    const p = Number(price);
+    if (!Number.isFinite(p) || p <= 0) return false;
+    const lp = Number(livePrice);
+    if (!Number.isFinite(lp) || lp <= 0) return true;
+    const ratio = p / lp;
+    return ratio >= minRatio && ratio <= maxRatio;
+  }
+
   function resolveActiveHypernovaPosition(symbolKey, model, livePrice, ownerDoc = null, priceToY = null, yToPrice = null, paneRect = null) {
+    const checkPricePlausible = (price, refPx, minR = 0.15, maxR = 6.5) => {
+      if (typeof isChartPositionPricePlausible === 'function') return isChartPositionPricePlausible(price, refPx, minR, maxR);
+      const p = Number(price);
+      if (!Number.isFinite(p) || p <= 0) return false;
+      const lp = Number(refPx);
+      if (!Number.isFinite(lp) || lp <= 0) return true;
+      const r = p / lp;
+      return r >= minR && r <= maxR;
+    };
     const normSym = normalizeHypernovaMainSymbol(symbolKey);
+    const hasValidChartSym = Boolean(normSym && normSym !== 'DEFAULT');
     const chartIsPair = Boolean(normSym && normSym.includes('/'));
-    const domCandidates = Array.isArray(liveHypernovaPositions)
+    const domCandidates = (hasValidChartSym && Array.isArray(liveHypernovaPositions))
       ? liveHypernovaPositions.filter(p => {
           if (!p) return false;
           const pSym = normalizeHypernovaMainSymbol(p.symbol);
-          if (pSym !== normSym) return false;
+          if (!pSym || pSym !== normSym) return false;
           const pIsPair = Boolean(p.isPair || pSym.includes('/'));
           return pIsPair === chartIsPair;
         })
@@ -13215,10 +13253,64 @@
     };
     const preliminaryDomMatch = pickClosestDomCandidate(domCandidates, livePrice);
     const nativeLines = extractNativeHypernovaChartLines(model, preliminaryDomMatch);
+
+    // Cross-instrument isolation guard: reject any stale/leaked native TradingView position or TP/SL lines
+    // belonging to a DIFFERENT instrument (e.g. BTC lines lingering on ETH/SOL/NVDA during or after symbol switch!)
+    const rawNativeEntryPx = (nativeLines.position && Number.isFinite(Number(nativeLines.position.entryPrice)) && Number(nativeLines.position.entryPrice) > 0)
+      ? Number(nativeLines.position.entryPrice)
+      : null;
+    const nativeMatchesOtherOpenSymbol = Boolean(
+      rawNativeEntryPx &&
+      hasValidChartSym &&
+      typeof lastPositionsDomAuthoritativeMain === 'boolean' &&
+      lastPositionsDomAuthoritativeMain &&
+      domCandidates.length === 0 &&
+      Array.isArray(liveHypernovaPositions) &&
+      liveHypernovaPositions.some(other => {
+        if (!other) return false;
+        const oSym = normalizeHypernovaMainSymbol(other.symbol);
+        const oEntry = Number(other.entryPrice);
+        return Boolean(
+          oSym &&
+          oSym !== normSym &&
+          Number.isFinite(oEntry) &&
+          oEntry > 0 &&
+          Math.abs(oEntry - rawNativeEntryPx) / oEntry < 0.005
+        );
+      })
+    );
+    const nativePositionOutOfScale = Boolean(
+      rawNativeEntryPx &&
+      !checkPricePlausible(rawNativeEntryPx, livePrice, 0.15, 6.5)
+    );
+    if (nativePositionOutOfScale || nativeMatchesOtherOpenSymbol) {
+      nativeLines._crossInstrumentLeaked = true;
+      nativeLines.position = null;
+      nativeLines.tpLine = null;
+      nativeLines.slLine = null;
+    } else {
+      if (nativeLines.tpLine && !checkPricePlausible(nativeLines.tpLine.price, livePrice, 0.1, 10)) {
+        nativeLines.tpLine = null;
+      }
+      if (nativeLines.slLine && !checkPricePlausible(nativeLines.slLine.price, livePrice, 0.1, 10)) {
+        nativeLines.slLine = null;
+      }
+    }
+
     const nativeEntryPx = (nativeLines.position && Number.isFinite(Number(nativeLines.position.entryPrice)) && Number(nativeLines.position.entryPrice) > 0)
       ? Number(nativeLines.position.entryPrice)
       : null;
     let domMatch = pickClosestDomCandidate(domCandidates, nativeEntryPx || livePrice);
+    // Reject DOM row if its entry price cannot belong to the candles currently drawn on this chart
+    // (protects against even a 1-frame stale symbolKey during instrument switching!)
+    if (
+      domMatch &&
+      Number.isFinite(Number(domMatch.entryPrice)) &&
+      Number(domMatch.entryPrice) > 0 &&
+      !checkPricePlausible(domMatch.entryPrice, livePrice, 0.15, 6.5)
+    ) {
+      domMatch = null;
+    }
     // Defense-in-depth: if the chart has its own native TradingView position line AND the scraped DOM row's entry price
     // deviates by >15% (e.g. a pair trade or different contract sharing a ticker prefix), never let the wrong row hijack the chart!
     if (
@@ -13230,7 +13322,10 @@
     ) {
       domMatch = null;
     }
-    const mfpDomInfo = extractMfpDomChartPositionInfo(ownerDoc, model, priceToY, yToPrice, paneRect, normSym);
+    const rawMfpDomInfo = extractMfpDomChartPositionInfo(ownerDoc, model, priceToY, yToPrice, paneRect, normSym);
+    const mfpDomInfo = (rawMfpDomInfo && rawMfpDomInfo.entryPrice && !checkPricePlausible(rawMfpDomInfo.entryPrice, livePrice, 0.15, 6.5))
+      ? null
+      : rawMfpDomInfo;
 
     if (mfpDomInfo) {
       if (mfpDomInfo.entryHorzLineSrc && !nativeLines.positionLines.some(l => l && l.src === mfpDomInfo.entryHorzLineSrc)) {
@@ -13255,7 +13350,7 @@
     }
 
     const entryPrice = Number((domMatch && domMatch.entryPrice) || (nativeLines.position && nativeLines.position.entryPrice) || (mfpDomInfo && mfpDomInfo.entryPrice));
-    if (!Number.isFinite(entryPrice) || entryPrice <= 0) return null;
+    if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !checkPricePlausible(entryPrice, livePrice, 0.15, 6.5)) return null;
 
     const side = (domMatch && domMatch.side) || (nativeLines.position && nativeLines.position.side) || 'long';
     const sizeQty = (domMatch && Number.isFinite(domMatch.sizeQty) && domMatch.sizeQty > 0)
@@ -13327,6 +13422,13 @@
               ? ((nativeLines.slLine && nativeLines.slLine.price) || null)
               : ((domMatch && domMatch.slPrice) || (nativeLines.slLine && nativeLines.slLine.price) || (mfpDomInfo && mfpDomInfo.slPrice) || null)));
 
+    const finalTpPrice = (Number.isFinite(Number(tpPrice)) && Number(tpPrice) > 0)
+      ? Number(tpPrice)
+      : null;
+    const finalSlPrice = (Number.isFinite(Number(slPrice)) && Number(slPrice) > 0)
+      ? Number(slPrice)
+      : null;
+
     return {
       symbol: normSym || symbolKey || 'PERP',
       side,
@@ -13334,8 +13436,8 @@
       sizeQty,
       notionalUsd,
       unrealizedPnl,
-      tpPrice: Number.isFinite(Number(tpPrice)) && Number(tpPrice) > 0 ? Number(tpPrice) : null,
-      slPrice: Number.isFinite(Number(slPrice)) && Number(slPrice) > 0 ? Number(slPrice) : null,
+      tpPrice: finalTpPrice,
+      slPrice: finalSlPrice,
       breachPrice: (domMatch && Number.isFinite(Number(domMatch.breachPrice)) && Number(domMatch.breachPrice) > 0)
         ? Number(domMatch.breachPrice)
         : null,
@@ -13369,10 +13471,18 @@
       Number.isFinite(Number(liveHypernovaOrderTicketBreach.price)) &&
       Number(liveHypernovaOrderTicketBreach.price) > 0
     ) {
+      const bPrice = Number(liveHypernovaOrderTicketBreach.price);
       const ticketSym = normalizeHypernovaMainSymbol(liveHypernovaOrderTicketBreach.symbol || '');
-      if (!ticketSym || !normSym || ticketSym === normSym) {
+      const symMatches = ticketSym && normSym && normSym !== 'DEFAULT'
+        ? (ticketSym === normSym)
+        : (!ticketSym || !normSym || normSym === 'DEFAULT');
+      const livePx = (typeof latestChartMarketPrice === 'number' && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0)
+        ? latestChartMarketPrice
+        : null;
+      const pricePlausible = !livePx || ((bPrice / livePx) >= 0.1 && (bPrice / livePx) <= 10);
+      if (symMatches && pricePlausible) {
         return {
-          price: Number(liveHypernovaOrderTicketBreach.price),
+          price: bPrice,
           decimals: Number.isInteger(liveHypernovaOrderTicketBreach.decimals) ? liveHypernovaOrderTicketBreach.decimals : null,
           source: 'order-ticket'
         };
@@ -13394,10 +13504,18 @@
       Number.isFinite(Number(liveHypernovaOrderTicketBreach.price)) &&
       Number(liveHypernovaOrderTicketBreach.price) > 0
     ) {
+      const bPrice = Number(liveHypernovaOrderTicketBreach.price);
       const ticketSym = normalizeHypernovaMainSymbol(liveHypernovaOrderTicketBreach.symbol || '');
-      if (!ticketSym || !normSym || ticketSym === normSym) {
+      const symMatches = ticketSym && normSym && normSym !== 'DEFAULT'
+        ? (ticketSym === normSym)
+        : (!ticketSym || !normSym || normSym === 'DEFAULT');
+      const refPx = (Number.isFinite(Number(activePos.entryPrice)) && Number(activePos.entryPrice) > 0)
+        ? Number(activePos.entryPrice)
+        : ((typeof latestChartMarketPrice === 'number' && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0) ? latestChartMarketPrice : null);
+      const pricePlausible = !refPx || ((bPrice / refPx) >= 0.1 && (bPrice / refPx) <= 10);
+      if (symMatches && pricePlausible) {
         return {
-          price: Number(liveHypernovaOrderTicketBreach.price),
+          price: bPrice,
           decimals: Number.isInteger(liveHypernovaOrderTicketBreach.decimals) ? liveHypernovaOrderTicketBreach.decimals : null,
           source: 'order-ticket-add'
         };
@@ -15251,8 +15369,44 @@
       ? activeHypernovaDrag.previewPrice
       : (pos && pos.slPrice);
     if (!pos) {
-      hypernovaSuppressionSuspendedByEmptyOrError = true;
-      syncHypernovaNativeTradeLineSuppression(model, null, hnCfg);
+      // Check if TradingView's model still holds leaked native lines from ANOTHER instrument (e.g. BTC line lingering
+      // on an ETH/SOL/NVDA chart during or after symbol switch): suppress ONLY those cross-instrument leaked lines
+      // instead of un-suppressing them, while keeping valid same-instrument native lines untouched!
+      const rawNativeForLeakCheck = extractNativeHypernovaChartLines(model, null);
+      const livePxForLeak = (typeof latestChartMarketPrice === 'number' && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0)
+        ? latestChartMarketPrice
+        : null;
+      const isLeakedPrice = (px) => Boolean(
+        Number.isFinite(Number(px)) && Number(px) > 0 &&
+        (
+          (livePxForLeak && ((Number(px) / livePxForLeak) < 0.15 || (Number(px) / livePxForLeak) > 6.5)) ||
+          (
+            typeof lastPositionsDomAuthoritativeMain === 'boolean' &&
+            lastPositionsDomAuthoritativeMain &&
+            Array.isArray(liveHypernovaPositions) &&
+            liveHypernovaPositions.some(other => {
+              const oSym = other && normalizeHypernovaMainSymbol(other.symbol);
+              const curSym = normalizeHypernovaMainSymbol(symbolKey);
+              const oEntry = Number(other && other.entryPrice);
+              return Boolean(oSym && curSym && oSym !== curSym && Number.isFinite(oEntry) && oEntry > 0 && Math.abs(oEntry - Number(px)) / oEntry < 0.005);
+            })
+          )
+        )
+      );
+      const leakedPos = (rawNativeForLeakCheck.positionLines || []).filter(l => l && isLeakedPrice(l.entryPrice));
+      const leakedTp = (rawNativeForLeakCheck.tpLines || []).filter(l => l && isLeakedPrice(l.price));
+      const leakedSl = (rawNativeForLeakCheck.slLines || []).filter(l => l && isLeakedPrice(l.price));
+      if (leakedPos.length || leakedTp.length || leakedSl.length) {
+        hypernovaSuppressionSuspendedByEmptyOrError = false;
+        syncHypernovaNativeTradeLineSuppression(model, {
+          positionLines: leakedPos,
+          tpLines: leakedTp,
+          slLines: leakedSl
+        }, hnCfg);
+      } else {
+        hypernovaSuppressionSuspendedByEmptyOrError = true;
+        syncHypernovaNativeTradeLineSuppression(model, null, hnCfg);
+      }
     }
     syncMfpNativeChartLabelSuppression(ownerDoc, hnCfg, {
       hasPos: Boolean(pos),
@@ -17765,22 +17919,53 @@
       return true;
     };
 
+    // Multi-pane support (Hypernova split charts): if `.trade-chart-pane-active` exists and our cached canvas
+    // belongs to a different (inactive) pane, immediately drop the cache so overlays follow the active pane!
+    const activePaneRoot = document.querySelector('.trade-chart-pane-active');
+    if (activePaneRoot && cachedTargetChartCanvas) {
+      try {
+        const cachedDoc = cachedTargetChartCanvas.ownerDocument || document;
+        let inActivePane = activePaneRoot.contains(cachedTargetChartCanvas);
+        if (!inActivePane && cachedDoc !== document) {
+          const paneIframes = Array.from(activePaneRoot.querySelectorAll('iframe'));
+          inActivePane = paneIframes.some(ifr => {
+            try { return ifr.contentDocument === cachedDoc; } catch (e) { return false; }
+          });
+        }
+        if (!inActivePane) cachedTargetChartCanvas = null;
+      } catch (e) {}
+    }
+
     // Fast path: reuse cached target canvas if it is still connected, visible, and valid!
     if (cachedTargetChartCanvas && isValidTradingViewCanvas(cachedTargetChartCanvas, cachedTargetChartCanvas.ownerDocument || document)) {
       return cachedTargetChartCanvas;
     }
     cachedTargetChartCanvas = null;
 
-    const docs = [document];
-    document.querySelectorAll('iframe').forEach(ifr => {
-      try {
-        const ifrRect = ifr.getBoundingClientRect();
-        if (ifrRect.width < 240 || ifrRect.height < 140) return;
-        if (ifr.contentDocument && !docs.includes(ifr.contentDocument)) {
-          docs.push(ifr.contentDocument);
-        }
-      } catch (e) {}
-    });
+    const docs = [];
+    if (activePaneRoot) {
+      activePaneRoot.querySelectorAll('iframe').forEach(ifr => {
+        try {
+          const ifrRect = ifr.getBoundingClientRect();
+          if (ifrRect.width < 240 || ifrRect.height < 140) return;
+          if (ifr.contentDocument && !docs.includes(ifr.contentDocument)) {
+            docs.push(ifr.contentDocument);
+          }
+        } catch (e) {}
+      });
+    }
+    if (docs.length === 0) {
+      docs.push(document);
+      document.querySelectorAll('iframe').forEach(ifr => {
+        try {
+          const ifrRect = ifr.getBoundingClientRect();
+          if (ifrRect.width < 240 || ifrRect.height < 140) return;
+          if (ifr.contentDocument && !docs.includes(ifr.contentDocument)) {
+            docs.push(ifr.contentDocument);
+          }
+        } catch (e) {}
+      });
+    }
 
     let bestCanvas = null;
     let bestArea = 0;
@@ -18102,7 +18287,11 @@
       if (mainSeries) {
         if (typeof mainSeries.symbol === 'function') {
           const s = mainSeries.symbol();
-          if (s && typeof s === 'string') return s.trim();
+          if (s && typeof s === 'string' && s.trim()) return s.trim();
+        }
+        if (typeof mainSeries.actualSymbol === 'function') {
+          const as = mainSeries.actualSymbol();
+          if (as && typeof as === 'string' && as.trim()) return as.trim();
         }
         if (typeof mainSeries.symbolInfo === 'function') {
           const si = mainSeries.symbolInfo();
@@ -18114,7 +18303,7 @@
       }
       if (activeChart && typeof activeChart.symbol === 'function') {
         const s = activeChart.symbol();
-        if (s && typeof s === 'string') return s.trim();
+        if (s && typeof s === 'string' && s.trim()) return s.trim();
       }
     } catch (e) {}
     return lastTrackedInstrument || '';
@@ -18683,8 +18872,15 @@
     return Boolean(dismissed[fvg.key] || (fvg.legacyKey && dismissed[fvg.legacyKey]));
   }
 
-  function getCurrentChartSymbolKey() {
+  function getCurrentChartSymbolKey(preferredMainSeries = null, preferredModel = null) {
     try {
+      // 1. Prefer the actual live mainSeries currently being rendered on this canvas so a stale `activeChart`
+      //    reference (after widget replacement or multi-pane switch) NEVER mislabels this chart with an old symbol!
+      if (preferredMainSeries || preferredModel) {
+        const ms = preferredMainSeries || (preferredModel ? findMainSeriesFromModel(preferredModel) : null);
+        const directSym = getSeriesSymbolIdentifier(ms, preferredModel);
+        if (directSym && String(directSym).trim()) return String(directSym).trim().toUpperCase();
+      }
       if (activeChart && typeof activeChart.symbol === 'function') {
         const s = activeChart.symbol();
         if (s && typeof s === 'string' && s.trim()) return s.trim().toUpperCase();
@@ -23711,7 +23907,28 @@
     const barIntervalSec = (bars.length > 1 && lastBar.timeSec > prevBar.timeSec)
       ? (lastBar.timeSec - prevBar.timeSec)
       : 300;
-    const symbolKey = getCurrentChartSymbolKey();
+    const symbolKey = getCurrentChartSymbolKey(mainSeries, extracted.model);
+    const normRenderedSym = normalizeHypernovaMainSymbol(symbolKey);
+    if (normRenderedSym && normRenderedSym !== 'DEFAULT') {
+      if (lastRenderedChartNormalizedSymbol && normRenderedSym !== lastRenderedChartNormalizedSymbol) {
+        activeHypernovaDrag = null;
+        removeHypernovaOverlayWidgets();
+        removeHypernovaPriceAlertWidgets();
+        removeSpikeGuardPill();
+        removeStandaloneAutoTrailPill();
+        removeFailPriceLineButton('long');
+        removeFailPriceLineButton('short');
+        liveFailPrices = { long: null, short: null };
+        liveEstimatedStopLoss = { side: null, price: null };
+        if (liveOrderTicketTpSlPreview && liveOrderTicketTpSlPreview.symbol && normalizeHypernovaMainSymbol(liveOrderTicketTpSlPreview.symbol) !== normRenderedSym) {
+          liveOrderTicketTpSlPreview = null;
+        }
+        if (liveHypernovaOrderTicketBreach && liveHypernovaOrderTicketBreach.symbol && normalizeHypernovaMainSymbol(liveHypernovaOrderTicketBreach.symbol) !== normRenderedSym) {
+          liveHypernovaOrderTicketBreach = null;
+        }
+      }
+      lastRenderedChartNormalizedSymbol = normRenderedSym;
+    }
     syncCortexManualBuyButton(cortexIndicatorEnabled, symbolKey, latestChartMarketPrice);
     if (floorGuardEnabled && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0) {
       const nowTel = Date.now();
@@ -24919,11 +25136,13 @@
         }
         ctx.restore();
       };
-      drawFailLine(liveFailPrices.long, 'Long', '#10d69a', 'long');
-      drawFailLine(liveFailPrices.short, 'Short', '#f2365b', 'short');
+      const safeFailLong = isChartPositionPricePlausible(liveFailPrices.long, latestChartMarketPrice, 0.1, 10) ? liveFailPrices.long : null;
+      const safeFailShort = isChartPositionPricePlausible(liveFailPrices.short, latestChartMarketPrice, 0.1, 10) ? liveFailPrices.short : null;
+      drawFailLine(safeFailLong, 'Long', '#10d69a', 'long');
+      drawFailLine(safeFailShort, 'Short', '#f2365b', 'short');
 
       if (liveEstimatedStopLoss.side && Number.isFinite(latestChartMarketPrice)) {
-        const failPrice = liveFailPrices[liveEstimatedStopLoss.side];
+        const failPrice = liveEstimatedStopLoss.side === 'long' ? safeFailLong : safeFailShort;
         if (Number.isFinite(failPrice)) {
           const midpoint = (latestChartMarketPrice + failPrice) / 2;
           const tickMap = { ES: 0.25, MES: 0.25, NQ: 0.25, MNQ: 0.25, RTY: 0.1, M2K: 0.1, YM: 1, MYM: 1, CL: 0.01, MCL: 0.01, GC: 0.1, MGC: 0.1 };
@@ -24946,7 +25165,7 @@
       }
 
       const stopEstimate = liveEstimatedStopLoss;
-      if (stopEstimate.side && Number.isFinite(stopEstimate.price)) {
+      if (stopEstimate.side && Number.isFinite(stopEstimate.price) && isChartPositionPricePlausible(stopEstimate.price, latestChartMarketPrice, 0.1, 10)) {
         const stopColor = stopEstimate.side === 'long' ? '#10d69a' : '#f2365b';
         const y = priceToY(stopEstimate.price);
         if (y !== null && Number.isFinite(y)) {
@@ -25059,7 +25278,7 @@
                 const inferredPx = hypernovaYToPrice(extPillInfo.localCenterY);
                 if (Number.isFinite(inferredPx) && inferredPx > 0) p.entryPrice = inferredPx;
               }
-              if (Number.isFinite(p.entryPrice) && p.entryPrice > 0) {
+              if (Number.isFinite(p.entryPrice) && p.entryPrice > 0 && isChartPositionPricePlausible(p.entryPrice, latestChartMarketPrice, 0.15, 6.5)) {
                 bgPos = p;
               }
             }
@@ -25200,6 +25419,7 @@
   const hookedDragDocs = new WeakSet();
   let windowResizeHookedForSessions = false;
   let instrumentSwitchTimers = [];
+  let lastRenderedChartNormalizedSymbol = '';
 
   function handleInstrumentOrChartSwitch(reason = 'symbol_change') {
     log(`Resetting chart & session state on instrument/chart switch (${reason})`);
@@ -25220,8 +25440,28 @@
       hookActiveChartEntityRemovalMethods();
     } catch (e) {}
 
-    // 2. Clear all cached model, series, bar, signature, and canvas references
+    // 2. Clear all cached model, series, bar, signature, canvas, and previous-instrument trade overlay references
     // Note: Clear nativeAutoFvgShapesMap in-memory without calling removeEntity on the previous symbol's saved drawings
+    activeHypernovaDrag = null;
+    removeHypernovaOverlayWidgets();
+    removeHypernovaPriceAlertWidgets();
+    removeSpikeGuardPill();
+    removeStandaloneAutoTrailPill();
+    removeFailPriceLineButton('long');
+    removeFailPriceLineButton('short');
+    liveFailPrices = { long: null, short: null };
+    liveEstimatedStopLoss = { side: null, price: null };
+    liveHypernovaOrderTicketBreach = null;
+    liveOrderTicketTpSlPreview = null;
+    if (ictSessionsCanvas) {
+      try {
+        const clrCtx = ictSessionsCanvas.getContext('2d');
+        if (clrCtx) {
+          clrCtx.setTransform(1, 0, 0, 1, 0, 0);
+          clrCtx.clearRect(0, 0, ictSessionsCanvas.width, ictSessionsCanvas.height);
+        }
+      } catch (e) {}
+    }
     nativeAutoFvgShapesMap.clear();
     globalDrawingEntityMap.clear();
     lastKnownLiveShapeIds.clear();
