@@ -641,6 +641,188 @@ function extractBlock(src, startMarker, endMarker) {
   assert.strictEqual(resMfpTrailOff.slIsTrailing, false);
   assert.strictEqual(resMfpTrailOff.slPrice, null);
 
+  // Case I1: Exact Hypernova Short inline TP/SL row reproduction (Long button has "order-panel-side-button-inactive",
+  // Short button has role="radio" aria-checked="true", SL row has BOTH "-4.43 %" AND "$ 51888.8" direct price input)
+  const prevSym = scraperCtx.getCurrentTopChartSymbolForFlatCheck;
+  const prevTel = scraperCtx.latestChartMarketTelemetry;
+  scraperCtx.getCurrentTopChartSymbolForFlatCheck = () => 'BTC';
+  scraperCtx.latestChartMarketTelemetry = { symbol: 'BTC', livePrice: 51666.0, updatedAt: Date.now() };
+
+  const hnShortDualSlPanel = makeEl('div', {
+    children: [
+      makeEl('span', { text: '10x' }),
+      makeEl('div', {
+        className: 'order-panel-side-toggle order-panel-side-toggle-short',
+        attrs: { role: 'radiogroup', 'aria-label': 'Order side' },
+        children: [
+          makeEl('button', {
+            testId: 'side-buy',
+            className: 'order-panel-side-button order-panel-side-button-inactive active:scale-95',
+            attrs: { role: 'radio', 'aria-checked': 'false' },
+            text: 'Long'
+          }),
+          makeEl('button', {
+            testId: 'side-sell',
+            className: 'order-panel-side-button order-panel-side-button-active',
+            attrs: { role: 'radio', 'aria-checked': 'true' },
+            text: 'Short'
+          })
+        ]
+      }),
+      makeEl('div', { text: 'Amount 50.00 USD', children: [makeEl('input', { ariaLabel: 'Amount', value: '50.00' })] }),
+      makeEl('div', { text: 'TP/SL', children: [makeEl('input', { type: 'checkbox', checked: true })] }),
+      makeEl('div', {
+        className: 'order-panel-tpsl-rows',
+        children: [
+          makeEl('div', {
+            className: 'order-panel-tpsl-row',
+            children: [
+              makeEl('span', { className: 'order-panel-tpsl-row-label', text: 'TP' }),
+              makeEl('div', {
+                className: 'order-panel-tpsl-step',
+                children: [
+                  makeEl('button', { testId: 'tpsl-row-tp-step-down', text: '–' }),
+                  makeEl('label', {
+                    className: 'order-panel-tpsl-row-percent',
+                    children: [
+                      makeEl('input', { testId: 'tpsl-row-tp-percent-input', ariaLabel: 'take profit percent', value: '' }),
+                      makeEl('span', { text: '%' })
+                    ]
+                  }),
+                  makeEl('button', { testId: 'tpsl-row-tp-step-up', text: '+' })
+                ]
+              }),
+              makeEl('label', {
+                className: 'order-panel-tpsl-row-price-field',
+                children: [
+                  makeEl('input', { testId: 'tpsl-row-tp-price-input', ariaLabel: 'take profit price', value: '' })
+                ]
+              })
+            ]
+          }),
+          makeEl('div', {
+            className: 'order-panel-tpsl-row',
+            children: [
+              makeEl('span', { className: 'order-panel-tpsl-row-label', text: 'SL' }),
+              makeEl('div', {
+                className: 'order-panel-tpsl-step',
+                children: [
+                  makeEl('button', { testId: 'tpsl-row-sl-step-down', text: '–' }),
+                  makeEl('label', {
+                    className: 'order-panel-tpsl-row-percent',
+                    children: [
+                      makeEl('input', { testId: 'tpsl-row-sl-percent-input', ariaLabel: 'stop loss percent', value: '-4.43' }),
+                      makeEl('span', { text: '%' })
+                    ]
+                  }),
+                  makeEl('button', { testId: 'tpsl-row-sl-step-up', text: '+' })
+                ]
+              }),
+              makeEl('label', {
+                className: 'order-panel-tpsl-row-price-field',
+                children: [
+                  makeEl('span', { testId: 'tpsl-row-sl-currency', text: '$' }),
+                  makeEl('input', { testId: 'tpsl-row-sl-price-input', ariaLabel: 'stop loss price', value: '51888.8' })
+                ]
+              })
+            ]
+          })
+        ]
+      }),
+      makeEl('div', {
+        className: 'order-panel-rr-summary',
+        children: [
+          makeEl('span', { text: 'Risk $' }),
+          makeEl('input', { testId: 'rr-risk-input', value: '0.22' })
+        ]
+      }),
+      makeEl('button', {
+        testId: 'place-order-button',
+        className: 'order-panel-submit-button order-panel-submit-button-short',
+        text: 'Short BTC'
+      })
+    ]
+  });
+  const resHnShortDual = scraperCtx.scrapeLiveOrderTicketTpSlPreview(hnShortDualSlPanel);
+  assert.strictEqual(resHnShortDual.side, 'short', 'Must detect Hypernova Short side despite "inactive" class on Long button');
+  assert.strictEqual(resHnShortDual.slPrice, 51888.8, 'Must use exact typed SL price $51888.8 instead of recomputing $51437.1 below entry');
+  assert.strictEqual(resHnShortDual.slDecimals, 1);
+  assert.strictEqual(resHnShortDual.tpPrice, null, 'Empty TP and Risk $0.22 must NOT produce a fake TP pill');
+
+  // Case I2: Hypernova Short inline row with ONLY -4.43% filled (price field blank) must compute ABOVE entry (> 51666)
+  const hnShortPctOnlyPanel = makeEl('div', {
+    children: [
+      makeEl('span', { text: '10x' }),
+      makeEl('button', {
+        testId: 'side-buy',
+        className: 'order-panel-side-button order-panel-side-button-inactive',
+        attrs: { role: 'radio', 'aria-checked': 'false' },
+        text: 'Long'
+      }),
+      makeEl('button', {
+        testId: 'side-sell',
+        className: 'order-panel-side-button order-panel-side-button-active',
+        attrs: { role: 'radio', 'aria-checked': 'true' },
+        text: 'Short'
+      }),
+      makeEl('div', { text: 'TP/SL', children: [makeEl('input', { type: 'checkbox', checked: true })] }),
+      makeEl('div', {
+        className: 'order-panel-tpsl-row',
+        children: [
+          makeEl('span', { text: 'SL' }),
+          makeEl('button', { text: '–' }),
+          makeEl('label', { children: [makeEl('input', { testId: 'tpsl-row-sl-percent-input', ariaLabel: 'stop loss percent', value: '-4.43' }), makeEl('span', { text: '%' })] }),
+          makeEl('button', { text: '+' }),
+          makeEl('label', { children: [makeEl('input', { testId: 'tpsl-row-sl-price-input', ariaLabel: 'stop loss price', value: '' })] })
+        ]
+      }),
+      makeEl('button', { testId: 'place-order-button', className: 'order-panel-submit-button-short', text: 'Short BTC' })
+    ]
+  });
+  const resHnShortPctOnly = scraperCtx.scrapeLiveOrderTicketTpSlPreview(hnShortPctOnlyPanel);
+  assert.strictEqual(resHnShortPctOnly.side, 'short', 'Must detect Short side on %-only fallback');
+  assert(resHnShortPctOnly.slPrice > 51666, `Short SL from -4.43% must be ABOVE entry 51666, got ${resHnShortPctOnly.slPrice}`);
+  assert.strictEqual(resHnShortPctOnly.slPrice, 51894.9, '51666 * (1 + 0.0443 / 10) = 51894.9');
+
+  // Case I3: Generic venue inline row (no known data-testids) with BOTH "% stepper" and "$ price" inputs in the same rowEl
+  // plus Tailwind "active:scale-95" class on the inactive Long button (tests Priority B directly!)
+  const genericDualRowPanel = makeEl('div', {
+    children: [
+      makeEl('span', { text: '10x' }),
+      makeEl('button', { className: 'btn-tab active:scale-95', text: 'Long' }),
+      makeEl('button', { className: 'btn-tab is-active', text: 'Short' }),
+      makeEl('div', { text: 'TP/SL', children: [makeEl('input', { type: 'checkbox', checked: true })] }),
+      makeEl('div', {
+        children: [
+          makeEl('span', { text: 'SL' }),
+          makeEl('button', { text: '-' }),
+          makeEl('div', { children: [makeEl('input', { value: '-4.43' }), makeEl('span', { text: '%' })] }),
+          makeEl('button', { text: '+' }),
+          makeEl('div', { children: [makeEl('span', { text: '$' }), makeEl('input', { value: '51888.8' })] })
+        ]
+      }),
+      makeEl('button', { text: 'Short BTC' })
+    ]
+  });
+  const resGenericDual = scraperCtx.scrapeLiveOrderTicketTpSlPreview(genericDualRowPanel);
+  assert.strictEqual(resGenericDual.side, 'short', 'Tailwind active:scale-95 on inactive Long must NOT override active Short');
+  assert.strictEqual(resGenericDual.slPrice, 51888.8, 'Priority B must prefer sibling "$ 51888.8" direct price input over "-4.43 %" stepper');
+
+  // Case I4: findStopLossInput() must return Hypernova's SL price input ("51888.8"), NEVER the SL percent input ("-4.43")
+  const findSlFnBlock = extractBlock(
+    isolatedSrc,
+    'function findStopLossInput(panel)',
+    'function roundStopPrice('
+  );
+  const findSlCtx = { Array, String, Boolean };
+  vm.runInNewContext(`${findSlFnBlock}\nthis.findStopLossInput = findStopLossInput;`, findSlCtx);
+  const foundSlInp = findSlCtx.findStopLossInput(hnShortDualSlPanel);
+  assert.ok(foundSlInp, 'findStopLossInput must locate Hypernova inline SL price input');
+  assert.strictEqual(foundSlInp.value, '51888.8', 'findStopLossInput must select price input (51888.8), NOT percent input (-4.43)');
+
+  scraperCtx.getCurrentTopChartSymbolForFlatCheck = prevSym;
+  scraperCtx.latestChartMarketTelemetry = prevTel;
+
   console.log('✓ Cross-venue order-ticket TP/SL scraping (Hypernova, Vest, MFP including Trailing Stop Loss, Kalshi) verified');
 }
 

@@ -1393,12 +1393,38 @@
 
   function findStopLossInput(panel) {
     if (!panel) return null;
-    const inputs = Array.from(panel.querySelectorAll('input')).filter(input => {
-      const rect = input.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && !['checkbox', 'radio', 'range', 'hidden'].includes(input.type);
-    });
-    return inputs.find(input => /stop\s*loss/i.test(`${input.getAttribute('aria-label') || ''} ${input.placeholder || ''} ${input.name || ''}`)) ||
+    const isVisibleInput = (input) => {
+      if (!input || ['checkbox', 'radio', 'range', 'hidden'].includes(input.type)) return false;
+      const rect = typeof input.getBoundingClientRect === 'function' ? input.getBoundingClientRect() : null;
+      return !rect || (rect.width > 0 && rect.height > 0);
+    };
+    const explicitSelectors = [
+      'input[data-testid="tpsl-row-sl-price-input"]',
+      'input[data-testid="tpsl-sl-price-input"]',
+      'input[data-testid="tpsl-sl-target-input"]',
+      '#stop-loss-price',
+      '#perps-tpsl-sl-price',
+      'input[data-testid="tpsl-input-sl"]'
+    ];
+    if (panel.querySelector) {
+      for (const sel of explicitSelectors) {
+        const el = panel.querySelector(sel);
+        if (isVisibleInput(el)) return el;
+      }
+    }
+    const inputs = Array.from(panel.querySelectorAll('input')).filter(isVisibleInput);
+    const getInputMeta = (input) => `${input.getAttribute('data-testid') || ''} ${input.getAttribute('aria-label') || ''} ${input.placeholder || ''} ${input.name || ''} ${input.id || ''}`;
+    const isPercentOrOffsetInput = (input) => {
+      const m = getInputMeta(input);
+      if (/%|\b(percent|pct|roe|trail)\b/i.test(m) && !/\bprice\b/i.test(m)) return true;
+      const parentTxt = String((input.parentElement && input.parentElement.textContent) || '');
+      if (parentTxt.includes('%') && !/\bprice\b/i.test(m)) return true;
+      return false;
+    };
+    return inputs.find(input => !isPercentOrOffsetInput(input) && /stop\s*loss/i.test(getInputMeta(input)) && /\bprice\b/i.test(getInputMeta(input))) ||
+      inputs.find(input => !isPercentOrOffsetInput(input) && /stop\s*loss/i.test(getInputMeta(input))) ||
       inputs.find(input => {
+        if (isPercentOrOffsetInput(input)) return false;
         let node = input.parentElement;
         for (let depth = 0; node && node !== panel && depth < 4; depth++, node = node.parentElement) {
           const text = (node.innerText || node.textContent || '').toLowerCase();
@@ -9475,7 +9501,7 @@
       document.querySelector('#rail-right'),
       document.querySelector('.trade-right-column'),
       document.querySelector('[data-testid="trade-panel"]'),
-      document.querySelector('[data-testid="tpsl-toggle"], [data-testid="tpsl-input-tp"], [data-testid="tpsl-input-sl"], [data-testid="tpsl-tp-price-input"], [data-testid="tpsl-sl-price-input"]')?.closest('[data-testid="order-form"], .vest-cortex-oe-drawer, .trade-right-column, #rail-right, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside'),
+      document.querySelector('[data-testid="tpsl-toggle"], [data-testid="tpsl-input-tp"], [data-testid="tpsl-input-sl"], [data-testid="tpsl-row-tp-price-input"], [data-testid="tpsl-row-sl-price-input"], [data-testid="tpsl-tp-price-input"], [data-testid="tpsl-sl-price-input"]')?.closest('[data-testid="order-form"], .vest-cortex-oe-drawer, .trade-right-column, #rail-right, [role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"], form, section, aside'),
       typeof getOrderTicketPanel === 'function' ? getOrderTicketPanel() : null,
       ...Array.from(document.querySelectorAll('[role="dialog"], [data-slot="dialog-content"], [data-slot="drawer-content"]'))
     ].filter(Boolean);
@@ -9506,7 +9532,7 @@
     if (/\b(close|cancel|flatten|flat|reverse|edit|tp\/sl|market|limit|scale|twap|deposit|withdraw|connect|login|approve|max|25%|50%|75%|100%|leverage|margin|settings|details|expand|positions|orders|history|confirm\s*close)\b/i.test(rawText)) {
       return { isSubmit: false, side: null };
     }
-    if (btn.getAttribute && (btn.getAttribute('role') === 'tab' || btn.getAttribute('aria-selected') !== null)) {
+    if (btn.getAttribute && (btn.getAttribute('role') === 'tab' || btn.getAttribute('role') === 'radio' || btn.getAttribute('aria-selected') !== null)) {
       return { isSubmit: false, side: null };
     }
 
@@ -9551,20 +9577,96 @@
     if (isBuyLongText) side = 'long';
     else if (isSellShortText) side = 'short';
     else {
-      // Infer active side from selected Long/Short tab inside panel
-      const panelTxt = String(panel.textContent || '');
-      const activeTabBtn = Array.from(panel.querySelectorAll('button[aria-selected="true"], button[data-state="active"], [role="tab"][aria-selected="true"]'))
-        .find(b => /\b(buy|long|sell|short)\b/i.test(b.textContent || ''));
-      if (activeTabBtn) {
-        side = /\b(sell|short)\b/i.test(activeTabBtn.textContent || '') ? 'short' : 'long';
-      } else if (/short/i.test(combined) && !/long/i.test(combined)) {
-        side = 'short';
-      } else {
-        side = /\bsell\b/i.test(panelTxt) && !/\bbuy\b/i.test(panelTxt) ? 'short' : 'long';
+      // Infer active side from selected Long/Short radio/tab or active submit button inside panel
+      side = detectFloorGuardTicketSide(panel);
+      if (!side) {
+        const panelTxt = String(panel.textContent || '');
+        if (/short/i.test(combined) && !/long/i.test(combined)) {
+          side = 'short';
+        } else {
+          side = /\bsell\b/i.test(panelTxt) && !/\bbuy\b/i.test(panelTxt) ? 'short' : 'long';
+        }
       }
     }
 
     return { isSubmit: true, side, panel };
+  }
+
+  function hasExactActiveSideClass(el) {
+    if (!el) return false;
+    const rawCls = typeof el.className === 'string'
+      ? el.className
+      : String((el.getAttribute && el.getAttribute('class')) || '');
+    if (!rawCls) return false;
+    const tokens = rawCls.trim().split(/\s+/);
+    for (const tok of tokens) {
+      if (!tok || tok.includes(':')) continue; // Skip Tailwind pseudo-state classes (e.g. active:scale-95)
+      const low = tok.toLowerCase();
+      if (/inactive|unselected|deselected|disabled/.test(low)) continue;
+      if (/^(?:active|selected|checked)$/.test(low) || /(?:^|[-_])(?:active|selected|checked)$/.test(low)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function detectFloorGuardTicketSide(panel) {
+    if (!panel || !panel.querySelectorAll) return null;
+    const controls = Array.from(panel.querySelectorAll('button, [role="radio"], [role="tab"]'));
+    const sideOfControl = (el) => {
+      const tid = String((el.getAttribute && el.getAttribute('data-testid')) || '').toLowerCase();
+      if (tid === 'side-buy') return 'long';
+      if (tid === 'side-sell') return 'short';
+      const t = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/^(buy\s*\/\s*long|long|buy)$/i.test(t)) return 'long';
+      if (/^(sell\s*\/\s*short|short|sell)$/i.test(t)) return 'short';
+      return null;
+    };
+
+    // 1. Semantic ARIA / data-state active side toggle (supports Hypernova role="radio" aria-checked="true", MFP tabs, etc.)
+    const semanticSides = new Set();
+    for (const el of controls) {
+      const s = sideOfControl(el);
+      if (!s) continue;
+      const isAct = Boolean(
+        el.getAttribute && (
+          el.getAttribute('aria-checked') === 'true' ||
+          el.getAttribute('aria-selected') === 'true' ||
+          el.getAttribute('aria-pressed') === 'true' ||
+          el.getAttribute('data-state') === 'active' ||
+          el.getAttribute('data-active') === 'true'
+        )
+      );
+      if (isAct) semanticSides.add(s);
+    }
+    if (semanticSides.size === 1) return Array.from(semanticSides)[0];
+
+    // 2. Explicit single directional submit button (e.g. Hypernova "Short BTC" / data-testid="place-order-button", MFP "Sell / Short BTC")
+    const submitSides = new Set();
+    for (const el of controls) {
+      const tid = String((el.getAttribute && el.getAttribute('data-testid')) || '').toLowerCase();
+      const cls = typeof el.className === 'string' ? el.className : String((el.getAttribute && el.getAttribute('class')) || '');
+      const t = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (tid === 'place-order-button' || /\border-panel-submit-button-(long|short)\b/i.test(cls)) {
+        if (/\border-panel-submit-button-short\b/i.test(cls) || /\b(short|sell)\b/i.test(t)) submitSides.add('short');
+        else if (/\border-panel-submit-button-long\b/i.test(cls) || /\b(long|buy)\b/i.test(t)) submitSides.add('long');
+        continue;
+      }
+      if (/^(?:place\s+|open\s+|confirm\s+)?(?:buy\s*\/\s*long|sell\s*\/\s*short|long|short|buy|sell)\s+[A-Z0-9._-]+$/i.test(t)) {
+        submitSides.add(/\b(short|sell)\b/i.test(t) ? 'short' : 'long');
+      }
+    }
+    if (submitSides.size === 1) return Array.from(submitSides)[0];
+
+    // 3. Exact non-negative active class token (rejects "inactive" and Tailwind "active:...")
+    const classSides = new Set();
+    for (const el of controls) {
+      const s = sideOfControl(el);
+      if (s && hasExactActiveSideClass(el)) classSides.add(s);
+    }
+    if (classSides.size === 1) return Array.from(classSides)[0];
+
+    return null;
   }
 
   function scrapeOrderTicketSnapshot(panel, explicitSide = null) {
@@ -9589,12 +9691,11 @@
 
     // Determine active side
     let side = explicitSide === 'short' ? 'short' : (explicitSide === 'long' ? 'long' : null);
-    if (!side && panel && panel.querySelectorAll) {
-      const activeSideTab = Array.from(panel.querySelectorAll('button[aria-selected="true"], button[data-state="active"], [role="tab"][aria-selected="true"]'))
-        .find(b => /^(buy|sell|long|short|buy\s*\/\s*long|sell\s*\/\s*short)$/i.test((b.textContent || '').trim()));
-      if (activeSideTab) {
-        side = /\b(sell|short)\b/i.test(activeSideTab.textContent || '') ? 'short' : 'long';
-      }
+    if (!side && panel) {
+      side = detectFloorGuardTicketSide(panel);
+    }
+    if (!side && typeof lastInteractedOrderSide === 'string' && lastInteractedOrderSide) {
+      side = lastInteractedOrderSide;
     }
     if (!side) side = 'long';
 
@@ -10016,7 +10117,7 @@
     if (rawStr === null || rawStr === undefined) return null;
     const cleaned = String(rawStr).replace(/[$,\s]/g, '').trim();
     if (!cleaned || /^[-–—]+$/.test(cleaned) || /n\/a/i.test(cleaned)) return null;
-    if (!/^[+-]?\d+(?:\.\d*)?$/.test(cleaned)) return null;
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(cleaned)) return null;
     const val = Number(cleaned);
     if (!Number.isFinite(val) || val <= 0) return null;
     const dotIdx = cleaned.indexOf('.');
@@ -10045,27 +10146,84 @@
     return true;
   }
 
+  function hasExactActiveOrderTicketClass(el) {
+    if (!el) return false;
+    const rawCls = typeof el.className === 'string'
+      ? el.className
+      : String((el.getAttribute && el.getAttribute('class')) || '');
+    if (!rawCls) return false;
+    const tokens = rawCls.trim().split(/\s+/);
+    for (const tok of tokens) {
+      if (!tok || tok.includes(':')) continue; // Ignore Tailwind state utilities like active:scale-95
+      const low = tok.toLowerCase();
+      if (/inactive|unselected|deselected|disabled/.test(low)) continue;
+      if (/^(?:active|selected|checked)$/.test(low) || /(?:^|[-_])(?:active|selected|checked)$/.test(low)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function detectOrderTicketSideAndContext(panel) {
     const panelText = panel ? String(panel.innerText || panel.textContent || '').replace(/\s+/g, ' ') : '';
     let side = null;
     if (panel && panel.querySelectorAll) {
-      const activeBtns = Array.from(panel.querySelectorAll(
-        'button[aria-selected="true"], button[data-state="active"], [role="tab"][aria-selected="true"], button[aria-pressed="true"], button[class*="active" i], button[class*="selected" i]'
-      ));
-      for (const b of activeBtns) {
-        const t = String(b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
-        if (/^(buy\s*\/\s*long|long|buy)$/i.test(t)) { side = 'long'; break; }
-        if (/^(sell\s*\/\s*short|short|sell)$/i.test(t)) { side = 'short'; break; }
+      const controls = Array.from(panel.querySelectorAll('button, [role="radio"], [role="tab"]'));
+      const sideOfControl = (el) => {
+        const tid = String((el.getAttribute && el.getAttribute('data-testid')) || '').toLowerCase();
+        if (tid === 'side-buy') return 'long';
+        if (tid === 'side-sell') return 'short';
+        const t = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(buy\s*\/\s*long|long|buy)$/i.test(t)) return 'long';
+        if (/^(sell\s*\/\s*short|short|sell)$/i.test(t)) return 'short';
+        return null;
+      };
+
+      // 1. Semantic ARIA / data-state active side toggle (Hypernova role="radio" aria-checked="true", MFP tabs, etc.)
+      const semanticSides = new Set();
+      for (const el of controls) {
+        const s = sideOfControl(el);
+        if (!s) continue;
+        const isAct = Boolean(
+          el.getAttribute && (
+            el.getAttribute('aria-checked') === 'true' ||
+            el.getAttribute('aria-selected') === 'true' ||
+            el.getAttribute('aria-pressed') === 'true' ||
+            el.getAttribute('data-state') === 'active' ||
+            el.getAttribute('data-active') === 'true'
+          )
+        );
+        if (isAct) semanticSides.add(s);
       }
+      if (semanticSides.size === 1) side = Array.from(semanticSides)[0];
+
+      // 2. Explicit single directional submit button (Hypernova "Short BTC" / place-order-button, MFP "Sell / Short BTC")
       if (!side) {
-        // Hypernova & MFP submit button often says "Long NVDA", "Short NVDA", "Sell / Short BTC", or "Buy / Long BTC"
-        const submitBtn = Array.from(panel.querySelectorAll('button')).find(b => {
-          const t = String(b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
-          return /^(?:place\s+|open\s+)?(?:buy\s*\/\s*long|sell\s*\/\s*short|long|short|buy|sell)\s+[A-Z0-9._-]+$/i.test(t);
-        });
-        if (submitBtn) {
-          side = /\b(short|sell)\b/i.test(submitBtn.innerText || submitBtn.textContent || '') ? 'short' : 'long';
+        const submitSides = new Set();
+        for (const el of controls) {
+          const tid = String((el.getAttribute && el.getAttribute('data-testid')) || '').toLowerCase();
+          const cls = typeof el.className === 'string' ? el.className : String((el.getAttribute && el.getAttribute('class')) || '');
+          const t = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+          if (tid === 'place-order-button' || /\border-panel-submit-button-(long|short)\b/i.test(cls)) {
+            if (/\border-panel-submit-button-short\b/i.test(cls) || /\b(short|sell)\b/i.test(t)) submitSides.add('short');
+            else if (/\border-panel-submit-button-long\b/i.test(cls) || /\b(long|buy)\b/i.test(t)) submitSides.add('long');
+            continue;
+          }
+          if (/^(?:place\s+|open\s+|confirm\s+)?(?:buy\s*\/\s*long|sell\s*\/\s*short|long|short|buy|sell)\s+[A-Z0-9._-]+$/i.test(t)) {
+            submitSides.add(/\b(short|sell)\b/i.test(t) ? 'short' : 'long');
+          }
         }
+        if (submitSides.size === 1) side = Array.from(submitSides)[0];
+      }
+
+      // 3. Exact non-negative active class token on side buttons (never matches "inactive" or Tailwind "active:...")
+      if (!side) {
+        const classSides = new Set();
+        for (const el of controls) {
+          const s = sideOfControl(el);
+          if (s && hasExactActiveOrderTicketClass(el)) classSides.add(s);
+        }
+        if (classSides.size === 1) side = Array.from(classSides)[0];
       }
     }
     if (!side && lastInteractedOrderSide) side = lastInteractedOrderSide;
@@ -10353,6 +10511,7 @@
 
     // 2. Priority A: Direct explicit known-venue price inputs
     const directTpSelectors = [
+      'input[data-testid="tpsl-row-tp-price-input"]',
       'input[data-testid="tpsl-tp-price-input"]',
       'input[data-testid="tpsl-tp-target-input"]',
       '.tpsl-modal-level-card[data-kind="tp"] .tpsl-modal-level-price input',
@@ -10363,6 +10522,7 @@
       'input[data-testid^="tpsl-edit-tp-input-"]'
     ];
     const directSlSelectors = [
+      'input[data-testid="tpsl-row-sl-price-input"]',
       'input[data-testid="tpsl-sl-price-input"]',
       'input[data-testid="tpsl-sl-target-input"]',
       '.tpsl-modal-level-card[data-kind="sl"] .tpsl-modal-level-price input',
@@ -10503,15 +10663,15 @@
         const rawVal = String(inp.value || '').trim();
         if (!rawVal) continue;
         const meta = `${inp.id || ''} ${inp.name || ''} ${inp.getAttribute('data-testid') || ''} ${inp.getAttribute('aria-label') || ''} ${inp.placeholder || ''}`.toLowerCase();
-        // Exclude known non-TP/SL order inputs
-        if (/\b(amount|size|qty|quantity|margin|leverage|slippage|limit\s*price|entry\s*price|trigger\s*qty|search|filter)\b/i.test(meta)) continue;
+        // Exclude known non-TP/SL order inputs (including Hypernova's Risk/Reward summary inputs)
+        if (/\b(amount|size|qty|quantity|margin|leverage|slippage|limit\s*price|entry\s*price|trigger\s*qty|search|filter|rr-risk|rr-reward|risk-input|reward-input)\b/i.test(meta)) continue;
 
         let kind = null;
         let rowEl = inp.parentElement;
 
-        if (/\b(take\s*profit|tp\s*price|tpsl-tp|^tp$)\b/i.test(meta) && !/stop\s*loss|\bsl\b/i.test(meta)) {
+        if (/\b(take\s*profit|tp\s*price|tpsl-tp|tpsl-row-tp|^tp$)\b/i.test(meta) && !/stop\s*loss|\bsl\b/i.test(meta)) {
           kind = 'tp';
-        } else if (/\b(stop\s*loss|sl\s*price|tpsl-sl|^sl$)\b/i.test(meta) && !/take\s*profit|\btp\b/i.test(meta)) {
+        } else if (/\b(stop\s*loss|sl\s*price|tpsl-sl|tpsl-row-sl|^sl$)\b/i.test(meta) && !/take\s*profit|\btp\b/i.test(meta)) {
           kind = 'sl';
         } else {
           // Walk up 1..4 ancestors to find a compact TP or SL row container
@@ -10528,18 +10688,50 @@
 
         if (!kind) continue;
 
-        // Determine if this input is a percentage (%), dollar gain/loss ($), or direct price input
-        const nearText = String((inp.parentElement && inp.parentElement.textContent) || '') + ' ' + String((rowEl && rowEl.textContent) || '');
+        // If kind was resolved via meta (e.g. aria-label="stop loss percent"), still locate the enclosing TP/SL row for sibling lookup
+        if (rowEl === inp.parentElement) {
+          let node = inp.parentElement;
+          for (let d = 0; node && node !== container && d < 4; d++, node = node.parentElement) {
+            const txt = String(node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+            if (txt.length > 140) break;
+            const hasTp = /\b(take\s*profit|tp)\b/i.test(txt);
+            const hasSl = /\b(stop\s*loss|sl)\b/i.test(txt);
+            if ((kind === 'tp' && hasTp && !hasSl) || (kind === 'sl' && hasSl && !hasTp)) {
+              rowEl = node;
+              break;
+            }
+          }
+        }
+
+        // Determine if THIS specific input is a percentage (%), dollar gain/loss ($), or direct price input.
+        // Never allow a sibling "%" stepper inside the same rowEl to taint a direct "$ price" input!
+        const parentText = String((inp.parentElement && inp.parentElement.textContent) || '');
+        const rowText = String((rowEl && rowEl.textContent) || '');
+        const rowVisibleInputCount = rowEl && rowEl.querySelectorAll
+          ? Array.from(rowEl.querySelectorAll('input')).filter(x =>
+              !['checkbox', 'radio', 'range', 'hidden', 'button', 'submit'].includes(x.type) &&
+              isOrderTicketElementVisible(x)
+            ).length
+          : 1;
+        const hasExplicitPriceMeta = /\bprice\b/i.test(meta) && !/%|\b(percent|pct|roe)\b/i.test(meta);
+        const hasDirectCurrencyParent =
+          parentText.includes('$') &&
+          !parentText.includes('%') &&
+          !/\b(gain|loss|pnl|profit|reward|risk|percent|pct|roe)\b/i.test(`${meta} ${parentText}`);
+        const isExplicitPriceInput = hasExplicitPriceMeta || hasDirectCurrencyParent;
         const isPctInput =
-          /%/.test(meta) ||
-          /\b(percent|pct|roe)\b/i.test(meta) ||
-          (inp.parentElement && String(inp.parentElement.textContent || '').includes('%')) ||
-          (rowEl && /(?:^|\s)[−\-]\s*.*%\s*\+/.test(nearText)) ||
-          (rowEl && /%/.test(nearText) && !/\bprice\b/i.test(meta));
+          !isExplicitPriceInput && (
+            /%/.test(meta) ||
+            /\b(percent|pct|roe)\b/i.test(meta) ||
+            parentText.includes('%') ||
+            (rowVisibleInputCount <= 1 && rowEl && /(?:^|\s)[−–\-]\s*.*%\s*\+/.test(rowText)) ||
+            (rowVisibleInputCount <= 1 && rowEl && /%/.test(rowText))
+          );
         const isGainLossUsdInput =
+          !isExplicitPriceInput &&
           !isPctInput &&
           (/\b(gain|loss|pnl|profit|reward|risk)\b/i.test(meta) ||
-            (rowEl && /\b(gain|loss)\b/i.test(String(rowEl.textContent || '')) && !/\bprice\b/i.test(meta)));
+            (rowVisibleInputCount <= 1 && rowEl && /\b(gain|loss)\b/i.test(rowText)));
 
         candidates.push({ inp, rawVal, kind, rowEl, isPctInput, isGainLossUsdInput, priority: (isPctInput || isGainLossUsdInput) ? 1 : 0 });
       }
@@ -10605,7 +10797,7 @@
       for (const ep of explicitPanels) addContainer(ep);
 
       const knownTpSlAnchors = document.querySelectorAll(
-        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #stop-loss-trailing, #enable-tp-sl, #perps-tpsl-tp-price, #perps-tpsl-sl-price, [data-testid="tpsl-toggle"]'
+        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-row-tp-price-input"], input[data-testid="tpsl-row-sl-price-input"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #stop-loss-trailing, #enable-tp-sl, #perps-tpsl-tp-price, #perps-tpsl-sl-price, [data-testid="tpsl-toggle"]'
       );
       for (const anchor of knownTpSlAnchors) {
         if (!anchor || isElementInsideCortexMobileUi(anchor)) continue;
@@ -10645,7 +10837,7 @@
     // Final guaranteed safety net: if explicit direct TP/SL inputs exist in document.body but weren't inside matched containers
     if (!panelArg && !bestTp && !bestSl && document.body && !containers.includes(document.body)) {
       const hasDirectInBody = Boolean(document.querySelector(
-        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #stop-loss-trailing, #perps-tpsl-tp-price, #perps-tpsl-sl-price'
+        'input[data-testid="tpsl-input-tp"], input[data-testid="tpsl-input-sl"], input[data-testid="tpsl-row-tp-price-input"], input[data-testid="tpsl-row-sl-price-input"], input[data-testid="tpsl-tp-price-input"], input[data-testid="tpsl-sl-price-input"], #take-profit-price, #stop-loss-price, #stop-loss-trailing, #perps-tpsl-tp-price, #perps-tpsl-sl-price'
       ));
       if (hasDirectInBody) {
         const ctx = detectOrderTicketSideAndContext(document.body);

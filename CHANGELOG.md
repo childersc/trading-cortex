@@ -1,6 +1,20 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.196`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.197`) are documented in this file.
+
+---
+
+## [v1.1.197] — 2026-12-04
+
+### 🔧 Fixed Hypernova Pre-Order Stop Loss / Take Profit Price Mismatch & Short Side Detection
+- **Direct Inline TP/SL Price Input Priority (`content/content-isolated.js`)**:
+  - Added Hypernova's inline compact Order Entry price inputs (`input[data-testid="tpsl-row-tp-price-input"]` and `input[data-testid="tpsl-row-sl-price-input"]`) directly to Priority A, panel discovery, and `findStopLossInput()` so typing a Stop Loss or Take Profit price (e.g., `$51,888.8` on a Short) ALWAYS draws the chart preview pill at the **exact typed price** instead of falling back to the sibling `-4.43 %` stepper input.
+  - Hardened Priority B (`scrapeOrderTicketTpSlFromContainer`) so a sibling `%` stepper inside the same TP/SL row container can NEVER taint a direct `$ price` input, and excluded Hypernova's Risk/Reward summary inputs (`rr-risk-input`, `rr-reward-input`).
+- **Fixed Short Side Detection & Floor Protection Guard False Alarm (`content/content-isolated.js`)**:
+  - Fixed the substring bug where `button[class*="active" i]` falsely matched Hypernova's **inactive** `Long` button (`order-panel-side-button-inactive` contains `"active"`!) and Tailwind `active:...` utility classes, causing Cortex to treat Short tickets as Long — which flipped `%`-based Stop Loss calculations below entry AND caused **Floor Protection Guard** to falsely display `FLOOR BREACH DANGER (LONG) · Breach ... (0.00% · 0.0 bars)` and misread the SL percent (`-4.43`) as an SL price (`$4.43`).
+  - Upgraded active side detection in both `detectOrderTicketSideAndContext()` and **Floor Protection Guard** (`detectFloorGuardTicketSide()`, `scrapeOrderTicketSnapshot()`, `isFloorGuardOrderSubmitButton()`) to check semantic `role="radio" aria-checked="true"` / `aria-selected="true"` / `aria-pressed="true"` / `data-state="active"` first, then dedicated directional submit buttons (`Short BTC` / `place-order-button` / `Sell / Short BTC`), then exact non-negative active class tokens (strictly rejecting `inactive` and Tailwind `active:...` prefixes).
+- **Regression Tests (`tests/ticket-tpsl-and-hn-chart-click.test.js`, `tests/floor-protection-guard.test.js`)**:
+  - Added end-to-end VM regression tests reproducing Hypernova's exact Short inline SL row (`-4.43 %` + `$ 51888.8`), `order-panel-side-button-inactive` / Tailwind `active:scale-95` traps, `%`-only Short fallback, generic dual-input rows, `findStopLossInput()`, and Floor Protection Guard Short breach distance & SL risk math.
 
 ---
 

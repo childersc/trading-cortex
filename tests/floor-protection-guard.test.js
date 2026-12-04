@@ -386,4 +386,137 @@ const engineBlock = extractBlock(
   console.log('  PASS 4: Structural Settings UI, dropdown, telemetry bridge & CSS checks');
 }
 
+// 5. Hypernova Short side detection + SL price (never percent) regression test
+{
+  const findSlBlock = extractBlock(
+    isolatedSrc,
+    'function findStopLossInput(panel)',
+    'function roundStopPrice('
+  );
+
+  const makeEl = (tag, opts = {}) => {
+    const attrs = { ...(opts.attrs || {}) };
+    if (opts.testId) attrs['data-testid'] = opts.testId;
+    if (opts.ariaLabel) attrs['aria-label'] = opts.ariaLabel;
+    if (opts.className) attrs.class = opts.className;
+    const el = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      id: opts.id || '',
+      type: opts.type || (tag === 'input' ? 'text' : ''),
+      name: opts.name || '',
+      value: opts.value !== undefined ? String(opts.value) : '',
+      className: opts.className || '',
+      children: [],
+      parentElement: null,
+      _ownText: opts.text || '',
+      get textContent() {
+        return this._ownText + (this.children.length ? ' ' + this.children.map(c => c.textContent).join(' ') : '');
+      },
+      get innerText() { return this.textContent; },
+      getAttribute: (k) => (Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null),
+      getBoundingClientRect: () => ({ width: 120, height: 28 }),
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (sel.includes('button') && c.tagName === 'BUTTON') out.push(c);
+            else if (sel.includes('input') && c.tagName === 'INPUT') out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) {
+        const m = sel.match(/\[data-testid="([^"]+)"\]/);
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (m && c.getAttribute('data-testid') === m[1]) return c;
+            const d = walk(c);
+            if (d) return d;
+          }
+          return null;
+        };
+        return walk(this);
+      }
+    };
+    for (const ch of (opts.children || [])) {
+      ch.parentElement = el;
+      el.children.push(ch);
+    }
+    return el;
+  };
+
+  const hnShortPanel = makeEl('div', {
+    text: 'Order Value $50.00 Fee $0.02 Breach Price $54,589',
+    children: [
+      makeEl('button', {
+        testId: 'side-buy',
+        className: 'order-panel-side-button order-panel-side-button-inactive',
+        attrs: { role: 'radio', 'aria-checked': 'false' },
+        text: 'Long'
+      }),
+      makeEl('button', {
+        testId: 'side-sell',
+        className: 'order-panel-side-button order-panel-side-button-active',
+        attrs: { role: 'radio', 'aria-checked': 'true' },
+        text: 'Short'
+      }),
+      makeEl('div', {
+        text: 'SL',
+        children: [
+          makeEl('label', { children: [makeEl('input', { testId: 'tpsl-row-sl-percent-input', ariaLabel: 'stop loss percent', value: '-4.43' }), makeEl('span', { text: '%' })] }),
+          makeEl('label', { children: [makeEl('span', { text: '$' }), makeEl('input', { testId: 'tpsl-row-sl-price-input', ariaLabel: 'stop loss price', value: '51888.8' })] })
+        ]
+      }),
+      makeEl('button', {
+        testId: 'place-order-button',
+        className: 'order-panel-submit-button order-panel-submit-button-short',
+        text: 'Short BTC'
+      })
+    ]
+  });
+
+  const ctx = {
+    Date, Math, Number, String, Boolean, Array, Object, Set, console,
+    isTopWindow: true,
+    currentInstrument: 'BTC',
+    latestFailPrices: {},
+    latestChartMarketTelemetry: { symbol: 'BTC', livePrice: 51666, avgBarRange: 180, resolution: '1m' },
+    getChartVisualsHostFirmId: () => 'hypernova',
+    getAutoTrailHostFirmId: () => 'hypernova',
+    scrapeHypernovaOrderTicketBreachPrice: () => ({ price: 54589 }),
+    isElementInsideCortexMobileUi: () => false,
+    parseHypernovaNumber: (t) => Number(String(t || '').replace(/[^0-9.-]/g, ''))
+  };
+  vm.runInNewContext(
+    `${cfgBlock}
+     ${findSlBlock}
+     ${engineBlock}
+     this.scrapeOrderTicketSnapshot = scrapeOrderTicketSnapshot;
+     this.evaluateFloorProtectionRisk = evaluateFloorProtectionRisk;
+     this.isFloorGuardOrderSubmitButton = isFloorGuardOrderSubmitButton;`,
+    ctx
+  );
+
+  const snap = ctx.scrapeOrderTicketSnapshot(hnShortPanel, null);
+  assert.strictEqual(snap.side, 'short', 'Floor Guard must detect Hypernova Short side (not LONG)');
+  assert.strictEqual(snap.stopLossPrice, 51888.8, 'Floor Guard must read SL price 51888.8 (not percent -4.43)');
+
+  const risk = ctx.evaluateFloorProtectionRisk({
+    cfg: { enabled: true },
+    ticket: snap,
+    floor: { dailyFloor: 4850, dailyBuffer: 2.87 },
+    market: { livePrice: 51666, avgBarRange: 180, resolution: '1m' }
+  });
+  assert.strictEqual(risk.side, 'short');
+  assert(risk.breachDistPct > 5.0, `Short breach $54,589 above $51,666 must be >5% away (not 0.00%!), got ${risk.breachDistPct}`);
+  assert(risk.slLossUsd > 0 && risk.slLossUsd < 1.0, `SL $51,888.8 on $50 Short must be ~$0.22 loss (not $50+!), got ${risk.slLossUsd}`);
+
+  // Clicking Hypernova Long/Short radio toggle must NOT be intercepted as an order submit button
+  const shortRadio = hnShortPanel.querySelector('[data-testid="side-sell"]');
+  assert.strictEqual(ctx.isFloorGuardOrderSubmitButton(shortRadio, hnShortPanel).isSubmit, false, 'Hypernova role="radio" side toggle must never be treated as submit');
+  console.log('  PASS 5: Hypernova Short side detection, SL price vs percent, & accurate Short breach distance');
+}
+
 console.log('All Cortex Floor Protection Guard Tests PASSED!');

@@ -1,3 +1,9 @@
+Trading Cortex v1.1.197 — Fixed Hypernova Stop Loss Chart Price Mismatch & Short Side Detection
+
+- **Fixed Stop Loss / Take Profit Chart Line Showing Wrong Price on Short Tickets (`v1.1.197`)**:
+  - Fixed a dual bug on Hypernova's inline Order Entry TP/SL rows where Cortex was reading the `- %` stepper instead of your typed `$` price field AND misdetecting **Short** tickets as **Long** (because Hypernova's inactive `Long` button uses class `order-panel-side-button-inactive`, which matched the substring `active`!).
+  - Cortex now reads Hypernova's direct inline `tpsl-row-tp-price-input` / `tpsl-row-sl-price-input` fields directly (so typing `$51,888.8` prints the Stop Loss pill at **`$51,888.8`** above current price for a Short, never back-calculated below entry), prevents sibling `%` steppers from tainting direct `$ price` inputs on any venue, and fixes **Floor Protection Guard** side & SL price detection so Short orders accurately show `(SHORT)` and the true breach distance and SL dollar risk.
+
 Trading Cortex v1.1.196 — Built-In Pine Script Editor & Live Chart Runtime (v4 / v5 / v6)
 
 - **Built-In Pine Script Editor & In-Browser Runtime (`v1.1.196`)**:
