@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.197`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.198`) are documented in this file.
+
+---
+
+## [v1.1.198] — 2026-12-04
+
+### 🔧 Fixed X'd Stop Loss / Take Profit Staying Stuck on Chart Until Page Refresh
+- **Fixed Immortal Cached TP/SL Resurrection (`content/content-isolated.js`)**:
+  - Fixed `getMergedVenueOpenPositions()`, which unconditionally fell back to `prev.tpPrice` / `prev.slPrice` (from `lastKnownDomPositions`) and stale `lastApiCapturedPositions` whenever a live Positions table row updated to `-- / --` (`tpPrice: null` / `slPrice: null`). Once a trade had an SL or TP, cancelling it with `[×]` hid the box for 3.5 seconds and then permanently resurrected the old SL/TP box until page refresh.
+  - Tagged authoritative DOM TP/SL columns (`tpSlAuthoritative` + `tpSlBusy` across Hypernova desktop/mobile and Kalshi Pro) so live `-- / --` clears both `lastKnownDomPositions` and `lastApiCapturedPositions` immediately, and stopped falling back to stale `prev.tpPrice` / `prev.slPrice` on venues without a TP/SL column (e.g. My Funded Perps).
+  - Added `clearCachedVenuePositionTpSl()` to immediately wipe `lastKnownDomPositions`, `lastApiCapturedPositions`, and `trackedHypernovaPositionsForAlerts` on every TP/SL cancel (including `cacheOnly` notices when a native chart cancel handler runs directly).
+- **Instant Chart Removal & Live Native Sync (`content/content-main.js`)**:
+  - Updated the `[×]` clear button handler (`clearBtn.onclick`) and `VEST_TV_HYPERNOVA_TP_SL_RESULT` to immediately remove the TP/SL DOM widget on click (`removeHypernovaOverlayWidgets(kind)`), wipe matching `liveHypernovaPositions` and `mfpCachedChartTpSlBySymbol` entries, extend the clear-settle window to 6.5s, and always notify the isolated world (`cacheOnly: Boolean(cancelledNative)`) so caches stay in sync.
+  - Updated `resolveActiveHypernovaPosition()` so authoritative live DOM `-- / --` prevents lingering native chart lines from resurrecting a cancelled TP/SL, and when viewing non-Positions tabs (e.g. `Open Orders`) on Hypernova, live TradingView native lines override stale cached DOM TP/SL.
+- **Regression Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added VM regression tests verifying authoritative DOM `-- / --` clears, tab-switch cache safety, `clearCachedVenuePositionTpSl()`, live native override on Open Orders tab, and immediate `[×]` widget removal.
 
 ---
 

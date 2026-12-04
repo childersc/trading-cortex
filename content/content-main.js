@@ -5239,18 +5239,34 @@
       case 'VEST_TV_HYPERNOVA_TP_SL_RESULT': {
         const res = payload || {};
         const normSym = normalizeHypernovaMainSymbol(res.symbol || '');
-        const field = res.type === 'tp' ? 'tpPrice' : 'slPrice';
-        const tsField = res.type === 'tp' ? 'tpSetAt' : 'slSetAt';
+        const isTpResult = res.type === 'tp';
+        const field = isTpResult ? 'tpPrice' : 'slPrice';
+        const tsField = isTpResult ? 'tpSetAt' : 'slSetAt';
+        const clearedConfirmed = res.ok === true && !(Number.isFinite(Number(res.price)) && Number(res.price) > 0);
         if (normSym && hypernovaManualTpSlBySymbol[normSym]) {
           if (res.ok === false) {
             delete hypernovaManualTpSlBySymbol[normSym][field];
             delete hypernovaManualTpSlBySymbol[normSym][tsField];
           } else if (res.ok === true) {
-            hypernovaManualTpSlBySymbol[normSym][field] = (Number.isFinite(Number(res.price)) && Number(res.price) > 0)
-              ? Number(res.price)
-              : null;
+            hypernovaManualTpSlBySymbol[normSym][field] = clearedConfirmed ? null : Number(res.price);
             hypernovaManualTpSlBySymbol[normSym][tsField] = Date.now();
           }
+        }
+        if (normSym && clearedConfirmed) {
+          if (Array.isArray(liveHypernovaPositions)) {
+            liveHypernovaPositions = liveHypernovaPositions.map(p => (
+              p && normalizeHypernovaMainSymbol(p.symbol) === normSym
+                ? { ...p, [field]: null }
+                : p
+            ));
+          }
+          if (mfpCachedChartTpSlBySymbol[normSym]) {
+            mfpCachedChartTpSlBySymbol[normSym][field] = null;
+            if (!mfpCachedChartTpSlBySymbol[normSym].tpPrice && !mfpCachedChartTpSlBySymbol[normSym].slPrice) {
+              delete mfpCachedChartTpSlBySymbol[normSym];
+            }
+          }
+          removeHypernovaOverlayWidgets(isTpResult ? 'tp' : 'sl');
         }
         if (normSym && typeof autoTrailStateBySymbol === 'object') {
           const activeRecKey = makeAutoTrailRecordKey(
@@ -13095,26 +13111,34 @@
         let slHorzLineSrc = slResolved.horzLineSrc;
 
         // Preserve off-screen TP/SL while their matching hidden horizontal line still exists in the chart model
+        // (unless the user explicitly just clicked [×] to clear that TP or SL!)
         const cacheKey = normSym || '';
         const prevCache = cacheKey ? mfpCachedChartTpSlBySymbol[cacheKey] : null;
+        const pendingManual = (cacheKey && typeof hypernovaManualTpSlBySymbol === 'object' && hypernovaManualTpSlBySymbol)
+          ? hypernovaManualTpSlBySymbol[cacheKey]
+          : null;
+        const tpPendingClear = Boolean(pendingManual && pendingManual.tpPrice === null && pendingManual.tpSetAt && (Date.now() - pendingManual.tpSetAt <= 6500));
+        const slPendingClear = Boolean(pendingManual && pendingManual.slPrice === null && pendingManual.slSetAt && (Date.now() - pendingManual.slSetAt <= 6500));
         const findStillMountedLine = (cachedPx) => {
           if (!Number.isFinite(cachedPx) || cachedPx <= 0) return null;
           return hiddenHorzLines.find(h => Math.abs(h.price - cachedPx) / cachedPx < 0.0006) || null;
         };
-        if (!tpPrice && !tpLabel && prevCache && prevCache.tpPrice) {
+        if (!tpPendingClear && !tpPrice && !tpLabel && prevCache && prevCache.tpPrice) {
           const stillThere = findStillMountedLine(prevCache.tpPrice);
           if (stillThere) {
             tpPrice = stillThere.price;
             tpHorzLineSrc = stillThere.src;
           }
         }
-        if (!slPrice && !slLabel && prevCache && prevCache.slPrice) {
+        if (!slPendingClear && !slPrice && !slLabel && prevCache && prevCache.slPrice) {
           const stillThere = findStillMountedLine(prevCache.slPrice);
           if (stillThere) {
             slPrice = stillThere.price;
             slHorzLineSrc = stillThere.src;
           }
         }
+        if (tpPendingClear) { tpPrice = null; tpHorzLineSrc = null; }
+        if (slPendingClear) { slPrice = null; slHorzLineSrc = null; }
         if (cacheKey) {
           if (tpPrice || slPrice) {
             mfpCachedChartTpSlBySymbol[cacheKey] = { tpPrice: tpPrice || null, slPrice: slPrice || null };
@@ -13262,22 +13286,46 @@
     }
     const activeManual = hypernovaManualTpSlBySymbol[normSym] || {};
     const nowMs = Date.now();
-    // Once Hypernova's live Positions table settles after a submitted TP/SL (~3.5s), defer back to the real DOM row
-    if (activeManual.tpPrice !== undefined && activeManual.tpSetAt && (nowMs - activeManual.tpSetAt > 3500)) {
+    // Once the live exchange table settles after a drag (~3.5s) or explicit [×] clear (~6.5s), defer back to live state
+    const tpManualTtlMs = activeManual.tpPrice === null ? 6500 : 3500;
+    const slManualTtlMs = activeManual.slPrice === null ? 6500 : 3500;
+    if (activeManual.tpPrice !== undefined && activeManual.tpSetAt && (nowMs - activeManual.tpSetAt > tpManualTtlMs)) {
       delete activeManual.tpPrice;
       delete activeManual.tpSetAt;
     }
-    if (activeManual.slPrice !== undefined && activeManual.slSetAt && (nowMs - activeManual.slSetAt > 3500)) {
+    if (activeManual.slPrice !== undefined && activeManual.slSetAt && (nowMs - activeManual.slSetAt > slManualTtlMs)) {
       delete activeManual.slPrice;
       delete activeManual.slSetAt;
     }
 
+    const domTpSlAuthoritative = Boolean(
+      domMatch &&
+      domMatch.source === 'dom' &&
+      domMatch.tpSlAuthoritative === true &&
+      !domMatch.tpSlBusy
+    );
+    const preferLiveHypernovaNativeOverCachedDom = Boolean(
+      domMatch &&
+      domMatch.source === 'cached' &&
+      nativeLines.position &&
+      typeof getChartVisualsMainWorldFirmId === 'function' &&
+      getChartVisualsMainWorldFirmId() === 'hypernova'
+    );
+
     const tpPrice = activeManual.tpPrice !== undefined
       ? activeManual.tpPrice
-      : ((domMatch && domMatch.tpPrice) || (nativeLines.tpLine && nativeLines.tpLine.price) || (mfpDomInfo && mfpDomInfo.tpPrice) || null);
+      : (domTpSlAuthoritative
+          ? (domMatch.tpPrice ?? null)
+          : (preferLiveHypernovaNativeOverCachedDom
+              ? ((nativeLines.tpLine && nativeLines.tpLine.price) || null)
+              : ((domMatch && domMatch.tpPrice) || (nativeLines.tpLine && nativeLines.tpLine.price) || (mfpDomInfo && mfpDomInfo.tpPrice) || null)));
     const slPrice = activeManual.slPrice !== undefined
       ? activeManual.slPrice
-      : ((domMatch && domMatch.slPrice) || (nativeLines.slLine && nativeLines.slLine.price) || (mfpDomInfo && mfpDomInfo.slPrice) || null);
+      : (domTpSlAuthoritative
+          ? (domMatch.slPrice ?? null)
+          : (preferLiveHypernovaNativeOverCachedDom
+              ? ((nativeLines.slLine && nativeLines.slLine.price) || null)
+              : ((domMatch && domMatch.slPrice) || (nativeLines.slLine && nativeLines.slLine.price) || (mfpDomInfo && mfpDomInfo.slPrice) || null)));
 
     return {
       symbol: normSym || symbolKey || 'PERP',
@@ -16152,22 +16200,36 @@
         clearBtn.onclick = (ev) => {
           ev.stopPropagation();
           ev.preventDefault();
-          const prev = hypernovaManualTpSlBySymbol[pos.symbol] || { entryPrice: pos.entryPrice };
-          hypernovaManualTpSlBySymbol[pos.symbol] = {
+          const normKey = normalizeHypernovaMainSymbol(pos.symbol) || pos.symbol;
+          const field = isTp ? 'tpPrice' : 'slPrice';
+          const prev = hypernovaManualTpSlBySymbol[normKey] || { entryPrice: pos.entryPrice };
+          hypernovaManualTpSlBySymbol[normKey] = {
             ...prev,
             entryPrice: pos.entryPrice,
             ...(isTp ? { tpPrice: null, tpSetAt: Date.now() } : { slPrice: null, slSetAt: Date.now() })
           };
+          if (Array.isArray(liveHypernovaPositions)) {
+            liveHypernovaPositions = liveHypernovaPositions.map(p => (
+              p && normalizeHypernovaMainSymbol(p.symbol) === normKey
+                ? { ...p, [field]: null }
+                : p
+            ));
+          }
+          if (mfpCachedChartTpSlBySymbol[normKey]) {
+            mfpCachedChartTpSlBySymbol[normKey][field] = null;
+            if (!mfpCachedChartTpSlBySymbol[normKey].tpPrice && !mfpCachedChartTpSlBySymbol[normKey].slPrice) {
+              delete mfpCachedChartTpSlBySymbol[normKey];
+            }
+          }
+          removeHypernovaOverlayWidgets(kind);
           const nativeCancel = isTp ? pos.tpNativeCancelFn : pos.slNativeCancelFn;
           const cancelledNative = typeof nativeCancel === 'function' ? nativeCancel() : false;
-          if (!cancelledNative) {
-            try {
-              window.top.postMessage({
-                type: 'VEST_TV_HYPERNOVA_CLEAR_TP_SL',
-                payload: { symbol: pos.symbol, type: kind }
-              }, '*');
-            } catch (err) {}
-          }
+          try {
+            window.top.postMessage({
+              type: 'VEST_TV_HYPERNOVA_CLEAR_TP_SL',
+              payload: { symbol: pos.symbol, type: kind, cacheOnly: Boolean(cancelledNative) }
+            }, '*');
+          } catch (err) {}
           scheduleIctSessionsRender(false);
         };
       }

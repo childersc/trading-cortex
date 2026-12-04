@@ -4841,14 +4841,16 @@
         const clearPayload = event.data.payload || {};
         const hintSym = normalizeHypernovaBaseSymbol(clearPayload.symbol || currentInstrument);
         if (hintSym) {
-          for (const [, rec] of trackedHypernovaPositionsForAlerts.entries()) {
-            if (rec && rec.symbol === hintSym) {
-              if (clearPayload.type === 'tp') rec.tpPrice = null;
-              else rec.slPrice = null;
-            }
-          }
+          clearCachedVenuePositionTpSl(hintSym, clearPayload.type);
         }
-        executeHypernovaClearTpSlAction(clearPayload);
+        if (clearPayload.cacheOnly) {
+          syncHypernovaPositionsToMainWorld(true);
+          setTimeout(() => syncHypernovaPositionsToMainWorld(true), 350);
+          setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1000);
+          setTimeout(() => syncHypernovaPositionsToMainWorld(true), 2200);
+        } else {
+          executeHypernovaClearTpSlAction(clearPayload);
+        }
       }
     } else if (type === 'VEST_TV_HYPERNOVA_CLOSE_POSITION') {
       if (isTopWindow && isChartVisualsHost()) {
@@ -6167,6 +6169,8 @@
           unrealizedPnl: Number.isFinite(unrealizedPnl) ? unrealizedPnl : null,
           tpPrice,
           slPrice,
+          tpSlAuthoritative: true,
+          tpSlBusy: false,
           priceDecimals
         });
       }
@@ -6247,6 +6251,8 @@
           unrealizedPnl: Number.isFinite(unrealizedPnl) ? unrealizedPnl : null,
           tpPrice,
           slPrice,
+          tpSlAuthoritative: true,
+          tpSlBusy: false,
           priceDecimals
         });
       }
@@ -6514,6 +6520,8 @@
         const breachText = readMobileDetailText(row, '-breach');
         const tpSlEl = row.querySelector('[data-testid="position-tpsl"]') || row.querySelector('[data-testid$="-tpsl"]');
         const tpSlText = tpSlEl ? (tpSlEl.innerText || tpSlEl.textContent || '').replace(/^\s*tp\s*\/?\s*sl\b/i, '').trim() : '';
+        const isTpSlBusy = Boolean(tpSlEl && tpSlEl.getAttribute && tpSlEl.getAttribute('aria-busy') === 'true');
+        const tpSlAuthoritative = Boolean(tpSlEl && !isTpSlBusy && !/view\s+orders/i.test(tpSlText));
 
         const entryVal = entryText ? Math.abs(parseHypernovaNumber(entryText)) : NaN;
         const entryPrice = Number.isFinite(entryVal) && entryVal > 0 ? entryVal : null;
@@ -6567,6 +6575,8 @@
           unrealizedPnl: Number.isFinite(unrealizedPnl) ? unrealizedPnl : null,
           tpPrice,
           slPrice,
+          tpSlAuthoritative,
+          tpSlBusy: isTpSlBusy,
           priceDecimals,
           isPair: isPairPosition,
           isMobileCard: true
@@ -6726,6 +6736,9 @@
         const valueText = valueTd ? (valueTd.innerText || valueTd.textContent || '').trim() : (idxValue >= 0 ? cellTexts[idxValue] : '');
         const pnlText = pnlTd ? (pnlTd.innerText || pnlTd.textContent || '').trim() : (idxPnl >= 0 ? cellTexts[idxPnl] : '');
         const tpSlText = tpSlEl ? (tpSlEl.innerText || tpSlEl.textContent || '').trim() : (idxTpSl >= 0 ? cellTexts[idxTpSl] : '');
+        const isTpSlBusy = Boolean(tpSlEl && tpSlEl.getAttribute && tpSlEl.getAttribute('aria-busy') === 'true');
+        const hasTpSlCell = Boolean(tpSlEl || idxTpSl >= 0);
+        const tpSlAuthoritative = Boolean(hasTpSlCell && !isTpSlBusy && !/view\s+orders/i.test(tpSlText));
         const isPairPosition = Boolean(symbol.includes('/') || /\bpair\b/i.test(symCellText) || /^\s*neutral\s*$/i.test(sizeText));
 
         // Detect side across Hypernova (`data-side` / `row-short`), MFP (`Side` column), and Kalshi (`Yes`/`No`/`Long`/`Short`)
@@ -6818,6 +6831,8 @@
           unrealizedPnl: Number.isFinite(unrealizedPnl) ? unrealizedPnl : null,
           tpPrice,
           slPrice,
+          tpSlAuthoritative,
+          tpSlBusy: isTpSlBusy,
           priceDecimals,
           isPair: isPairPosition
         });
@@ -6919,6 +6934,33 @@
     } catch (e) {}
   }
 
+  function clearCachedVenuePositionTpSl(symbol, kind) {
+    const normSym = normalizeHypernovaBaseSymbol(symbol || '');
+    if (!normSym) return;
+    const field = kind === 'tp' ? 'tpPrice' : 'slPrice';
+    if (Array.isArray(lastKnownDomPositions)) {
+      lastKnownDomPositions = lastKnownDomPositions.map(p => (
+        p && normalizeHypernovaBaseSymbol(p.symbol) === normSym
+          ? { ...p, [field]: null }
+          : p
+      ));
+    }
+    if (Array.isArray(lastApiCapturedPositions)) {
+      lastApiCapturedPositions = lastApiCapturedPositions.map(p => (
+        p && normalizeHypernovaBaseSymbol(p.symbol) === normSym
+          ? { ...p, [field]: null }
+          : p
+      ));
+    }
+    if (typeof trackedHypernovaPositionsForAlerts !== 'undefined' && trackedHypernovaPositionsForAlerts && typeof trackedHypernovaPositionsForAlerts.entries === 'function') {
+      for (const [, rec] of trackedHypernovaPositionsForAlerts.entries()) {
+        if (rec && normalizeHypernovaBaseSymbol(rec.symbol) === normSym) {
+          rec[field] = null;
+        }
+      }
+    }
+  }
+
   function getMergedVenueOpenPositions() {
     const domRes = scrapeVenueOpenPositionsWithMeta();
     if (domRes.foundTable) {
@@ -6931,8 +6973,8 @@
         lastApiPositionsCapturedAt = 0;
         return [];
       }
-      // Enrich DOM rows with TP/SL from API snapshot if the table didn't show a TP/SL column (e.g. MFP),
-      // and prune any closed symbols out of lastApiCapturedPositions.
+      // Enrich DOM rows with TP/SL from API snapshot ONLY if the table lacks an authoritative TP/SL column (e.g. MFP),
+      // and NEVER copy stale prev.tpPrice / prev.slPrice when the live table explicitly cleared TP/SL to "-- / --"!
       const openSymSet = new Set(domRes.positions.map(p => p.symbol));
       lastApiCapturedPositions = lastApiCapturedPositions.filter(p => openSymSet.has(p.symbol));
       const apiBySym = new Map(lastApiCapturedPositions.map(p => [p.symbol, p]));
@@ -6953,6 +6995,23 @@
           ? p.priceDecimals
           : ((api && Number.isInteger(api.priceDecimals) ? api.priceDecimals : null) ??
              (prev && Number.isInteger(prev.priceDecimals) ? prev.priceDecimals : null));
+        let resolvedTp = null;
+        let resolvedSl = null;
+        if (p.tpSlAuthoritative) {
+          resolvedTp = p.tpPrice ?? null;
+          resolvedSl = p.slPrice ?? null;
+          // Sync authoritative DOM TP/SL clears back into API cache so tab switches never resurrect cancelled TP/SL
+          if (api) {
+            api.tpPrice = resolvedTp;
+            api.slPrice = resolvedSl;
+          }
+        } else if (p.tpSlBusy) {
+          resolvedTp = p.tpPrice !== null ? p.tpPrice : ((prev && prev.tpPrice) ?? (api && api.tpPrice) ?? null);
+          resolvedSl = p.slPrice !== null ? p.slPrice : ((prev && prev.slPrice) ?? (api && api.slPrice) ?? null);
+        } else {
+          resolvedTp = p.tpPrice !== null ? p.tpPrice : ((api && api.tpPrice) ?? null);
+          resolvedSl = p.slPrice !== null ? p.slPrice : ((api && api.slPrice) ?? null);
+        }
         return {
           ...p,
           source: 'dom',
@@ -6960,8 +7019,8 @@
           markPrice,
           notionalUsd,
           priceDecimals,
-          tpPrice: p.tpPrice !== null ? p.tpPrice : ((api && api.tpPrice) ?? (prev && prev.tpPrice) ?? null),
-          slPrice: p.slPrice !== null ? p.slPrice : ((api && api.slPrice) ?? (prev && prev.slPrice) ?? null),
+          tpPrice: resolvedTp,
+          slPrice: resolvedSl,
           breachPrice: p.breachPrice !== null ? p.breachPrice : ((api && api.breachPrice) ?? (prev && prev.breachPrice) ?? null)
         };
       });
@@ -7513,8 +7572,10 @@
             dispatchHypernovaClick(deleteBtn);
             const closedAfterDelete = await waitForHypernovaCondition(() => !findHypernovaTpSlDialog(), 3000, 60);
             if (closedAfterDelete) {
+              clearCachedVenuePositionTpSl(symbol, kind);
               showToast(`Cleared ${venueLabel} ${kind.toUpperCase()} order`);
               notifyResult(true, { price: null });
+              syncHypernovaPositionsToMainWorld(true);
               setTimeout(() => syncHypernovaPositionsToMainWorld(true), 300);
               setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1000);
               return;
@@ -7569,6 +7630,7 @@
       }
 
       if (isClear) {
+        clearCachedVenuePositionTpSl(symbol, kind);
         showToast(`Cleared ${venueLabel} ${kind.toUpperCase()} order`);
       } else if (isAutoTrail) {
         const suffix = trailReason ? ` · ${trailReason}` : '';

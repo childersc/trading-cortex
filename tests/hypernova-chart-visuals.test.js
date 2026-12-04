@@ -2805,6 +2805,134 @@ function extractBlock(src, startMarker, endMarker) {
         console.log('✓ Regression verified: Hypernova Entry/TP/SL & Spike Guard render together on refresh + native lines never stuck hidden');
       }
 
+      // 20. Regression: X'ing TP or SL removes it immediately and NEVER resurrects after 3.5s / tab switch until refresh
+      {
+        // 20a. Isolated World: getMergedVenueOpenPositions() must NOT resurrect cleared SL/TP from lastKnownDomPositions or lastApiCapturedPositions
+        const mergeStart = isolatedSrc.indexOf('function clearCachedVenuePositionTpSl(');
+        const mergeEnd = isolatedSrc.indexOf('let observedHypernovaBreachEl =', mergeStart);
+        assert.ok(mergeStart !== -1 && mergeEnd > mergeStart, 'Must locate clearCachedVenuePositionTpSl & getMergedVenueOpenPositions');
+        const mergeBlock = isolatedSrc.slice(mergeStart, mergeEnd);
+
+        let mockDomTableState = {
+          foundTable: true,
+          positions: [{
+            symbol: 'BTC', side: 'short', entryPrice: 51460, markPrice: 51668,
+            sizeQty: 0.00097, notionalUsd: 50.12, breachPrice: 54373,
+            tpPrice: null, slPrice: 51900, tpSlAuthoritative: true, tpSlBusy: false, priceDecimals: 1
+          }]
+        };
+        const mergeCtx = {
+          Set, Map, Array, Number, Boolean, String, Date,
+          lastKnownDomPositions: [],
+          lastApiCapturedPositions: [{
+            symbol: 'BTC', side: 'short', entryPrice: 51460, markPrice: 51668,
+            tpPrice: 50500, slPrice: 51900, breachPrice: 54373
+          }],
+          lastApiPositionsCapturedAt: Date.now(),
+          trackedHypernovaPositionsForAlerts: new Map([['BTC', { symbol: 'BTC', tpPrice: 50500, slPrice: 51900 }]]),
+          normalizeHypernovaBaseSymbol: (s) => String(s || '').replace(/\/USD$/i, '').toUpperCase(),
+          scrapeVenueOpenPositionsWithMeta: () => mockDomTableState,
+          ensureHypernovaPositionsTableObserver: () => {},
+          getChartVisualsHostFirmId: () => 'hypernova',
+          isCurrentChartOrderTicketFlat: () => false,
+          getCurrentTopChartSymbolForFlatCheck: () => 'BTC',
+          document: { querySelectorAll: () => [] }
+        };
+        vm.runInNewContext(
+          `${mergeBlock}
+           this.clearCachedVenuePositionTpSl = clearCachedVenuePositionTpSl;
+           this.getMergedVenueOpenPositions = getMergedVenueOpenPositions;
+           this.getState = () => ({ lastKnownDomPositions, lastApiCapturedPositions, tracked: trackedHypernovaPositionsForAlerts.get('BTC') });`,
+          mergeCtx
+        );
+
+        // Tick 1: SL $51,900 is present, TP is "--" -> authoritative DOM says tpPrice=null, slPrice=51900
+        const t1 = mergeCtx.getMergedVenueOpenPositions();
+        assert.strictEqual(t1[0].tpPrice, null, 'Authoritative DOM "--" for TP must NOT resurrect stale API TP $50,500');
+        assert.strictEqual(t1[0].slPrice, 51900, 'Live SL $51,900 must be preserved');
+
+        // Tick 2: User X's SL -> Hypernova Positions table updates to "-- / --" (tpPrice=null, slPrice=null, tpSlAuthoritative=true)
+        mockDomTableState = {
+          foundTable: true,
+          positions: [{
+            symbol: 'BTC', side: 'short', entryPrice: 51460, markPrice: 51668,
+            sizeQty: 0.00097, notionalUsd: 50.12, breachPrice: 54373,
+            tpPrice: null, slPrice: null, tpSlAuthoritative: true, tpSlBusy: false, priceDecimals: 1
+          }]
+        };
+        const t2 = mergeCtx.getMergedVenueOpenPositions();
+        assert.strictEqual(t2[0].slPrice, null, 'Authoritative DOM "-- / --" MUST clear SL to null (never resurrect prev $51,900!)');
+        assert.strictEqual(mergeCtx.getState().lastKnownDomPositions[0].slPrice, null, 'lastKnownDomPositions must drop cleared SL');
+        assert.strictEqual(mergeCtx.getState().lastApiCapturedPositions[0].slPrice, null, 'lastApiCapturedPositions must drop cleared SL so tab switching never resurrects it');
+
+        // Tick 3: User switches to Open Orders tab (foundTable=false) -> cached fallback MUST STILL have slPrice=null!
+        mockDomTableState = { foundTable: false, positions: [] };
+        const t3 = mergeCtx.getMergedVenueOpenPositions();
+        assert.strictEqual(t3[0].slPrice, null, 'Switching to Open Orders tab must NOT resurrect cleared SL');
+
+        // Tick 4: clearCachedVenuePositionTpSl immediately wipes all 3 caches even before table updates
+        mergeCtx.lastKnownDomPositions = [{ symbol: 'BTC', slPrice: 51900, tpPrice: 50500 }];
+        mergeCtx.lastApiCapturedPositions = [{ symbol: 'BTC', slPrice: 51900, tpPrice: 50500 }];
+        mergeCtx.clearCachedVenuePositionTpSl('BTC/USD', 'sl');
+        const st4 = mergeCtx.getState();
+        assert.strictEqual(st4.lastKnownDomPositions[0].slPrice, null);
+        assert.strictEqual(st4.lastApiCapturedPositions[0].slPrice, null);
+        assert.strictEqual(st4.tracked.slPrice, null);
+        assert.strictEqual(st4.lastKnownDomPositions[0].tpPrice, 50500, 'Clearing SL must NOT touch TP');
+
+        // 20b. Main World: resolveActiveHypernovaPosition() respects authoritative DOM "-- / --" AND live native lines on Open Orders tab
+        const resStart = mainSrc.indexOf('function resolveActiveHypernovaPosition(');
+        const resEnd = mainSrc.indexOf('function resolveActiveHypernovaBreachPrice(', resStart);
+        assert.ok(resStart !== -1 && resEnd > resStart, 'Must locate resolveActiveHypernovaPosition');
+        const resBlock = mainSrc.slice(resStart, resEnd);
+
+        let mockNativeLines = {
+          position: { entryPrice: 51460, side: 'short', sizeQty: 0.00097 },
+          tpLine: null,
+          slLine: { price: 51900 },
+          positionLines: [], tpLines: [], slLines: []
+        };
+        const resCtx = {
+          Array, Number, Boolean, String, Math, Date,
+          liveHypernovaPositions: [{
+            symbol: 'BTC', side: 'short', entryPrice: 51460, sizeQty: 0.00097,
+            source: 'dom', tpPrice: null, slPrice: null, tpSlAuthoritative: true, tpSlBusy: false
+          }],
+          hypernovaManualTpSlBySymbol: {},
+          mfpCachedChartTpSlBySymbol: {},
+          normalizeHypernovaMainSymbol: (s) => String(s || '').replace(/\/USD$/i, '').toUpperCase(),
+          extractNativeHypernovaChartLines: () => mockNativeLines,
+          extractMfpDomChartPositionInfo: () => null,
+          computeLiveHypernovaUnrealizedPnl: () => -0.20,
+          getChartVisualsMainWorldFirmId: () => 'hypernova'
+        };
+        vm.runInNewContext(`${resBlock}\nthis.resolveActiveHypernovaPosition = resolveActiveHypernovaPosition;`, resCtx);
+
+        // Even if TradingView still has a stale native SL line at $51,900, authoritative DOM "-- / --" MUST win!
+        const pAuth = resCtx.resolveActiveHypernovaPosition('BTC/USD', {}, 51668);
+        assert.strictEqual(pAuth.slPrice, null, 'Authoritative DOM "-- / --" must prevent stale native SL line from resurrecting box');
+
+        // User is on Open Orders tab (source: 'cached' still has old 51900) and X'd SL there -> Hypernova native slLine is null -> MUST clear!
+        resCtx.liveHypernovaPositions = [{
+          symbol: 'BTC', side: 'short', entryPrice: 51460, sizeQty: 0.00097,
+          source: 'cached', tpPrice: null, slPrice: 51900, tpSlAuthoritative: true, tpSlBusy: false
+        }];
+        mockNativeLines = {
+          position: { entryPrice: 51460, side: 'short', sizeQty: 0.00097 },
+          tpLine: null,
+          slLine: null,
+          positionLines: [], tpLines: [], slLines: []
+        };
+        const pCachedCleared = resCtx.resolveActiveHypernovaPosition('BTC/USD', {}, 51668);
+        assert.strictEqual(pCachedCleared.slPrice, null, 'Live Hypernova nativeLines (slLine=null) must override stale cached DOM SL on Open Orders tab');
+
+        // Verify clearBtn.onclick always posts VEST_TV_HYPERNOVA_CLEAR_TP_SL (including cacheOnly: true when nativeCancel succeeds) and calls removeHypernovaOverlayWidgets
+        assert.strictEqual(mainSrc.includes('cacheOnly: Boolean(cancelledNative)'), true, 'clearBtn.onclick must notify isolated world to clear caches even when nativeCancel succeeds');
+        assert.strictEqual(mainSrc.includes('removeHypernovaOverlayWidgets(kind);'), true, 'clearBtn.onclick must remove TP/SL overlay widget immediately on click');
+
+        console.log('✓ Regression verified: X-cancelled TP/SL disappears immediately and NEVER resurrects from DOM/API/native caches');
+      }
+
       console.log('All Hypernova Chart Visuals tests passed!');
     });
   }).catch(err => {

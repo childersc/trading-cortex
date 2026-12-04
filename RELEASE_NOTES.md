@@ -1,3 +1,9 @@
+Trading Cortex v1.1.198 — Fixed X'd Stop Loss / Take Profit Staying Stuck on Chart Until Refresh
+
+- **Fixed Cancelled Stop Loss & Take Profit Boxes Not Disappearing Until Page Refresh (`v1.1.198`)**:
+  - Fixed a cache bug where clicking **`×`** to cancel an active **Stop Loss** or **Take Profit** (or cancelling it in the Positions modal / Open Orders tab) caused Cortex's position cache (`lastKnownDomPositions` / `lastApiCapturedPositions`) to resurrect the deleted TP or SL back onto the chart ~3.5 seconds later even though the Positions table already showed **`-- / --`**.
+  - Clicking **`×`** now removes the TP/SL line and box **instantly on click**, syncs the clear across all DOM, API, and chart caches (Hypernova desktop & mobile, My Funded Perps, Kalshi Pro, Vest Markets), and respects live `-- / --` Positions table updates and live Open Orders cancellations without ever requiring a refresh.
+
 Trading Cortex v1.1.197 — Fixed Hypernova Stop Loss Chart Price Mismatch & Short Side Detection
 
 - **Fixed Stop Loss / Take Profit Chart Line Showing Wrong Price on Short Tickets (`v1.1.197`)**:
