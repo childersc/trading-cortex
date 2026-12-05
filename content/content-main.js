@@ -10486,14 +10486,132 @@
   };
   let latestHypernovaVisualPillRects = [];
 
-  function resolveChartTickSizeForTpSl(mainSeries = null, pos = null, referencePrice = null) {
+  let lastInferredTickSig = '';
+  let lastInferredTickVal = null;
+
+  function inferEffectiveTickSizeFromBars(rawTick, bars) {
+    const baseTick = Number(rawTick);
+    if (!Number.isFinite(baseTick) || baseTick <= 0) return rawTick;
+    if (!Array.isArray(bars) || bars.length < 10) return baseTick;
+
+    const sampleCount = Math.min(80, bars.length);
+    const startIdx = bars.length - sampleCount;
+    const firstB = bars[startIdx];
+    const lastB = bars[bars.length - 1];
+    const sig = `${baseTick}|${bars.length}|${firstB && firstB.timeSec}|${lastB && lastB.timeSec}|${lastB && lastB.high}|${lastB && lastB.low}|${lastB && lastB.close}`;
+    if (sig === lastInferredTickSig && Number.isFinite(lastInferredTickVal) && lastInferredTickVal > 0) {
+      return lastInferredTickVal;
+    }
+
+    const prices = [];
+    let minPx = Infinity;
+    let maxPx = -Infinity;
+    for (let i = startIdx; i < bars.length; i++) {
+      const b = bars[i];
+      if (!b) continue;
+      for (const field of ['open', 'high', 'low', 'close']) {
+        const v = Number(b[field]);
+        if (Number.isFinite(v) && v > 0) {
+          prices.push(v);
+          if (v < minPx) minPx = v;
+          if (v > maxPx) maxPx = v;
+        }
+      }
+    }
+    if (prices.length < 40 || !Number.isFinite(minPx) || !Number.isFinite(maxPx)) {
+      lastInferredTickSig = sig;
+      lastInferredTickVal = baseTick;
+      return baseTick;
+    }
+
+    const range = maxPx - minPx;
+    const allDivisibleBy = (step) => {
+      if (!Number.isFinite(step) || step <= 0) return false;
+      const tol = Math.max(step * 1e-4, maxPx * 1e-11);
+      for (let i = 0; i < prices.length; i++) {
+        const q = prices[i] / step;
+        if (Math.abs(prices[i] - Math.round(q) * step) > tol) return false;
+      }
+      return true;
+    };
+
+    // If datafeed pricescale is coarser than actual bar prices (e.g. Vest pricescale=100 on half-cent 133.825 candles), step down to the coarsest clean tick dividing all bars
+    if (!allDivisibleBy(baseTick)) {
+      const finerDivisors = [2, 4, 5, 10, 20, 25, 50, 100];
+      for (let i = 0; i < finerDivisors.length; i++) {
+        const cand = Number((baseTick / finerDivisors[i]).toPrecision(8));
+        if (cand > 0 && allDivisibleBy(cand)) {
+          lastInferredTickSig = sig;
+          lastInferredTickVal = cand;
+          return cand;
+        }
+      }
+      lastInferredTickSig = sig;
+      lastInferredTickVal = baseTick;
+      return baseTick;
+    }
+
+    // If datafeed pricescale is artificially fine for display formatting (e.g. MFP BTC-USD sets pricescale=100 ($0.01) while Hyperliquid BTC candles trade in $1 ticks),
+    // promote to the coarsest standard exchange tick (10^k * {1, 2.5, 5}) <= min observed step that divides 100% of recent bar OHLC values.
+    if (range < baseTick * 4) {
+      lastInferredTickSig = sig;
+      lastInferredTickVal = baseTick;
+      return baseTick;
+    }
+
+    const sorted = prices.slice().sort((a, b) => a - b);
+    const dedupEps = Math.max(maxPx * 1e-11, baseTick * 0.05);
+    const distinct = [sorted[0]];
+    let minPosDiff = Infinity;
+    for (let i = 1; i < sorted.length; i++) {
+      const d = sorted[i] - distinct[distinct.length - 1];
+      if (d > dedupEps) {
+        if (d < minPosDiff) minPosDiff = d;
+        distinct.push(sorted[i]);
+      }
+    }
+    if (distinct.length < 4 || !Number.isFinite(minPosDiff) || minPosDiff <= baseTick * 1.0001) {
+      lastInferredTickSig = sig;
+      lastInferredTickVal = baseTick;
+      return baseTick;
+    }
+
+    const maxAllowedTick = minPosDiff * 1.0001;
+    const minExp = Math.max(-8, Math.floor(Math.log10(baseTick)) - 1);
+    const maxExp = Math.min(4, Math.ceil(Math.log10(Math.max(minPosDiff, baseTick))) + 1);
+    const mults = [1, 2.5, 5];
+    const candidates = [];
+    for (let exp = minExp; exp <= maxExp; exp++) {
+      const pow = Math.pow(10, exp);
+      for (let m = 0; m < mults.length; m++) {
+        const c = Number((pow * mults[m]).toPrecision(8));
+        if (c > baseTick * 1.0001 && c <= maxAllowedTick) {
+          candidates.push(c);
+        }
+      }
+    }
+    candidates.sort((a, b) => b - a);
+    for (let i = 0; i < candidates.length; i++) {
+      if (allDivisibleBy(candidates[i])) {
+        lastInferredTickSig = sig;
+        lastInferredTickVal = candidates[i];
+        return candidates[i];
+      }
+    }
+
+    lastInferredTickSig = sig;
+    lastInferredTickVal = baseTick;
+    return baseTick;
+  }
+
+  function resolveChartTickSizeForTpSl(mainSeries = null, pos = null, referencePrice = null, barsOverride = null) {
+    const barsForInfer = Array.isArray(barsOverride)
+      ? barsOverride
+      : (typeof latestAutoTrailChartBars !== 'undefined' ? latestAutoTrailChartBars : null);
+    let rawTick = null;
     try {
       const customTick = Number(currentSettings && currentSettings.autoTrail && currentSettings.autoTrail.customTickSize);
       if (Number.isFinite(customTick) && customTick > 0) return customTick;
-      if (typeof resolveAutoTrailTickSize === 'function') {
-        const t = resolveAutoTrailTickSize(mainSeries, pos, customTick, referencePrice);
-        if (Number.isFinite(t) && t > 0) return t;
-      }
       const si = typeof resolveCurrentSymbolInfoForDatafeed === 'function'
         ? resolveCurrentSymbolInfoForDatafeed(mainSeries)
         : (mainSeries && typeof mainSeries.symbolInfo === 'function' ? mainSeries.symbolInfo() : null);
@@ -10502,21 +10620,28 @@
         const pricescale = Number(si.pricescale);
         if (Number.isFinite(minmov) && minmov > 0 && Number.isFinite(pricescale) && pricescale > 0) {
           const tick = minmov / pricescale;
-          if (Number.isFinite(tick) && tick > 0) return tick;
+          if (Number.isFinite(tick) && tick > 0) rawTick = tick;
         }
       }
+      if (!rawTick && typeof resolveAutoTrailTickSize === 'function') {
+        const t = resolveAutoTrailTickSize(mainSeries, pos, customTick, referencePrice);
+        if (Number.isFinite(t) && t > 0) rawTick = t;
+      }
     } catch (e) {}
-    if (typeof latestHypernovaTickSize === 'number' && Number.isFinite(latestHypernovaTickSize) && latestHypernovaTickSize > 0) {
-      return latestHypernovaTickSize;
+    if (!rawTick && typeof latestHypernovaTickSize === 'number' && Number.isFinite(latestHypernovaTickSize) && latestHypernovaTickSize > 0) {
+      rawTick = latestHypernovaTickSize;
     }
-    if (pos && Number.isInteger(pos.priceDecimals) && pos.priceDecimals >= 0 && pos.priceDecimals <= 8) {
-      return Math.pow(10, -pos.priceDecimals);
+    if (!rawTick && pos && Number.isInteger(pos.priceDecimals) && pos.priceDecimals >= 0 && pos.priceDecimals <= 8) {
+      rawTick = Math.pow(10, -pos.priceDecimals);
     }
-    const p = Math.abs(Number(referencePrice) || (pos && Number(pos.entryPrice)) || 0);
-    if (p >= 1000) return 0.1;
-    if (p >= 10) return 0.01;
-    if (p >= 1) return 0.001;
-    return 0.0001;
+    if (!rawTick) {
+      const p = Math.abs(Number(referencePrice) || (pos && Number(pos.entryPrice)) || 0);
+      if (p >= 1000) rawTick = 0.1;
+      else if (p >= 10) rawTick = 0.01;
+      else if (p >= 1) rawTick = 0.001;
+      else rawTick = 0.0001;
+    }
+    return inferEffectiveTickSizeFromBars(rawTick, barsForInfer);
   }
 
   function computeTpSlPointsAndTicks(targetPrice, refPrice, tickSize) {
@@ -16992,6 +17117,7 @@
   function resolveAutoTrailTickSize(mainSeries, pos, customTickSize, referencePrice) {
     const manual = Number(customTickSize);
     if (Number.isFinite(manual) && manual > 0) return manual;
+    let rawTick = null;
     try {
       const si = typeof resolveCurrentSymbolInfoForDatafeed === 'function'
         ? resolveCurrentSymbolInfoForDatafeed(mainSeries)
@@ -17001,18 +17127,23 @@
         const pricescale = Number(si.pricescale);
         if (Number.isFinite(minmov) && minmov > 0 && Number.isFinite(pricescale) && pricescale > 0) {
           const tick = minmov / pricescale;
-          if (Number.isFinite(tick) && tick > 0) return tick;
+          if (Number.isFinite(tick) && tick > 0) rawTick = tick;
         }
       }
     } catch (e) {}
-    if (pos && Number.isInteger(pos.priceDecimals) && pos.priceDecimals >= 0 && pos.priceDecimals <= 8) {
-      return Math.pow(10, -pos.priceDecimals);
+    if (!rawTick && pos && Number.isInteger(pos.priceDecimals) && pos.priceDecimals >= 0 && pos.priceDecimals <= 8) {
+      rawTick = Math.pow(10, -pos.priceDecimals);
     }
-    const p = Math.abs(Number(referencePrice) || (pos && Number(pos.entryPrice)) || 0);
-    if (p >= 1000) return 0.1;
-    if (p >= 10) return 0.01;
-    if (p >= 1) return 0.001;
-    return 0.0001;
+    if (!rawTick) {
+      const p = Math.abs(Number(referencePrice) || (pos && Number(pos.entryPrice)) || 0);
+      if (p >= 1000) rawTick = 0.1;
+      else if (p >= 10) rawTick = 0.01;
+      else if (p >= 1) rawTick = 0.001;
+      else rawTick = 0.0001;
+    }
+    return typeof inferEffectiveTickSizeFromBars === 'function'
+      ? inferEffectiveTickSizeFromBars(rawTick, latestAutoTrailChartBars)
+      : rawTick;
   }
 
   function snapPriceToAutoTrailTick(price, tickSize) {

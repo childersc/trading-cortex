@@ -1,3 +1,9 @@
+Trading Cortex v1.1.202 — Fixed Inflated Tick Counts on BTC & High-Price Perps
+
+- **Accurate Live Tick Size Detection (`v1.1.202`)**:
+  - Fixed an issue on **My Funded Perps** (`BTC-USD`) and similar venues where TradingView's datafeed sets `pricescale: 100` (`$0.01`) purely for `.00` axis display even though BTC trades in **`$1` ticks** — which caused a `68 pt` BTC move (`$43,629 → $43,561`) to display **`6,800 ticks`** instead of **`68 ticks`**.
+  - Cortex now verifies the real exchange tick step directly against live candle OHLC increments (auto-detecting `$1` on Hyperliquid BTC, `$0.10` on ETH, `$0.01` / `$0.005` on NVDA-PERP, `$0.25` on ES/NQ, and `1e-8` on memecoins) across all TP/SL pills, Vest Markets active TP/SL pills, and Auto-Trail Stop while still honoring any manual **Custom Tick Size** override.
+
 Trading Cortex v1.1.201 — Ticks & Points on Stop Loss / Take Profit Pills + Vest Markets Active TP/SL Pills
 
 - **Ticks & Points on Every Stop Loss & Take Profit (`v1.1.201`)**:

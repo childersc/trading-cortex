@@ -1064,6 +1064,7 @@ function extractBlock(src, startMarker, endMarker) {
   vm.runInNewContext(
     `${previewAndVestBlock}
      this.setLive = (v) => { liveOrderTicketTpSlPreview = v; };
+     this.inferEffectiveTickSizeFromBars = inferEffectiveTickSizeFromBars;
      this.resolveChartTickSizeForTpSl = resolveChartTickSizeForTpSl;
      this.computeTpSlPointsAndTicks = computeTpSlPointsAndTicks;
      this.formatTpSlPointsAndTicksLabel = formatTpSlPointsAndTicksLabel;
@@ -1078,10 +1079,81 @@ function extractBlock(src, startMarker, endMarker) {
   const nvdaSeries2Dec = { symbolInfo: () => ({ name: 'NVDA-PERP', minmov: 1, pricescale: 100 }) };
   const nvdaSeries3Dec = { symbolInfo: () => ({ name: 'NVDA-PERP', minmov: 1, pricescale: 1000 }) };
   const btcSeries1Dec = { symbolInfo: () => ({ name: 'BTC-PERP', minmov: 1, pricescale: 10 }) };
+  const mfpBtcSeries2Dec = { symbolInfo: () => ({ name: 'BTC-USD', minmov: 1, pricescale: 100 }) };
 
   assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(nvdaSeries2Dec, null, 133.82), 0.01);
   assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(nvdaSeries3Dec, null, 133.825), 0.001);
   assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(btcSeries1Dec, null, 51666), 0.1);
+
+  // 5a-bar. Live bar-based tick refinement (fixes MFP BTC-USD pricescale=100 showing 6,800 ticks instead of 68 ticks for a $68 move!)
+  const makeBars = (seq) => seq.map((c, idx) => ({
+    timeSec: 1796490000 + idx * 60,
+    open: c[0],
+    high: c[1],
+    low: c[2],
+    close: c[3]
+  }));
+
+  // MFP BTC-USD (Hyperliquid): symbolInfo says pricescale=100 ($0.01) for ".00" axis display, but all candles trade in $1 ticks
+  const mfpBtcBars = makeBars(Array.from({ length: 20 }, (_, i) => [43400 + i * 3, 43405 + i * 3, 43396 + i * 3, 43401 + i * 3]));
+  const mfpBtcTick = distCtx.resolveChartTickSizeForTpSl(mfpBtcSeries2Dec, null, 43629, mfpBtcBars);
+  assert.strictEqual(mfpBtcTick, 1, 'MFP BTC-USD integer Hyperliquid candles must refine tickSize from $0.01 to $1.00');
+  const btc68 = distCtx.computeTpSlPointsAndTicks(43561, 43629, mfpBtcTick);
+  assert.strictEqual(btc68.fullText, '68 pts · 68 ticks', 'BTC $43,629 -> $43,561 must show 68 pts · 68 ticks, NEVER 6,800 ticks');
+
+  // Hypernova BTC/USD (pricescale=10 -> raw $0.1, integer candles) -> refines to $1
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(btcSeries1Dec, null, 43629, mfpBtcBars), 1);
+
+  // MFP ETH-USD (pricescale=100 -> raw $0.01, real Hyperliquid ETH candles move in $0.10 ticks)
+  const ethBars = makeBars(Array.from({ length: 20 }, (_, i) => [
+    Number((2450 + i * 0.3).toFixed(2)),
+    Number((2450.5 + i * 0.3).toFixed(2)),
+    Number((2449.7 + i * 0.3).toFixed(2)),
+    Number((2450.1 + i * 0.3).toFixed(2))
+  ]));
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(mfpBtcSeries2Dec, null, 2450, ethBars), 0.1, 'ETH $0.10 candles on pricescale=100 must refine to 0.1');
+
+  // NVDA-PERP true $0.01 candles must stay 0.01
+  const nvdaCentBars = makeBars(Array.from({ length: 20 }, (_, i) => [
+    Number((133.80 + i * 0.03).toFixed(2)),
+    Number((133.84 + i * 0.03).toFixed(2)),
+    Number((133.79 + i * 0.03).toFixed(2)),
+    Number((133.81 + i * 0.03).toFixed(2))
+  ]));
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(nvdaSeries2Dec, null, 133.82, nvdaCentBars), 0.01);
+
+  // Vest NVDA-PERP half-cent ($0.005) candles when pricescale=100 (raw $0.01) must step DOWN to 0.005
+  const nvdaHalfCentBars = makeBars(Array.from({ length: 20 }, (_, i) => [
+    Number((133.800 + i * 0.015).toFixed(3)),
+    Number((133.825 + i * 0.015).toFixed(3)),
+    Number((133.795 + i * 0.015).toFixed(3)),
+    Number((133.815 + i * 0.015).toFixed(3))
+  ]));
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(nvdaSeries2Dec, null, 133.825, nvdaHalfCentBars), 0.005);
+
+  // ES/NQ Futures ($0.25 ticks on pricescale=100)
+  const esQuarterBars = makeBars(Array.from({ length: 20 }, (_, i) => [
+    5950 + i * 0.5,
+    5950.75 + i * 0.5,
+    5949.75 + i * 0.5,
+    5950.25 + i * 0.5
+  ]));
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(nvdaSeries2Dec, null, 5950, esQuarterBars), 0.25);
+
+  // Tiny memecoin (1e-8 tick) must NOT be falsely coarsened
+  const pepeSeries = { symbolInfo: () => ({ name: 'PEPE', minmov: 1, pricescale: 1e8 }) };
+  const pepeBars = makeBars(Array.from({ length: 20 }, (_, i) => [
+    Number((0.00001200 + i * 3e-8).toFixed(8)),
+    Number((0.00001204 + i * 3e-8).toFixed(8)),
+    Number((0.00001199 + i * 3e-8).toFixed(8)),
+    Number((0.00001201 + i * 3e-8).toFixed(8))
+  ]));
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(pepeSeries, null, 0.000012, pepeBars), 1e-8);
+
+  // Manual customTickSize always overrides bar inference (e.g. CME BTC $5 tick)
+  distCtx.currentSettings = { autoTrail: { customTickSize: 5 } };
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(mfpBtcSeries2Dec, null, 43629, mfpBtcBars), 5);
+  distCtx.currentSettings = {};
 
   const m2 = distCtx.computeTpSlPointsAndTicks(135.82, 133.82, 0.01);
   assert.strictEqual(m2.points, 2);

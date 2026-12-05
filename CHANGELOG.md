@@ -1,6 +1,17 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.201`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.202`) are documented in this file.
+
+---
+
+## [v1.1.202] — 2026-12-05
+
+### 🔧 Fixed Inflated Tick Counts on BTC / High-Price Perps (Bar-Verified Tick Size)
+- **Live Candle Tick-Size Refinement (`content/content-main.js`)**:
+  - Fixed inflated tick counts on venues like **My Funded Perps (Hyperliquid `BTC-USD`)** where TradingView's datafeed reports `pricescale: 100, minmov: 1` (`$0.01`) purely for `.00` Y-axis formatting even though every candle and order trades in **`$1.00`** ticks (causing a `$68` BTC stop loss to display `6,800 ticks` instead of `68 ticks`).
+  - Added cached `inferEffectiveTickSizeFromBars()` inside both `resolveChartTickSizeForTpSl()` and `resolveAutoTrailTickSize()` to inspect recent candle OHLC increments: promotes over-fine display `pricescale` values to the coarsest standard exchange tick (`10^k × {1, 2.5, 5}`) dividing 100% of recent OHLC values (e.g. BTC `$0.01 → $1`, ETH `$0.01 → $0.1`, ES/NQ `$0.01 → $0.25`) and steps down when a datafeed `pricescale` is coarser than actual bar prices (e.g. Vest half-cent `$0.005` candles on `pricescale: 100`), while always honoring explicit manual `customTickSize` overrides.
+- **Regression Tests (`tests/ticket-tpsl-and-hn-chart-click.test.js`)**:
+  - Added VM tests verifying MFP BTC-USD (`$43,629 → $43,561 = 68 pts · 68 ticks`), Hypernova BTC (`$1`), MFP ETH (`$0.1`), Vest NVDA (`$0.01` & half-cent `$0.005`), ES/NQ (`$0.25`), sub-cent memecoins (`1e-8`), and manual custom tick overrides.
 
 ---
 
