@@ -1,6 +1,20 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.199`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.200`) are documented in this file.
+
+---
+
+## [v1.1.200] — 2026-12-04
+
+### 🔧 Fixed Disappearing Entry, Take Profit & Stop Loss Pills After `v1.1.199`
+- **Unwrapped TradingView JSON-Serialized `mainSeries.symbol()` Strings (`content/content-main.js`)**:
+  - In `v1.1.199`, switching `getCurrentChartSymbolKey()` to query `mainSeries.symbol()` first exposed TradingView Charting Library's internal JSON-wrapped symbol strings (e.g. `'={"symbol":"BTC","session":"24x7"}'` or `'={"symbol":"Hypernova:BTC","currency-id":"USD"}'`), which `normalizeHypernovaMainSymbol()` misparsed as `"24X7"` or `""` — causing both active Entry/TP/SL pills and pre-order TP/SL preview pills to vanish across Hypernova, Vest Markets, My Funded Perps, and Kalshi Pro.
+  - Added `unwrapTvRawSymbol()` + inline JSON unwrapping in `normalizeHypernovaMainSymbol()`, updated `getSeriesSymbolIdentifier()` to check the clean resolved `mainSeries.symbolInfo()` (`ticker` / `name` / `pro_name` / `full_name`) **first**, and unwrapped every raw TradingView symbol fallback.
+- **Prevented False-Positive Pill Suppression & Timeframe-Switch Wipes (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Scoped `nativeMatchesOtherOpenSymbol` strictly to the 4-second window immediately after a genuine symbol switch (matching only `previousChartNormalizedSymbol`) and restricted `if (!pos)` native-line suppression strictly to genuine price-scale mismatches (`< 0.15x` or `> 6.5x` of `livePrice`), guaranteeing real Entry/TP/SL pills and ticker aliases (`kPEPE`/`PEPE`, `XBT`/`BTC`, etc.) can never be falsely hidden.
+  - Gated trade-overlay teardown inside `handleInstrumentOrChartSwitch()` strictly to `isGenuineSymbolChange` (so switching timeframes `1m` → `5m` or chart API refreshes no longer wipe active pills or pre-order TP/SL previews), and added `VEST_TV_REQUEST_STATE_RESYNC` so isolated world immediately re-broadcasts live positions and TP/SL previews on genuine symbol switches.
+- **Regression Tests (`tests/hypernova-chart-visuals.test.js`)**:
+  - Added VM regression tests verifying TradingView JSON symbol unwrapping (`session`, `currency-id`, `adjustment`), `symbolInfo()` precedence, steady-state symbol alias preservation, genuine-switch gating, and BTC cross-instrument isolation.
 
 ---
 

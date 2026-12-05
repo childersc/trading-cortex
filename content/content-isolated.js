@@ -4877,6 +4877,15 @@
       if (isTopWindow && typeof handleSpikeGuardStatusUpdate === 'function') {
         handleSpikeGuardStatusUpdate(event.data.payload || {});
       }
+    } else if (type === 'VEST_TV_REQUEST_STATE_RESYNC') {
+      if (isTopWindow) {
+        if (typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') {
+          syncOrderTicketTpSlPreviewToMainWorld(true);
+        }
+        if (typeof syncHypernovaPositionsToMainWorld === 'function') {
+          syncHypernovaPositionsToMainWorld(true);
+        }
+      }
     } else if (type === 'VEST_TV_LIVE_MARKET_TELEMETRY') {
       const telPayload = event.data.payload || {};
       if (isTopWindow && typeof handleLiveMarketTelemetryForFloorGuard === 'function') {

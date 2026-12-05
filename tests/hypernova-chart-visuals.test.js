@@ -2933,14 +2933,17 @@ function extractBlock(src, startMarker, endMarker) {
         console.log('✓ Regression verified: X-cancelled TP/SL disappears immediately and NEVER resurrects from DOM/API/native caches');
       }
 
-      // 21. Regression: Cross-instrument isolation — BTC order/position/SL/Breach lines MUST NEVER appear on ETH/SOL/NVDA/HYPE charts!
+      // 21. Regression: Cross-instrument isolation + TradingView JSON symbol unwrapping (Entry/TP/SL pills must NEVER vanish!)
       {
+        const normSymStart = mainSrc.indexOf('function normalizeHypernovaMainSymbol(raw)');
+        const normSymEnd = mainSrc.indexOf('function formatHypernovaDisplayPrice(', normSymStart);
         const resStart = mainSrc.indexOf('function resolveActiveHypernovaPosition(');
         const resEnd = mainSrc.indexOf('function ensureHypernovaVisualStyles(', resStart);
-        assert.ok(resStart !== -1 && resEnd > resStart, 'Must locate resolveActiveHypernovaPosition..resolveActiveHypernovaBreachTradePrice');
+        assert.ok(normSymStart !== -1 && resStart !== -1 && resEnd > resStart, 'Must locate normalizeHypernovaMainSymbol & resolveActiveHypernovaPosition');
+        const normSymBlock = mainSrc.slice(normSymStart, normSymEnd);
         const resBlock = mainSrc.slice(resStart, resEnd);
 
-        const symKeyStart = mainSrc.indexOf('function getSeriesSymbolIdentifier(');
+        const symKeyStart = mainSrc.indexOf('function unwrapTvRawSymbol(');
         const symKeyEnd = mainSrc.indexOf('function extractSeriesBarsFromModel(', symKeyStart);
         const getKeyStart = mainSrc.indexOf('function getCurrentChartSymbolKey(');
         const getKeyEnd = mainSrc.indexOf('function getCurrentChartResolutionKey(', getKeyStart);
@@ -2955,8 +2958,10 @@ function extractBlock(src, startMarker, endMarker) {
           slLines: [{ price: 51756 }]
         };
         const isoCtx = {
-          Array, Number, Boolean, String, Math, Date,
+          Array, Number, Boolean, String, Math, Date, JSON,
           lastPositionsDomAuthoritativeMain: true,
+          previousChartNormalizedSymbol: '',
+          lastChartSymbolSwitchAt: 0,
           latestChartMarketPrice: 2500, // Currently viewing ETH @ $2,500
           liveHypernovaPositions: [{
             symbol: 'BTC', side: 'long', entryPrice: 51948, sizeQty: 0.00048,
@@ -2970,7 +2975,6 @@ function extractBlock(src, startMarker, endMarker) {
           lastTrackedInstrument: 'BTC/USD',
           getInternalChartModel: () => null,
           findMainSeriesFromModel: () => null,
-          normalizeHypernovaMainSymbol: (s) => String(s || '').replace(/^.*:/, '').replace(/\/USD$/i, '').replace(/-USD$/i, '').toUpperCase().trim(),
           extractNativeHypernovaChartLines: () => ({
             ...mockNative,
             position: mockNative.position ? { ...mockNative.position } : null,
@@ -2982,9 +2986,11 @@ function extractBlock(src, startMarker, endMarker) {
           getChartVisualsMainWorldFirmId: () => 'hypernova'
         };
         vm.runInNewContext(
-          `${resBlock}
+          `${normSymBlock}
+           ${resBlock}
            ${mainSrc.slice(symKeyStart, symKeyEnd)}
            ${mainSrc.slice(getKeyStart, getKeyEnd)}
+           this.normalizeHypernovaMainSymbol = normalizeHypernovaMainSymbol;
            this.resolveActiveHypernovaPosition = resolveActiveHypernovaPosition;
            this.resolveActiveHypernovaBreachPrice = resolveActiveHypernovaBreachPrice;
            this.resolveActiveHypernovaBreachTradePrice = resolveActiveHypernovaBreachTradePrice;
@@ -2992,7 +2998,19 @@ function extractBlock(src, startMarker, endMarker) {
           isoCtx
         );
 
-        // 21a. getCurrentChartSymbolKey(liveMainSeries) must prefer the ACTUAL rendered series (ETH), NOT stale activeChart (BTC)!
+        // 21a. TradingView JSON-encoded mainSeries.symbol() MUST unwrap cleanly (never produce "24X7" or ""!)
+        assert.strictEqual(isoCtx.normalizeHypernovaMainSymbol('={"symbol":"BTC","session":"24x7"}'), 'BTC', 'Must unwrap TradingView JSON symbol with trailing session');
+        assert.strictEqual(isoCtx.normalizeHypernovaMainSymbol('={"symbol":"Hypernova:BTC","currency-id":"USD"}'), 'BTC', 'Must unwrap TradingView JSON symbol with exchange prefix & currency-id');
+        assert.strictEqual(isoCtx.normalizeHypernovaMainSymbol('={"adjustment":"splits","session":"regular","symbol":"NVDA-USD-PERP"}'), 'NVDA', 'Must unwrap TradingView JSON symbol for NVDA-USD-PERP');
+
+        // getCurrentChartSymbolKey(liveMainSeries) must prefer symbolInfo().ticker/name AND unwrap JSON mainSeries.symbol()
+        const tvJsonSeriesWithInfo = {
+          symbol: () => '={"symbol":"Hypernova:BTC","currency-id":"USD"}',
+          symbolInfo: () => ({ ticker: 'ETH/USD', name: 'ETH/USD' })
+        };
+        assert.strictEqual(isoCtx.getCurrentChartSymbolKey(tvJsonSeriesWithInfo, null), 'ETH/USD', 'Must prefer clean resolved symbolInfo() over raw mainSeries.symbol()');
+        const tvJsonSeriesNoInfo = { symbol: () => '={"symbol":"Hypernova:BTC","session":"24x7"}' };
+        assert.strictEqual(isoCtx.getCurrentChartSymbolKey(tvJsonSeriesNoInfo, null), 'HYPERNOVA:BTC', 'Must unwrap raw TradingView JSON symbol cleanly');
         const ethSeries = { symbol: () => 'ETH/USD' };
         assert.strictEqual(isoCtx.getCurrentChartSymbolKey(ethSeries, null), 'ETH/USD', 'Must use rendered mainSeries symbol (ETH) instead of stale activeChart (BTC)');
 
@@ -3004,8 +3022,10 @@ function extractBlock(src, startMarker, endMarker) {
         const staleSymOnEth = isoCtx.resolveActiveHypernovaPosition('BTC/USD', {}, 2500);
         assert.strictEqual(staleSymOnEth, null, 'BTC ($51,948) DOM/native lines MUST NOT render when chart livePrice is $2,500 (ETH)');
 
-        // 21d. Similar-priced instruments (SOL @ $145 open, viewing NVDA @ $144 with authoritative Positions table showing ONLY SOL) -> MUST reject leaked SOL native line!
+        // 21d. Similar-priced instruments immediately after a genuine switch (SOL -> NVDA) -> MUST reject leaked SOL native line!
         isoCtx.latestChartMarketPrice = 144;
+        isoCtx.previousChartNormalizedSymbol = 'SOL';
+        isoCtx.lastChartSymbolSwitchAt = Date.now();
         isoCtx.liveHypernovaPositions = [{
           symbol: 'SOL', side: 'long', entryPrice: 145.0, sizeQty: 1,
           source: 'dom', tpPrice: null, slPrice: 142.0, tpSlAuthoritative: true
@@ -3019,41 +3039,66 @@ function extractBlock(src, startMarker, endMarker) {
           slLines: [{ price: 142.0 }]
         };
         const nvdaWithLeakedSol = isoCtx.resolveActiveHypernovaPosition('NVDA/USD', {}, 144);
-        assert.strictEqual(nvdaWithLeakedSol, null, 'Authoritative Positions table showing only SOL must reject leaked SOL native line on similar-priced NVDA chart');
+        assert.strictEqual(nvdaWithLeakedSol, null, 'Recent SOL -> NVDA switch must reject leaked SOL native line on similar-priced NVDA chart');
+
+        // 21d-2. Steady-state symbol alias (e.g. Positions table says "KPEPE", chart says "PEPE", NO recent switch) -> MUST KEEP Entry/TP/SL pills alive!
+        isoCtx.previousChartNormalizedSymbol = '';
+        isoCtx.lastChartSymbolSwitchAt = 0;
+        isoCtx.latestChartMarketPrice = 0.0085;
+        isoCtx.liveHypernovaPositions = [{
+          symbol: 'KPEPE', side: 'long', entryPrice: 0.0084, sizeQty: 1000,
+          source: 'dom', tpPrice: 0.0092, slPrice: 0.0080, tpSlAuthoritative: true
+        }];
+        mockNative = {
+          position: { entryPrice: 0.0084, side: 'long', sizeQty: 1000 },
+          tpLine: { price: 0.0092 },
+          slLine: { price: 0.0080 },
+          positionLines: [{ entryPrice: 0.0084 }],
+          tpLines: [{ price: 0.0092 }],
+          slLines: [{ price: 0.0080 }]
+        };
+        const aliasPos = isoCtx.resolveActiveHypernovaPosition('PEPE/USD', {}, 0.0085);
+        assert.ok(aliasPos, 'Steady-state symbol alias (KPEPE vs PEPE) must NEVER kill real Entry/TP/SL pills');
+        assert.strictEqual(aliasPos.entryPrice, 0.0084);
+        assert.strictEqual(aliasPos.tpPrice, 0.0092);
+        assert.strictEqual(aliasPos.slPrice, 0.0080);
 
         // 21e. BTC Breach Price ($49,947) with empty ticketSym MUST NOT bleed onto ETH ($2,500) chart!
         isoCtx.latestChartMarketPrice = 2500;
         const leakedBreach = isoCtx.resolveActiveHypernovaBreachPrice('ETH/USD', null);
         assert.strictEqual(leakedBreach, null, 'BTC Breach Price ($49,947) must NEVER render on ETH ($2,500) chart even if ticketSym is empty');
 
-        // 21f. Legitimate BTC position on BTC @ $52,231 STILL resolves with exact entry & SL!
+        // 21f. Legitimate BTC position on BTC @ $52,231 (even with TradingView JSON symbolKey!) MUST resolve with exact entry, TP & SL!
         isoCtx.latestChartMarketPrice = 52231;
         isoCtx.liveHypernovaPositions = [{
           symbol: 'BTC', side: 'long', entryPrice: 51948, sizeQty: 0.00048,
-          source: 'dom', tpPrice: null, slPrice: 51756, breachPrice: 49947, tpSlAuthoritative: true
+          source: 'dom', tpPrice: 53000, slPrice: 51756, breachPrice: 49947, tpSlAuthoritative: true
         }];
         mockNative = {
           position: { entryPrice: 51948, side: 'long', sizeQty: 0.00048 },
-          tpLine: null,
+          tpLine: { price: 53000 },
           slLine: { price: 51756 },
           positionLines: [{ entryPrice: 51948 }],
-          tpLines: [],
+          tpLines: [{ price: 53000 }],
           slLines: [{ price: 51756 }]
         };
-        const realBtc = isoCtx.resolveActiveHypernovaPosition('BTC/USD', {}, 52231);
-        assert.ok(realBtc, 'Real BTC position on BTC chart must still resolve normally');
+        const realBtc = isoCtx.resolveActiveHypernovaPosition('={"symbol":"Hypernova:BTC","session":"24x7"}', {}, 52231);
+        assert.ok(realBtc, 'Real BTC position with TradingView JSON symbolKey must resolve normally');
+        assert.strictEqual(realBtc.symbol, 'BTC');
         assert.strictEqual(realBtc.entryPrice, 51948);
+        assert.strictEqual(realBtc.tpPrice, 53000);
         assert.strictEqual(realBtc.slPrice, 51756);
 
-        // 21g. Verify handleInstrumentOrChartSwitch clears all DOM trade overlays & preview state immediately
+        // 21g. Verify handleInstrumentOrChartSwitch ONLY wipes trade overlays on isGenuineSymbolChange (NOT interval_changed!) and requests state resync
         const swStart = mainSrc.indexOf('function handleInstrumentOrChartSwitch(');
         const swEnd = mainSrc.indexOf('function attachDirectScaleListeners(', swStart);
         const swBlock = mainSrc.slice(swStart, swEnd);
-        assert.strictEqual(swBlock.includes('removeHypernovaOverlayWidgets();'), true, 'handleInstrumentOrChartSwitch must remove Entry/TP/SL widgets immediately');
-        assert.strictEqual(swBlock.includes('liveOrderTicketTpSlPreview = null;'), true, 'handleInstrumentOrChartSwitch must clear stale order-ticket TP/SL preview');
-        assert.strictEqual(swBlock.includes('liveHypernovaOrderTicketBreach = null;'), true, 'handleInstrumentOrChartSwitch must clear stale order-ticket breach price');
+        const idxGenuine = swBlock.indexOf('if (isGenuineSymbolChange)');
+        const idxRemove = swBlock.indexOf('removeHypernovaOverlayWidgets();');
+        assert.ok(idxGenuine !== -1 && idxRemove > idxGenuine, 'removeHypernovaOverlayWidgets() must be gated inside if (isGenuineSymbolChange) so timeframe switches never wipe pills');
+        assert.strictEqual(swBlock.includes("type: 'VEST_TV_REQUEST_STATE_RESYNC'"), true, 'Genuine symbol switch must request immediate state resync from isolated world');
 
-        console.log('✓ Regression verified: BTC order/position/SL/Breach lines strictly isolated from other instruments');
+        console.log('✓ Regression verified: TradingView JSON symbols unwrap cleanly, real Entry/TP/SL pills stay intact, and BTC lines never leak onto other instruments');
       }
 
       console.log('All Hypernova Chart Visuals tests passed!');

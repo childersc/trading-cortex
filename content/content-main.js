@@ -9897,6 +9897,9 @@
   // -------------------------------------------------------------
   let liveHypernovaPositions = [];
   let liveHypernovaOrderTicketBreach = null;
+  let lastRenderedChartNormalizedSymbol = '';
+  let previousChartNormalizedSymbol = '';
+  let lastChartSymbolSwitchAt = 0;
   const hypernovaManualTpSlBySymbol = {};
   const mfpCachedChartTpSlBySymbol = {};
   const hypernovaOverlayEls = { entry: null, tp: null, sl: null };
@@ -12093,7 +12096,23 @@
   }
 
   function normalizeHypernovaMainSymbol(raw) {
-    let rawStr = String(raw || '').toUpperCase().trim();
+    let rawInput = String(raw || '').trim();
+    if (!rawInput) return '';
+    // Unwrap TradingView internal JSON-serialized symbol strings:
+    // e.g. '={"adjustment":"splits","session":"24x7","symbol":"Hypernova:BTC"}' -> 'Hypernova:BTC'
+    if (rawInput.startsWith('={') || rawInput.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(rawInput.startsWith('=') ? rawInput.slice(1) : rawInput);
+        if (parsed && typeof parsed === 'object') {
+          const inner = parsed.symbol || parsed.ticker || parsed.name || parsed.full_name || '';
+          if (inner && typeof inner === 'string') rawInput = inner.trim();
+        }
+      } catch (e) {
+        const m = rawInput.match(/"symbol"\s*:\s*"([^"]+)"/i);
+        if (m && m[1]) rawInput = m[1].trim();
+      }
+    }
+    let rawStr = rawInput.toUpperCase().trim();
     if (!rawStr) return '';
     rawStr = rawStr.replace(/^.*:/, '').trim();
     const hadPairTag = /\b(PAIR|PAIRS)\b/i.test(rawStr);
@@ -13259,7 +13278,16 @@
     const rawNativeEntryPx = (nativeLines.position && Number.isFinite(Number(nativeLines.position.entryPrice)) && Number(nativeLines.position.entryPrice) > 0)
       ? Number(nativeLines.position.entryPrice)
       : null;
+    const recentSymbolSwitch = Boolean(
+      typeof lastChartSymbolSwitchAt === 'number' &&
+      lastChartSymbolSwitchAt > 0 &&
+      (Date.now() - lastChartSymbolSwitchAt) < 4000 &&
+      typeof previousChartNormalizedSymbol === 'string' &&
+      previousChartNormalizedSymbol &&
+      previousChartNormalizedSymbol !== normSym
+    );
     const nativeMatchesOtherOpenSymbol = Boolean(
+      recentSymbolSwitch &&
       rawNativeEntryPx &&
       hasValidChartSym &&
       typeof lastPositionsDomAuthoritativeMain === 'boolean' &&
@@ -13272,7 +13300,7 @@
         const oEntry = Number(other.entryPrice);
         return Boolean(
           oSym &&
-          oSym !== normSym &&
+          oSym === previousChartNormalizedSymbol &&
           Number.isFinite(oEntry) &&
           oEntry > 0 &&
           Math.abs(oEntry - rawNativeEntryPx) / oEntry < 0.005
@@ -15369,33 +15397,21 @@
       ? activeHypernovaDrag.previewPrice
       : (pos && pos.slPrice);
     if (!pos) {
-      // Check if TradingView's model still holds leaked native lines from ANOTHER instrument (e.g. BTC line lingering
-      // on an ETH/SOL/NVDA chart during or after symbol switch): suppress ONLY those cross-instrument leaked lines
-      // instead of un-suppressing them, while keeping valid same-instrument native lines untouched!
+      // Only suppress lingering native TradingView lines when pos === null if their price is genuinely OUT OF SCALE
+      // with the current chart's candles (< 0.15x or > 6.5x — e.g. BTC $52k lingering on ETH $2.5k / NVDA $144).
+      // NEVER suppress in-scale native lines so real positions & symbol aliases can never be accidentally hidden!
       const rawNativeForLeakCheck = extractNativeHypernovaChartLines(model, null);
       const livePxForLeak = (typeof latestChartMarketPrice === 'number' && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0)
         ? latestChartMarketPrice
         : null;
-      const isLeakedPrice = (px) => Boolean(
+      const isOutOfScalePrice = (px) => Boolean(
+        livePxForLeak &&
         Number.isFinite(Number(px)) && Number(px) > 0 &&
-        (
-          (livePxForLeak && ((Number(px) / livePxForLeak) < 0.15 || (Number(px) / livePxForLeak) > 6.5)) ||
-          (
-            typeof lastPositionsDomAuthoritativeMain === 'boolean' &&
-            lastPositionsDomAuthoritativeMain &&
-            Array.isArray(liveHypernovaPositions) &&
-            liveHypernovaPositions.some(other => {
-              const oSym = other && normalizeHypernovaMainSymbol(other.symbol);
-              const curSym = normalizeHypernovaMainSymbol(symbolKey);
-              const oEntry = Number(other && other.entryPrice);
-              return Boolean(oSym && curSym && oSym !== curSym && Number.isFinite(oEntry) && oEntry > 0 && Math.abs(oEntry - Number(px)) / oEntry < 0.005);
-            })
-          )
-        )
+        ((Number(px) / livePxForLeak) < 0.15 || (Number(px) / livePxForLeak) > 6.5)
       );
-      const leakedPos = (rawNativeForLeakCheck.positionLines || []).filter(l => l && isLeakedPrice(l.entryPrice));
-      const leakedTp = (rawNativeForLeakCheck.tpLines || []).filter(l => l && isLeakedPrice(l.price));
-      const leakedSl = (rawNativeForLeakCheck.slLines || []).filter(l => l && isLeakedPrice(l.price));
+      const leakedPos = (rawNativeForLeakCheck.positionLines || []).filter(l => l && isOutOfScalePrice(l.entryPrice));
+      const leakedTp = (rawNativeForLeakCheck.tpLines || []).filter(l => l && isOutOfScalePrice(l.price));
+      const leakedSl = (rawNativeForLeakCheck.slLines || []).filter(l => l && isOutOfScalePrice(l.price));
       if (leakedPos.length || leakedTp.length || leakedSl.length) {
         hypernovaSuppressionSuspendedByEmptyOrError = false;
         syncHypernovaNativeTradeLineSuppression(model, {
@@ -18282,31 +18298,56 @@
   let cachedQuickPlotSig = '';
   let lastExtractedSeriesSymbol = '';
 
+  function unwrapTvRawSymbol(raw) {
+    let s = String(raw || '').trim();
+    if (!s) return '';
+    if (s.startsWith('={') || s.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(s.startsWith('=') ? s.slice(1) : s);
+        if (parsed && typeof parsed === 'object') {
+          const inner = parsed.symbol || parsed.ticker || parsed.name || parsed.full_name || '';
+          if (inner && typeof inner === 'string') return inner.trim();
+        }
+      } catch (e) {
+        const m = s.match(/"symbol"\s*:\s*"([^"]+)"/i);
+        if (m && m[1]) return m[1].trim();
+      }
+    }
+    return s;
+  }
+
   function getSeriesSymbolIdentifier(mainSeries, model) {
     try {
       if (mainSeries) {
-        if (typeof mainSeries.symbol === 'function') {
-          const s = mainSeries.symbol();
-          if (s && typeof s === 'string' && s.trim()) return s.trim();
-        }
-        if (typeof mainSeries.actualSymbol === 'function') {
-          const as = mainSeries.actualSymbol();
-          if (as && typeof as === 'string' && as.trim()) return as.trim();
-        }
+        // 1. Prefer resolved LibrarySymbolInfo (`ticker` / `name` / `pro_name` / `full_name`) FIRST:
+        //    TradingView's raw `mainSeries.symbol()` frequently returns JSON-serialized strings like
+        //    '={"adjustment":"splits","session":"24x7","symbol":"BTC"}' whereas symbolInfo() is always clean!
         if (typeof mainSeries.symbolInfo === 'function') {
           const si = mainSeries.symbolInfo();
-          if (si && (si.name || si.ticker || si.full_name)) {
-            return String(si.name || si.ticker || si.full_name).trim();
+          if (si && (si.ticker || si.name || si.pro_name || si.full_name)) {
+            const cleanSi = unwrapTvRawSymbol(si.ticker || si.name || si.pro_name || si.full_name);
+            if (cleanSi) return cleanSi;
           }
         }
-        if (mainSeries._symbol) return String(mainSeries._symbol).trim();
+        if (typeof mainSeries.symbol === 'function') {
+          const s = unwrapTvRawSymbol(mainSeries.symbol());
+          if (s) return s;
+        }
+        if (typeof mainSeries.actualSymbol === 'function') {
+          const as = unwrapTvRawSymbol(mainSeries.actualSymbol());
+          if (as) return as;
+        }
+        if (mainSeries._symbol) {
+          const rawS = unwrapTvRawSymbol(mainSeries._symbol);
+          if (rawS) return rawS;
+        }
       }
       if (activeChart && typeof activeChart.symbol === 'function') {
-        const s = activeChart.symbol();
-        if (s && typeof s === 'string' && s.trim()) return s.trim();
+        const s = unwrapTvRawSymbol(activeChart.symbol());
+        if (s) return s;
       }
     } catch (e) {}
-    return lastTrackedInstrument || '';
+    return unwrapTvRawSymbol(lastTrackedInstrument || '');
   }
 
   function extractSeriesBarsFromModel(forceFullExtract = false) {
@@ -18874,25 +18915,32 @@
 
   function getCurrentChartSymbolKey(preferredMainSeries = null, preferredModel = null) {
     try {
+      const cleanKey = (v) => {
+        const u = typeof unwrapTvRawSymbol === 'function' ? unwrapTvRawSymbol(v) : String(v || '').trim();
+        return u ? u.toUpperCase() : '';
+      };
       // 1. Prefer the actual live mainSeries currently being rendered on this canvas so a stale `activeChart`
       //    reference (after widget replacement or multi-pane switch) NEVER mislabels this chart with an old symbol!
       if (preferredMainSeries || preferredModel) {
         const ms = preferredMainSeries || (preferredModel ? findMainSeriesFromModel(preferredModel) : null);
-        const directSym = getSeriesSymbolIdentifier(ms, preferredModel);
-        if (directSym && String(directSym).trim()) return String(directSym).trim().toUpperCase();
+        const directSym = cleanKey(getSeriesSymbolIdentifier(ms, preferredModel));
+        if (directSym) return directSym;
       }
       if (activeChart && typeof activeChart.symbol === 'function') {
-        const s = activeChart.symbol();
-        if (s && typeof s === 'string' && s.trim()) return s.trim().toUpperCase();
+        const s = cleanKey(activeChart.symbol());
+        if (s) return s;
       }
       if (activeChart && typeof activeChart.symbolExt === 'function') {
         const ext = activeChart.symbolExt();
-        if (ext && ext.symbol && String(ext.symbol).trim()) return String(ext.symbol).trim().toUpperCase();
+        if (ext && ext.symbol) {
+          const s = cleanKey(ext.symbol);
+          if (s) return s;
+        }
       }
       const model = cachedSessionsChartModel || getInternalChartModel();
       const ms = model ? findMainSeriesFromModel(model) : null;
-      const msSym = getSeriesSymbolIdentifier(ms, model);
-      if (msSym) return String(msSym).trim().toUpperCase();
+      const msSym = cleanKey(getSeriesSymbolIdentifier(ms, model));
+      if (msSym) return msSym;
     } catch (e) {}
     return String(lastTrackedInstrument || 'DEFAULT').trim().toUpperCase();
   }
@@ -23911,6 +23959,8 @@
     const normRenderedSym = normalizeHypernovaMainSymbol(symbolKey);
     if (normRenderedSym && normRenderedSym !== 'DEFAULT') {
       if (lastRenderedChartNormalizedSymbol && normRenderedSym !== lastRenderedChartNormalizedSymbol) {
+        previousChartNormalizedSymbol = lastRenderedChartNormalizedSymbol;
+        lastChartSymbolSwitchAt = Date.now();
         activeHypernovaDrag = null;
         removeHypernovaOverlayWidgets();
         removeHypernovaPriceAlertWidgets();
@@ -23926,6 +23976,7 @@
         if (liveHypernovaOrderTicketBreach && liveHypernovaOrderTicketBreach.symbol && normalizeHypernovaMainSymbol(liveHypernovaOrderTicketBreach.symbol) !== normRenderedSym) {
           liveHypernovaOrderTicketBreach = null;
         }
+        try { window.top.postMessage({ type: 'VEST_TV_REQUEST_STATE_RESYNC', payload: { symbol: normRenderedSym } }, '*'); } catch (e) {}
       }
       lastRenderedChartNormalizedSymbol = normRenderedSym;
     }
@@ -25419,7 +25470,6 @@
   const hookedDragDocs = new WeakSet();
   let windowResizeHookedForSessions = false;
   let instrumentSwitchTimers = [];
-  let lastRenderedChartNormalizedSymbol = '';
 
   function handleInstrumentOrChartSwitch(reason = 'symbol_change') {
     log(`Resetting chart & session state on instrument/chart switch (${reason})`);
@@ -25440,27 +25490,37 @@
       hookActiveChartEntityRemovalMethods();
     } catch (e) {}
 
-    // 2. Clear all cached model, series, bar, signature, canvas, and previous-instrument trade overlay references
+    // 2. Clear all cached model, series, bar, signature, and canvas references
     // Note: Clear nativeAutoFvgShapesMap in-memory without calling removeEntity on the previous symbol's saved drawings
-    activeHypernovaDrag = null;
-    removeHypernovaOverlayWidgets();
-    removeHypernovaPriceAlertWidgets();
-    removeSpikeGuardPill();
-    removeStandaloneAutoTrailPill();
-    removeFailPriceLineButton('long');
-    removeFailPriceLineButton('short');
-    liveFailPrices = { long: null, short: null };
-    liveEstimatedStopLoss = { side: null, price: null };
-    liveHypernovaOrderTicketBreach = null;
-    liveOrderTicketTpSlPreview = null;
-    if (ictSessionsCanvas) {
-      try {
-        const clrCtx = ictSessionsCanvas.getContext('2d');
-        if (clrCtx) {
-          clrCtx.setTransform(1, 0, 0, 1, 0, 0);
-          clrCtx.clearRect(0, 0, ictSessionsCanvas.width, ictSessionsCanvas.height);
-        }
-      } catch (e) {}
+    const isGenuineSymbolChange =
+      reason === 'onSymbolChanged' ||
+      String(reason || '').startsWith('instrument_poll:');
+    if (isGenuineSymbolChange) {
+      if (lastRenderedChartNormalizedSymbol) {
+        previousChartNormalizedSymbol = lastRenderedChartNormalizedSymbol;
+      }
+      lastChartSymbolSwitchAt = Date.now();
+      activeHypernovaDrag = null;
+      removeHypernovaOverlayWidgets();
+      removeHypernovaPriceAlertWidgets();
+      removeSpikeGuardPill();
+      removeStandaloneAutoTrailPill();
+      removeFailPriceLineButton('long');
+      removeFailPriceLineButton('short');
+      liveFailPrices = { long: null, short: null };
+      liveEstimatedStopLoss = { side: null, price: null };
+      liveHypernovaOrderTicketBreach = null;
+      liveOrderTicketTpSlPreview = null;
+      if (ictSessionsCanvas) {
+        try {
+          const clrCtx = ictSessionsCanvas.getContext('2d');
+          if (clrCtx) {
+            clrCtx.setTransform(1, 0, 0, 1, 0, 0);
+            clrCtx.clearRect(0, 0, ictSessionsCanvas.width, ictSessionsCanvas.height);
+          }
+        } catch (e) {}
+      }
+      try { window.top.postMessage({ type: 'VEST_TV_REQUEST_STATE_RESYNC', payload: { reason } }, '*'); } catch (e) {}
     }
     nativeAutoFvgShapesMap.clear();
     globalDrawingEntityMap.clear();
@@ -25489,9 +25549,6 @@
 
     // 3. On an ACTUAL symbol switch (e.g. BTC -> ETH), flush the previous instrument's viewport
     //    and restore the exact saved viewport for (newSymbol, currentResolution) — or auto-scale cleanly if unvisited!
-    const isGenuineSymbolChange =
-      reason === 'onSymbolChanged' ||
-      String(reason || '').startsWith('instrument_poll:');
     if (isGenuineSymbolChange) {
       try {
         if (typeof handleChartSymbolChanged === 'function') {

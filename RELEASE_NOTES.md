@@ -1,3 +1,9 @@
+Trading Cortex v1.1.200 — Restored Entry, Take Profit & Stop Loss Chart Pills (TradingView Symbol Fix)
+
+- **Fixed Entry, Take Profit & Stop Loss Pills Suddenly Disappearing (`v1.1.200`)**:
+  - Fixed a regression introduced in `v1.1.199` where reading TradingView's internal `mainSeries.symbol()` directly returned JSON-encoded symbol strings (e.g., `={"symbol":"BTC","session":"24x7"}`), which caused symbol normalization to mismatch your live position and hide your **Entry**, **Take Profit**, **Stop Loss**, and pre-order TP/SL pills (and also prevented timeframe switches from clearing active preview pills).
+  - Cortex now reads TradingView's clean resolved `mainSeries.symbolInfo()` first, unwraps JSON-serialized TradingView symbol strings safely, keeps cross-instrument BTC isolation active without false-positive suppression, and automatically re-syncs live positions & TP/SL previews on symbol changes.
+
 Trading Cortex v1.1.199 — Strict Cross-Instrument Isolation for Position, TP/SL & Order Lines
 
 - **Fixed BTC / Other-Instrument Order Lines Appearing on Different Instruments (`v1.1.199`)**:
