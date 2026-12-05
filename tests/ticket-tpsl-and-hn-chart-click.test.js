@@ -1015,7 +1015,11 @@ function extractBlock(src, startMarker, endMarker) {
   const c5 = createMockCanvasCtx();
   mainCtx.renderOrderTicketTpSlPreviewLines(c5, 'BTC', btcPriceToY, 900, 400, []);
   const texts5 = c5._ops.filter(o => o.type === 'text').map(o => o.text);
-  assert.strictEqual(texts5[0], 'Trailing Stop Loss · $51,639.92 · Est. -$56.02', 'Main World live fallback must compute estimated loss from latestChartMarketPrice');
+  assert.strictEqual(
+    texts5[0],
+    'Trailing Stop Loss · $51,639.92 · Est. -$56.02 · 256.92 pts · 2,569 ticks',
+    'Main World live fallback must compute estimated loss plus points and ticks from latestChartMarketPrice'
+  );
 
   // 4e. Cross-instrument guard: BTC order-ticket SL ($51,756) MUST NEVER render on NVDA ($144) or ETH ($2,500) even if symbol is DEFAULT or empty!
   mainCtx.latestChartMarketPrice = 144;
@@ -1028,6 +1032,180 @@ function extractBlock(src, startMarker, endMarker) {
   mainCtx.latestChartMarketPrice = 51383;
 
   console.log('✓ Main-World canvas renderer (dotted/dashed/solid lines, dashed pill outlines, MFP Trailing Stop Loss + est. loss, clamping & anti-overlap) verified');
+}
+
+// ============================================================================
+// PART 5: Ticks & Points on Order-Ticket Previews, Active TP/SL Boxes, & Vest Markets Existing TP/SL Pills
+// ============================================================================
+{
+  const previewAndVestBlock = extractBlock(
+    mainSrc,
+    '// === ORDER-TICKET TP & SL PREVIEW LINES & DASHED-OUTLINE PILLS (ALL NETWORKS) ===',
+    '// === END VEST MARKETS EXISTING ACTIVE POSITION TP & SL TICKS/POINTS PILLS ==='
+  );
+
+  // Structural verification for active TP/SL floating boxes (Hypernova/MFP/Kalshi) + Vest Markets render/boot gates + fail price guard
+  assert.strictEqual(mainSrc.includes('.vest-hn-tpsl-row-dist'), true, 'Active TP/SL box CSS & DOM must include points/ticks distance row');
+  assert.strictEqual(mainSrc.includes('vest-hn-tpsl-pts'), true, 'Active TP/SL box must render points span');
+  assert.strictEqual(mainSrc.includes('vest-hn-tpsl-ticks'), true, 'Active TP/SL box must render ticks span');
+  assert.strictEqual(mainSrc.includes('const isVestActiveTpSlHost ='), true, 'Main render loop must enable Vest Markets existing TP/SL pills host flag');
+  assert.strictEqual(mainSrc.includes('renderVestActiveTpSlPills('), true, 'Main render loop must render Vest Markets existing TP/SL ticks & points pills');
+  assert.strictEqual(mainSrc.includes('|\\bfail\\s*price\\b'), true, 'extractNativeHypernovaChartLines must ignore Vest Est. fail price PositionLine');
+
+  let mockTopWidth = 1440;
+  const distCtx = {
+    window: { top: { get innerWidth() { return mockTopWidth; } }, matchMedia: () => ({ matches: false }) },
+    currentSettings: {},
+    latestChartMarketPrice: 133.82,
+    normalizeHypernovaMainSymbol: (s) => String(s || '').replace(/-(USD-)?PERP$/i, '').replace(/-USD$/i, '').toUpperCase(),
+    hypernovaHexToRgba: (hex, op) => `${hex}@${op}`,
+    formatHypernovaDisplayPrice: (p) => Number(p).toFixed(2)
+  };
+  vm.runInNewContext(
+    `${previewAndVestBlock}
+     this.setLive = (v) => { liveOrderTicketTpSlPreview = v; };
+     this.resolveChartTickSizeForTpSl = resolveChartTickSizeForTpSl;
+     this.computeTpSlPointsAndTicks = computeTpSlPointsAndTicks;
+     this.formatTpSlPointsAndTicksLabel = formatTpSlPointsAndTicksLabel;
+     this.renderOrderTicketTpSlPreviewLines = renderOrderTicketTpSlPreviewLines;
+     this.parseVestNativeLegTag = parseVestNativeLegTag;
+     this.collectVestActiveTpSlEntries = collectVestActiveTpSlEntries;
+     this.renderVestActiveTpSlPills = renderVestActiveTpSlPills;`,
+    distCtx
+  );
+
+  // 5a. Tick-size resolution & points/ticks formatting accuracy across stocks (2 & 3 decimals), crypto, singular/plural & custom tick override
+  const nvdaSeries2Dec = { symbolInfo: () => ({ name: 'NVDA-PERP', minmov: 1, pricescale: 100 }) };
+  const nvdaSeries3Dec = { symbolInfo: () => ({ name: 'NVDA-PERP', minmov: 1, pricescale: 1000 }) };
+  const btcSeries1Dec = { symbolInfo: () => ({ name: 'BTC-PERP', minmov: 1, pricescale: 10 }) };
+
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(nvdaSeries2Dec, null, 133.82), 0.01);
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(nvdaSeries3Dec, null, 133.825), 0.001);
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(btcSeries1Dec, null, 51666), 0.1);
+
+  const m2 = distCtx.computeTpSlPointsAndTicks(135.82, 133.82, 0.01);
+  assert.strictEqual(m2.points, 2);
+  assert.strictEqual(m2.ticks, 200);
+  assert.strictEqual(m2.fullText, '2 pts · 200 ticks');
+  assert.strictEqual(m2.compactText, '2p · 200t');
+
+  const m1pt = distCtx.computeTpSlPointsAndTicks(132.82, 133.82, 0.01);
+  assert.strictEqual(m1pt.fullText, '1 pt · 100 ticks', 'Singular "1 pt" must be formatted cleanly');
+
+  const m1tick = distCtx.computeTpSlPointsAndTicks(133.81, 133.82, 0.01);
+  assert.strictEqual(m1tick.fullText, '0.01 pts · 1 tick', 'Singular "1 tick" must be formatted cleanly');
+
+  const m3dec = distCtx.computeTpSlPointsAndTicks(132.575, 133.825, 0.001);
+  assert.strictEqual(m3dec.points, 1.25);
+  assert.strictEqual(m3dec.ticks, 1250);
+  assert.strictEqual(m3dec.fullText, '1.25 pts · 1,250 ticks');
+
+  distCtx.currentSettings = { autoTrail: { customTickSize: 0.25 } };
+  assert.strictEqual(distCtx.resolveChartTickSizeForTpSl(nvdaSeries2Dec, null, 133.82), 0.25, 'Custom tick size setting must take precedence when > 0');
+  distCtx.currentSettings = {};
+
+  function makeCanvasCtx() {
+    const ops = [];
+    let dash = [];
+    return {
+      strokeStyle: '', fillStyle: '', lineWidth: 1, globalAlpha: 1, font: '', textBaseline: 'alphabetic', shadowColor: '', shadowBlur: 0,
+      save() {}, restore() {},
+      setLineDash(d) { dash = Array.from(d || []); },
+      beginPath() { this._k = null; },
+      moveTo(x, y) { this._k = 'line'; this._y = y; },
+      lineTo() {},
+      roundRect(x, y, w, h) { this._k = 'pill'; this._rect = { x, y, w, h }; },
+      arc() { this._k = 'dot'; },
+      stroke() { ops.push({ type: 'stroke', pathKind: this._k, dash: dash.slice(), strokeStyle: this.strokeStyle, rect: this._rect }); },
+      fill() { ops.push({ type: 'fill', pathKind: this._k, fillStyle: this.fillStyle }); },
+      measureText(str) { return { width: str.length * 6.5 }; },
+      fillText(str, x, y) { ops.push({ type: 'text', text: str, x, y }); },
+      _ops: ops
+    };
+  }
+  const nvdaPriceToY = (p) => (140 - p) * 20;
+
+  // 5b. Order-Ticket TP & SL Previews: Market uses live chart price; Limit locks to limitEntryPrice!
+  distCtx.latestChartMarketPrice = 133.82;
+  distCtx.setLive({ symbol: 'NVDA', tpPrice: 135.82, tpDecimals: 2, slPrice: 132.82, slDecimals: 2, side: 'long', tpslEnabled: true });
+  const ocMarket = makeCanvasCtx();
+  distCtx.renderOrderTicketTpSlPreviewLines(ocMarket, 'NVDA-PERP', nvdaPriceToY, 1000, 400, [], nvdaSeries2Dec);
+  const marketTexts = ocMarket._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.strictEqual(marketTexts[0], 'Take Profit · $135.82 · 2 pts · 200 ticks');
+  assert.strictEqual(marketTexts[1], 'Stop Loss · $132.82 · 1 pt · 100 ticks');
+
+  // Limit order at $134.00 while live price is $133.82 -> distances must measure from $134.00!
+  distCtx.setLive({ symbol: 'NVDA', tpPrice: 136.50, tpDecimals: 2, slPrice: 133.50, slDecimals: 2, limitEntryPrice: 134.00, entryPrice: 134.00, side: 'long', tpslEnabled: true });
+  const ocLimit = makeCanvasCtx();
+  distCtx.renderOrderTicketTpSlPreviewLines(ocLimit, 'NVDA-PERP', nvdaPriceToY, 1000, 400, [], nvdaSeries2Dec);
+  const limitTexts = ocLimit._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.strictEqual(limitTexts[0], 'Take Profit · $136.50 · 2.5 pts · 250 ticks', 'Limit TP preview must compute points & ticks from limitEntryPrice');
+  assert.strictEqual(limitTexts[1], 'Stop Loss · $133.50 · 0.5 pts · 50 ticks', 'Limit SL preview must compute points & ticks from limitEntryPrice');
+
+  // 5c. Vest Markets Existing Active Position TP & SL Pills (native multi-leg, deduplication, DOM fallback, compact mobile & anti-overlap)
+  assert.strictEqual(distCtx.parseVestNativeLegTag('tp', 'TP +$24.50'), 'TP');
+  assert.strictEqual(distCtx.parseVestNativeLegTag('tp', 'TP 2 +$40.00'), 'TP 2');
+  assert.strictEqual(distCtx.parseVestNativeLegTag('sl', 'SL 1 -$12.50'), 'SL 1');
+  assert.strictEqual(distCtx.parseVestNativeLegTag('tp', 'TP LIMIT +$24.50'), 'TP Limit');
+
+  const vestPosMulti = {
+    symbol: 'NVDA',
+    side: 'long',
+    entryPrice: 133.825,
+    tpPrice: 135.825,
+    slPrice: 132.575,
+    _nativeLines: {
+      tpLines: [
+        { price: 135.825, text: 'TP 1 +$20.00' },
+        { price: 135.825, text: 'TP 1 LIMIT +$20.00' }, // duplicate trigger+limit at identical price -> deduplicate!
+        { price: 137.325, text: 'TP 2 +$35.00' }
+      ],
+      slLines: [
+        { price: 132.575, text: 'SL -$12.50' }
+      ]
+    }
+  };
+  const vcDesktop = makeCanvasCtx();
+  const vestRects = distCtx.renderVestActiveTpSlPills(vcDesktop, 'NVDA-PERP', vestPosMulti, nvdaSeries3Dec, nvdaPriceToY, 1000, 400, []);
+  assert.strictEqual(vestRects.length, 3, 'Must render 3 deduplicated pills (TP 1, TP 2, SL)');
+  const vestTexts = vcDesktop._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.strictEqual(vestTexts[0], 'TP 1 · 2 pts · 2,000 ticks');
+  assert.strictEqual(vestTexts[1], 'TP 2 · 3.5 pts · 3,500 ticks');
+  assert.strictEqual(vestTexts[2], 'SL · 1.25 pts · 1,250 ticks');
+  const vestPillStrokes = vcDesktop._ops.filter(o => o.type === 'stroke' && o.pathKind === 'pill');
+  assert.strictEqual(vestPillStrokes.length, 3);
+  assert.deepStrictEqual(vestPillStrokes[0].dash, [], 'Vest existing TP/SL pills must use clean solid border distinct from dashed preview pills');
+
+  // DOM fallback when native chart TP/SL lines are not present
+  const vestPosDomOnly = { symbol: 'NVDA', side: 'long', entryPrice: 133.82, tpPrice: 135.82, slPrice: 132.82, _nativeLines: { tpLines: [], slLines: [] } };
+  const vcDom = makeCanvasCtx();
+  const domRects = distCtx.renderVestActiveTpSlPills(vcDom, 'NVDA-PERP', vestPosDomOnly, nvdaSeries2Dec, nvdaPriceToY, 1000, 400, []);
+  const domTexts = vcDom._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.strictEqual(domRects.length, 2);
+  assert.strictEqual(domTexts[0], 'TP · 2 pts · 200 ticks');
+  assert.strictEqual(domTexts[1], 'SL · 1 pt · 100 ticks');
+
+  // Anti-overlap: Order-ticket preview at same price as Vest active TP pill nudges cleanly without colliding
+  distCtx.setLive({ symbol: 'NVDA', tpPrice: 135.82, tpDecimals: 2, slPrice: null, side: 'long', tpslEnabled: true });
+  const vcCombo = makeCanvasCtx();
+  const previewOverVestRects = distCtx.renderOrderTicketTpSlPreviewLines(vcCombo, 'NVDA-PERP', nvdaPriceToY, 1000, 400, domRects, nvdaSeries2Dec);
+  assert.strictEqual(previewOverVestRects.length, 1);
+  const activeTpRect = domRects[0];
+  const prevTpRect = previewOverVestRects[0];
+  const collides = prevTpRect.y < (activeTpRect.y + activeTpRect.h + 3) && (prevTpRect.y + prevTpRect.h + 3) > activeTpRect.y;
+  assert.strictEqual(collides, false, 'Order-ticket TP preview pill must nudge cleanly around Vest active TP pill');
+
+  // Compact mobile format + off-screen clamping
+  mockTopWidth = 390;
+  const vestOffscreen = { symbol: 'NVDA', side: 'long', entryPrice: 133.82, tpPrice: 145.82, slPrice: 115.82, _nativeLines: { tpLines: [], slLines: [] } };
+  const vcMobile = makeCanvasCtx();
+  distCtx.renderVestActiveTpSlPills(vcMobile, 'NVDA-PERP', vestOffscreen, nvdaSeries2Dec, nvdaPriceToY, 370, 400, []);
+  const mobileTexts = vcMobile._ops.filter(o => o.type === 'text').map(o => o.text);
+  assert.strictEqual(mobileTexts[0], '▲ TP · 12p · 1,200t', 'Compact off-screen TP above chart must show ▲ compact ticks/points');
+  assert.strictEqual(mobileTexts[1], '▼ SL · 18p · 1,800t', 'Compact off-screen SL below chart must show ▼ compact ticks/points');
+  mockTopWidth = 1440;
+
+  console.log('✓ Ticks & points on Order-Ticket TP/SL previews, Active TP/SL boxes, and Vest Markets existing TP/SL pills verified');
 }
 
 console.log('All Hypernova Chart-Click & Order-Ticket TP/SL Preview Tests Passed!');

@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.200`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.201`) are documented in this file.
+
+---
+
+## [v1.1.201] — 2026-12-05
+
+### ✨ Ticks & Points on All Stop Loss / Take Profit Pills + Vest Markets Existing TP/SL Pills
+- **Order-Ticket Pre-Entry TP, SL & Trailing Stop Loss Pills (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Added `resolveChartTickSizeForTpSl()`, `computeTpSlPointsAndTicks()`, and `formatTpSlPointsAndTicksLabel()` using TradingView's live `mainSeries.symbolInfo()` (`minmov / pricescale`) and optional custom tick-size overrides.
+  - Updated `renderOrderTicketTpSlPreviewLines()` across all venues (Vest Markets, Hypernova, My Funded Perps, Kalshi Pro) to display live **points and ticks** right on every Take Profit, Stop Loss, and Trailing Stop Loss preview pill (e.g., `Take Profit · $135.82 · 2 pts · 200 ticks`, `Stop Loss · $132.82 · 1 pt · 100 ticks`, compact `2p · 200t` on ultra-narrow mobile).
+  - Passed `limitEntryPrice` and `entryPrice` from `detectOrderTicketSideAndContext()` / `scrapeLiveOrderTicketTpSlPreview()` so Limit orders measure distance from the entered Limit price while Market orders update live against the streaming chart price.
+- **Active Position TP & SL Floating Boxes (`content/content-main.js`)**:
+  - Added a dedicated monospace distance row (`.vest-hn-tpsl-row-dist`) showing live **points and ticks** from entry price on active Take Profit and Stop Loss floating boxes (updating live on every pixel during drag).
+- **Vest Markets Existing Active Position TP & SL Pills (`content/content-main.js`)**:
+  - Added `renderVestActiveTpSlPills()`, `collectVestActiveTpSlEntries()`, and `parseVestNativeLegTag()` to render clean, non-blocking canvas pills (`TP · 2 pts · 200 ticks`, `SL · 1.25 pts · 125 ticks`, plus numbered multi-leg support `TP 1`, `TP 2`, `SL 1`) aligned to the right price axis alongside Vest Markets' native active Stop Loss and Take Profit lines — tracking live native drags at 60fps, deduplicating trigger+limit lines at identical prices, ignoring Vest's `Est. fail price` line, and coordinating anti-overlap with pre-entry preview pills.
+- **Regression Tests (`tests/ticket-tpsl-and-hn-chart-click.test.js`)**:
+  - Added VM tests covering 2-decimal/3-decimal/1-decimal tick resolution, custom tick overrides, Market vs Limit distance calculations, Vest Markets single & multi-leg existing TP/SL pills, duplicate trigger+limit deduplication, DOM fallback, off-screen mobile compact clamping, and anti-overlap coordination.
 
 ---
 

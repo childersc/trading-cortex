@@ -5350,6 +5350,8 @@
         if (payload && typeof payload === 'object') {
           const tpNum = Number(payload.tpPrice);
           const slNum = Number(payload.slPrice);
+          const entryPxNum = Number(payload.entryPrice);
+          const limitEntryPxNum = Number(payload.limitEntryPrice);
           const estLossNum = Number(payload.slEstLossUsd);
           const trailQtyNum = Number(payload.slTrailQty);
           const trailNotionalNum = Number(payload.slTrailNotionalUsd);
@@ -5362,6 +5364,8 @@
             tpDecimals: Number.isInteger(payload.tpDecimals) && payload.tpDecimals >= 0 && payload.tpDecimals <= 8 ? payload.tpDecimals : null,
             slPrice: Number.isFinite(slNum) && slNum > 0 ? slNum : null,
             slDecimals: Number.isInteger(payload.slDecimals) && payload.slDecimals >= 0 && payload.slDecimals <= 8 ? payload.slDecimals : null,
+            entryPrice: Number.isFinite(entryPxNum) && entryPxNum > 0 ? entryPxNum : null,
+            limitEntryPrice: Number.isFinite(limitEntryPxNum) && limitEntryPxNum > 0 ? limitEntryPxNum : null,
             slIsTrailing: Boolean(payload.slIsTrailing),
             slEstLossUsd: Number.isFinite(estLossNum) && estLossNum < 0 ? estLossNum : null,
             slTrailQty: Number.isFinite(trailQtyNum) && trailQtyNum > 0 ? trailQtyNum : null,
@@ -10467,6 +10471,8 @@
     tpDecimals: null,
     slPrice: null,
     slDecimals: null,
+    entryPrice: null,
+    limitEntryPrice: null,
     slIsTrailing: false,
     slEstLossUsd: null,
     slTrailQty: null,
@@ -10479,6 +10485,73 @@
     updatedAt: 0
   };
   let latestHypernovaVisualPillRects = [];
+
+  function resolveChartTickSizeForTpSl(mainSeries = null, pos = null, referencePrice = null) {
+    try {
+      const customTick = Number(currentSettings && currentSettings.autoTrail && currentSettings.autoTrail.customTickSize);
+      if (Number.isFinite(customTick) && customTick > 0) return customTick;
+      if (typeof resolveAutoTrailTickSize === 'function') {
+        const t = resolveAutoTrailTickSize(mainSeries, pos, customTick, referencePrice);
+        if (Number.isFinite(t) && t > 0) return t;
+      }
+      const si = typeof resolveCurrentSymbolInfoForDatafeed === 'function'
+        ? resolveCurrentSymbolInfoForDatafeed(mainSeries)
+        : (mainSeries && typeof mainSeries.symbolInfo === 'function' ? mainSeries.symbolInfo() : null);
+      if (si) {
+        const minmov = Number(si.minmov);
+        const pricescale = Number(si.pricescale);
+        if (Number.isFinite(minmov) && minmov > 0 && Number.isFinite(pricescale) && pricescale > 0) {
+          const tick = minmov / pricescale;
+          if (Number.isFinite(tick) && tick > 0) return tick;
+        }
+      }
+    } catch (e) {}
+    if (typeof latestHypernovaTickSize === 'number' && Number.isFinite(latestHypernovaTickSize) && latestHypernovaTickSize > 0) {
+      return latestHypernovaTickSize;
+    }
+    if (pos && Number.isInteger(pos.priceDecimals) && pos.priceDecimals >= 0 && pos.priceDecimals <= 8) {
+      return Math.pow(10, -pos.priceDecimals);
+    }
+    const p = Math.abs(Number(referencePrice) || (pos && Number(pos.entryPrice)) || 0);
+    if (p >= 1000) return 0.1;
+    if (p >= 10) return 0.01;
+    if (p >= 1) return 0.001;
+    return 0.0001;
+  }
+
+  function computeTpSlPointsAndTicks(targetPrice, refPrice, tickSize) {
+    const tgt = Number(targetPrice);
+    const ref = Number(refPrice);
+    const tick = Number(tickSize);
+    if (!Number.isFinite(tgt) || tgt <= 0 || !Number.isFinite(ref) || ref <= 0) return null;
+    if (!Number.isFinite(tick) || tick <= 0) return null;
+    const rawPoints = Math.abs(tgt - ref);
+    if (!Number.isFinite(rawPoints)) return null;
+    const ticks = Math.round(rawPoints / tick);
+    const tickDec = tick >= 1 ? 0 : Math.min(6, Math.max(0, Math.ceil(-Math.log10(tick) - 1e-9)));
+    const maxDec = Math.min(6, Math.max(tickDec, rawPoints > 0 && rawPoints < 1 ? 4 : 2));
+    const points = Number(rawPoints.toFixed(maxDec));
+    const ptsStr = points.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: maxDec });
+    const ticksStr = ticks.toLocaleString('en-US');
+    const ptsText = points === 1 ? '1 pt' : `${ptsStr} pts`;
+    const ticksText = ticks === 1 ? '1 tick' : `${ticksStr} ticks`;
+    return {
+      points,
+      ticks,
+      tickSize: tick,
+      ptsStr,
+      ticksStr,
+      ptsText,
+      ticksText,
+      compactText: `${ptsStr}p · ${ticksStr}t`,
+      fullText: `${ptsText} · ${ticksText}`
+    };
+  }
+
+  function formatTpSlPointsAndTicksLabel(metrics, compact = false) {
+    if (!metrics) return '';
+    return compact ? metrics.compactText : metrics.fullText;
+  }
 
   function getOrderTicketTpSlPreviewConfig() {
     const defaults = {
@@ -10597,10 +10670,22 @@
     return `rgba(${dr}, ${dg}, ${db}, ${alpha})`;
   }
 
-  function renderOrderTicketTpSlPreviewLines(ctx, symbolKey, priceToY, cssWidth, cssHeight, occupiedPillRects = []) {
+  function renderOrderTicketTpSlPreviewLines(ctx, symbolKey, priceToY, cssWidth, cssHeight, occupiedPillRects = [], mainSeries = null) {
     if (!ctx || typeof priceToY !== 'function' || !hasActiveOrderTicketTpSlPreview(symbolKey)) return [];
     const cfg = getOrderTicketTpSlPreviewConfig();
     const snap = liveOrderTicketTpSlPreview;
+
+    const liveChartPx = (typeof latestChartMarketPrice === 'number' && Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0)
+      ? latestChartMarketPrice
+      : null;
+    const previewRefPrice = (Number.isFinite(Number(snap.limitEntryPrice)) && Number(snap.limitEntryPrice) > 0)
+      ? Number(snap.limitEntryPrice)
+      : (liveChartPx ||
+        (Number.isFinite(Number(snap.slTrailEntryPrice)) && Number(snap.slTrailEntryPrice) > 0 ? Number(snap.slTrailEntryPrice) : null) ||
+        (Number.isFinite(Number(snap.entryPrice)) && Number(snap.entryPrice) > 0 ? Number(snap.entryPrice) : null));
+    const previewTickSize = previewRefPrice
+      ? resolveChartTickSizeForTpSl(mainSeries, null, previewRefPrice)
+      : null;
 
     let topWinW = cssWidth;
     try {
@@ -10737,6 +10822,13 @@
         const lossTag = isUltraNarrowChart ? lossAmt : `Est. ${lossAmt}`;
         labelBase = labelBase ? `${labelBase} · ${lossTag}` : lossTag;
       }
+      if (previewRefPrice && previewTickSize) {
+        const distMetrics = computeTpSlPointsAndTicks(item.price, previewRefPrice, previewTickSize);
+        const distTag = formatTpSlPointsAndTicksLabel(distMetrics, isUltraNarrowChart);
+        if (distTag) {
+          labelBase = labelBase ? `${labelBase} · ${distTag}` : distTag;
+        }
+      }
       if (!labelBase) continue;
 
       const isAbove = y < -4;
@@ -10833,6 +10925,176 @@
     return renderedRects;
   }
   // === END ORDER-TICKET TP & SL PREVIEW LINES & DASHED-OUTLINE PILLS ===
+
+  // === VEST MARKETS EXISTING ACTIVE POSITION TP & SL TICKS/POINTS PILLS ===
+  function parseVestNativeLegTag(kind, rawText) {
+    const fallback = kind === 'tp' ? 'TP' : 'SL';
+    const txt = String(rawText || '').trim();
+    if (!txt) return fallback;
+    const numLimitMatch = txt.match(/\b(TP|SL)\s*(\d+)\s*LIMIT\b/i);
+    if (numLimitMatch) return `${numLimitMatch[1].toUpperCase()} ${numLimitMatch[2]} Limit`;
+    const limitMatch = txt.match(/\b(TP|SL)\s*LIMIT\b/i);
+    if (limitMatch) return `${limitMatch[1].toUpperCase()} Limit`;
+    const numMatch = txt.match(/\b(TP|SL)\s*(\d+)\b/i);
+    if (numMatch) return `${numMatch[1].toUpperCase()} ${numMatch[2]}`;
+    return fallback;
+  }
+
+  function collectVestActiveTpSlEntries(pos) {
+    if (!pos || !Number.isFinite(Number(pos.entryPrice)) || Number(pos.entryPrice) <= 0) return [];
+    const tpEntries = [];
+    const slEntries = [];
+    const addUnique = (list, kind, price, rawText = '') => {
+      const px = Number(price);
+      if (!Number.isFinite(px) || px <= 0) return;
+      const tag = parseVestNativeLegTag(kind, rawText);
+      const tol = Math.max(1e-8, px * 0.00005);
+      const existing = list.find(it => Math.abs(it.price - px) <= tol);
+      if (existing) {
+        if (/limit$/i.test(existing.tag) && !/limit$/i.test(tag)) {
+          existing.tag = tag;
+        }
+        return;
+      }
+      list.push({ kind, price: px, tag });
+    };
+
+    const native = pos._nativeLines;
+    if (native && Array.isArray(native.tpLines)) {
+      for (const l of native.tpLines) {
+        if (l && Number.isFinite(Number(l.price)) && Number(l.price) > 0) {
+          addUnique(tpEntries, 'tp', l.price, l.text || '');
+        }
+      }
+    }
+    if (native && Array.isArray(native.slLines)) {
+      for (const l of native.slLines) {
+        if (l && Number.isFinite(Number(l.price)) && Number(l.price) > 0) {
+          addUnique(slEntries, 'sl', l.price, l.text || '');
+        }
+      }
+    }
+    if (tpEntries.length === 0 && Number.isFinite(Number(pos.tpPrice)) && Number(pos.tpPrice) > 0) {
+      addUnique(tpEntries, 'tp', pos.tpPrice, '');
+    }
+    if (slEntries.length === 0 && Number.isFinite(Number(pos.slPrice)) && Number(pos.slPrice) > 0) {
+      addUnique(slEntries, 'sl', pos.slPrice, '');
+    }
+    return tpEntries.concat(slEntries);
+  }
+
+  function renderVestActiveTpSlPills(ctx, symbolKey, pos, mainSeries, priceToY, cssWidth, cssHeight, occupiedPillRects = []) {
+    if (!ctx || typeof priceToY !== 'function' || !pos) return [];
+    const entries = collectVestActiveTpSlEntries(pos);
+    if (!entries.length) return [];
+
+    const entryPrice = Number(pos.entryPrice);
+    const tickSize = resolveChartTickSizeForTpSl(mainSeries, pos, entryPrice);
+    if (!Number.isFinite(tickSize) || tickSize <= 0) return [];
+
+    let topWinW = cssWidth;
+    try {
+      if (window.top && Number.isFinite(window.top.innerWidth) && window.top.innerWidth > 0) {
+        topWinW = window.top.innerWidth;
+      }
+    } catch (e) {}
+    const isCoarseChart = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const isCompactMobileChart = Boolean(cssWidth <= 560 || (topWinW <= 900 && cssWidth <= 700) || (isCoarseChart && cssWidth <= 640));
+
+    const previewCfg = typeof getOrderTicketTpSlPreviewConfig === 'function' ? getOrderTicketTpSlPreviewConfig() : null;
+    const tpColor = (previewCfg && previewCfg.tpColor) || '#22c55e';
+    const slColor = (previewCfg && previewCfg.slColor) || '#ef4444';
+    const tpFontSize = (previewCfg && Number.isFinite(previewCfg.tpFontSize)) ? previewCfg.tpFontSize : 11;
+    const slFontSize = (previewCfg && Number.isFinite(previewCfg.slFontSize)) ? previewCfg.slFontSize : 11;
+
+    const occupied = Array.isArray(occupiedPillRects) ? occupiedPillRects.filter(Boolean).slice() : [];
+    const renderedRects = [];
+
+    for (const entry of entries) {
+      const y = priceToY(entry.price);
+      if (y === null || !Number.isFinite(y)) continue;
+      const metrics = computeTpSlPointsAndTicks(entry.price, entryPrice, tickSize);
+      if (!metrics) continue;
+
+      const isTp = entry.kind === 'tp';
+      const color = isTp ? tpColor : slColor;
+      const rawFont = isTp ? tpFontSize : slFontSize;
+      const fontSize = Math.max(9, Math.min(20, isCompactMobileChart ? Math.min(11, rawFont) : rawFont));
+      const distText = formatTpSlPointsAndTicksLabel(metrics, isCompactMobileChart);
+      const labelBase = `${entry.tag} · ${distText}`;
+
+      const isAbove = y < -4;
+      const isBelow = y > cssHeight + 4;
+      const labelStr = isAbove ? `▲ ${labelBase}` : (isBelow ? `▼ ${labelBase}` : labelBase);
+
+      const dotRadius = isCompactMobileChart ? 2 : Math.max(2.5, Math.min(4.5, fontSize * 0.25));
+      const dotSpace = Math.round(dotRadius * 2 + (isCompactMobileChart ? 4 : 6));
+      const padX = isCompactMobileChart ? 5 : Math.max(6, Math.round(fontSize * 0.68));
+      const pillH = Math.round(fontSize + (isCompactMobileChart ? 6 : 8));
+      const edgeMargin = isCompactMobileChart ? 6 : 10;
+
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.96;
+      ctx.font = `700 ${fontSize}px -apple-system, BlinkMacSystemFont, "Inter", sans-serif`;
+      const textW = ctx.measureText(labelStr).width;
+      const pillW = textW + dotSpace + padX * 2;
+      const pillX = Math.max(4, Math.min(cssWidth - pillW - 4, cssWidth - pillW - edgeMargin));
+
+      let pillY;
+      if (isAbove) pillY = 8;
+      else if (isBelow) pillY = Math.max(4, cssHeight - pillH - 8);
+      else pillY = Math.max(4, Math.min(cssHeight - pillH - 4, y - pillH / 2));
+
+      for (let pass = 0; pass < occupied.length + 1; pass++) {
+        let collided = null;
+        for (const rect of occupied) {
+          const overlapX = pillX < (rect.x + rect.w + 4) && (pillX + pillW + 4) > rect.x;
+          const overlapY = pillY < (rect.y + rect.h + 3) && (pillY + pillH + 3) > rect.y;
+          if (overlapX && overlapY) {
+            collided = rect;
+            break;
+          }
+        }
+        if (!collided) break;
+        const preferBelow = y >= (collided.y + collided.h / 2);
+        const primaryY = preferBelow ? collided.y + collided.h + 4 : collided.y - pillH - 4;
+        const altY = preferBelow ? collided.y - pillH - 4 : collided.y + collided.h + 4;
+        if (primaryY >= 4 && primaryY + pillH <= cssHeight - 4) pillY = primaryY;
+        else if (altY >= 4 && altY + pillH <= cssHeight - 4) pillY = altY;
+        else {
+          pillY = Math.max(4, Math.min(cssHeight - pillH - 4, primaryY));
+          break;
+        }
+      }
+
+      const finalRect = { kind: `vest_${entry.kind}`, tag: entry.tag, x: pillX, y: pillY, w: pillW, h: pillH, price: entry.price, points: metrics.points, ticks: metrics.ticks };
+      occupied.push(finalRect);
+      renderedRects.push(finalRect);
+
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, Math.max(4, Math.round(pillH * 0.28)));
+      ctx.fillStyle = orderTicketHexToTintedPillBg(color, 0.94);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = isCompactMobileChart ? 1.1 : 1.35;
+      ctx.setLineDash([]);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pillX + padX + dotRadius, pillY + pillH / 2, dotRadius, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labelStr, pillX + padX + dotSpace, pillY + pillH / 2 + 0.5);
+      ctx.restore();
+    }
+
+    return renderedRects;
+  }
+  // === END VEST MARKETS EXISTING ACTIVE POSITION TP & SL TICKS/POINTS PILLS ===
 
   // === PINE SCRIPT OVERLAY & SUB-PANE CANVAS RENDERER ===
   const pineScriptExecCache = new Map();
@@ -12797,8 +13059,8 @@
         const lower = combinedText.toLowerCase();
         const tooltipLower = tooltipStr.toLowerCase();
 
-        // Never touch Hypernova's native Breach / Pass / Liquidation lines!
-        if (/\bbreach\b|\bpass\b|\bliq\b|\bliquidat/i.test(lower)) continue;
+        // Never touch Hypernova/Vest native Breach / Fail Price / Pass / Liquidation lines!
+        if (/\bbreach\b|\bpass\b|\bliq\b|\bliquidat|\bfail\s*price\b/i.test(lower)) continue;
 
         const normCombined = combinedText.replace(/[\u2212\u2013]/g, '-').replace(/,/g, '');
         const normText = text.replace(/[\u2212\u2013]/g, '-').replace(/,/g, '');
@@ -12916,6 +13178,7 @@
             price,
             src,
             adapter,
+            text: String(text || '').trim(),
             pnlUsd: Number.isFinite(parsedPnlUsd) ? parsedPnlUsd : null,
             nativeCancelFn: makeNativeCancelFn
           };
@@ -13831,6 +14094,25 @@
           font-size: calc(var(--hn-fs, 11px) * 0.96) !important;
           font-weight: 700 !important;
           color: #f8fafc !important;
+        }
+        .vest-hn-tpsl-row-dist {
+          display: flex !important;
+          align-items: center !important;
+          justify-content: space-between !important;
+          gap: calc(6px * var(--hn-scale, 1)) !important;
+          width: 100% !important;
+          padding-top: calc(2px * var(--hn-scale, 1)) !important;
+          border-top: 1px solid rgba(255, 255, 255, 0.1) !important;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+          font-size: calc(var(--hn-fs, 11px) * 0.84) !important;
+          font-weight: 700 !important;
+          line-height: 1.1 !important;
+        }
+        .vest-hn-tp-box .vest-hn-tpsl-row-dist {
+          color: #a7f3d0 !important;
+        }
+        .vest-hn-sl-box .vest-hn-tpsl-row-dist {
+          color: #fecaca !important;
         }
         .vest-hn-tpsl-clear {
           -webkit-appearance: none !important;
@@ -16242,7 +16524,7 @@
 
       if (!parentEl) return;
       let box = hypernovaOverlayEls[kind];
-      if (!box || !box.isConnected || box.parentElement !== parentEl || !box.querySelector('.vest-hn-tpsl-row-mid') || !box.querySelector('.vest-hn-tab-collapsed-pill')) {
+      if (!box || !box.isConnected || box.parentElement !== parentEl || !box.querySelector('.vest-hn-tpsl-row-mid') || !box.querySelector('.vest-hn-tpsl-row-dist') || !box.querySelector('.vest-hn-tab-collapsed-pill')) {
         if (box && box.isConnected) box.remove();
         box = ownerDoc.createElement('div');
         box.id = isTp ? 'vest-hn-tp-box' : 'vest-hn-sl-box';
@@ -16269,6 +16551,10 @@
             <div class="vest-hn-tpsl-row-bot">
               <span class="vest-hn-tpsl-price"></span>
               <span class="vest-hn-tpsl-pct"></span>
+            </div>
+            <div class="vest-hn-tpsl-row-dist">
+              <span class="vest-hn-tpsl-pts"></span>
+              <span class="vest-hn-tpsl-ticks"></span>
             </div>
           </div>
           <button type="button" class="vest-hn-tab-handle" title="Collapse ${isTp ? 'TP' : 'SL'} tab" aria-label="Collapse ${isTp ? 'TP' : 'SL'} tab"><span class="vest-hn-tab-chevron">›</span></button>
@@ -16336,6 +16622,46 @@
         pctEl.textContent = pctText;
         pctEl.style.display = (pctText && !isUltraNarrowChart) ? '' : 'none';
       }
+      const activeTpSlTick = typeof resolveChartTickSizeForTpSl === 'function'
+        ? resolveChartTickSizeForTpSl(mainSeries, pos, pos.entryPrice)
+        : (typeof resolveAutoTrailTickSize === 'function'
+          ? resolveAutoTrailTickSize(mainSeries, pos, autoTrailCfg && autoTrailCfg.customTickSize, pos.entryPrice)
+          : ((Number.isFinite(latestHypernovaTickSize) && latestHypernovaTickSize > 0)
+            ? latestHypernovaTickSize
+            : (pos.entryPrice >= 1000 ? 0.1 : (pos.entryPrice >= 10 ? 0.01 : 0.001))));
+      const distMetrics = typeof computeTpSlPointsAndTicks === 'function'
+        ? computeTpSlPointsAndTicks(targetPrice, pos.entryPrice, activeTpSlTick)
+        : (() => {
+            const tgt = Number(targetPrice);
+            const ref = Number(pos.entryPrice);
+            const tick = Number(activeTpSlTick);
+            if (!Number.isFinite(tgt) || tgt <= 0 || !Number.isFinite(ref) || ref <= 0 || !Number.isFinite(tick) || tick <= 0) return null;
+            const rawPts = Math.abs(tgt - ref);
+            const ticks = Math.round(rawPts / tick);
+            const tickDec = tick >= 1 ? 0 : Math.min(6, Math.max(0, Math.ceil(-Math.log10(tick) - 1e-9)));
+            const maxDec = Math.min(6, Math.max(tickDec, rawPts > 0 && rawPts < 1 ? 4 : 2));
+            const points = Number(rawPts.toFixed(maxDec));
+            const ptsStr = points.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: maxDec });
+            const ticksStr = ticks.toLocaleString('en-US');
+            const ptsText = points === 1 ? '1 pt' : `${ptsStr} pts`;
+            const ticksText = ticks === 1 ? '1 tick' : `${ticksStr} ticks`;
+            return { points, ticks, ptsStr, ticksStr, ptsText, ticksText, fullText: `${ptsText} · ${ticksText}` };
+          })();
+      const distRowEl = box.querySelector('.vest-hn-tpsl-row-dist');
+      const ptsEl = box.querySelector('.vest-hn-tpsl-pts');
+      const ticksEl = box.querySelector('.vest-hn-tpsl-ticks');
+      if (distRowEl) {
+        if (distMetrics) {
+          distRowEl.style.display = '';
+          if (ptsEl) ptsEl.textContent = isUltraNarrowChart ? `${distMetrics.ptsStr}p` : distMetrics.ptsText;
+          if (ticksEl) ticksEl.textContent = isUltraNarrowChart ? `${distMetrics.ticksStr}t` : distMetrics.ticksText;
+        } else {
+          distRowEl.style.display = 'none';
+        }
+      }
+      box.title = distMetrics
+        ? `${isTp ? 'Take Profit' : 'Stop Loss'} · ${priceText} (${distMetrics.fullText}) · Drag vertically to adjust (right-click or Esc to cancel)`
+        : `Drag vertically to adjust ${isTp ? 'Take Profit' : 'Stop Loss'} (right-click or Esc to cancel)`;
 
       const isTpSlPullout = isCompactMobileChart;
       const isTpSlExpanded = !isTpSlPullout || Boolean(mobileTradeTabExpanded[kind]);
@@ -23868,6 +24194,7 @@
     const marketStructureEnabled = Boolean(marketStructureConfig && marketStructureConfig.enabled);
     const accountsRiskEnabled = Boolean(accountsRiskConfig && accountsRiskConfig.enabled);
     const hypernovaVisualsEnabled = isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled;
+    const isVestActiveTpSlHost = typeof getWorkspacePanelsMainWorldFirmId === 'function' && getWorkspacePanelsMainWorldFirmId() === 'vestmarkets';
     const orderTicketTpSlPreviewActive = hasActiveOrderTicketTpSlPreview();
     const pineScriptsEnabled = hasEnabledPineScripts();
     const autoTrailEnabled = isAutoTrailActiveMainWorldHost();
@@ -23926,7 +24253,7 @@
       syncCortexManualBuyButton(false, '', null);
     };
 
-    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled) {
+    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled) {
       clearAllChartOverlays();
       return;
     }
@@ -24233,7 +24560,7 @@
     const hasCanvasFvgs = autoFvgEnabled && !fvgConfig.syncNativeDrawings && cachedComputedAutoFvgs.length > 0;
     const hasCanvasOrderBlocks = orderBlocksEnabled && (cachedComputedOrderBlocks.length > 0 || cachedComputedMtfOrderBlocks.length > 0);
     const hasCanvasMarketStructure = marketStructureEnabled && cachedComputedMarketStructure.length > 0;
-    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled) {
+    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled) {
       lastRenderedCandleOhlcHitBoxes = [];
       clearIctPriceScaleBadges();
       removeHypernovaOverlayWidgets();
@@ -25297,6 +25624,7 @@
 
     latestAutoTrailChartBars = bars;
     latestAutoTrailBarIntervalSec = barIntervalSec;
+    let vestActiveTpSlPillRects = [];
     if (hypernovaVisualsEnabled) {
       try {
         renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, extracted.model, mainSeries, priceToY, hypernovaYToPrice, cssWidth, cssHeight);
@@ -25313,7 +25641,7 @@
       removeHypernovaOverlayWidgets('entry');
       removeHypernovaOverlayWidgets('tp');
       removeHypernovaOverlayWidgets('sl');
-      if (autoTrailEnabled || spikeGuardEnabled) {
+      if (autoTrailEnabled || spikeGuardEnabled || isVestActiveTpSlHost) {
         try {
           const ownerDoc = targetCanvas.ownerDocument || document;
           const paneRect = typeof targetCanvas.getBoundingClientRect === 'function'
@@ -25335,6 +25663,20 @@
             }
           }
           if (bgPos) {
+            if (isVestActiveTpSlHost) {
+              try {
+                vestActiveTpSlPillRects = renderVestActiveTpSlPills(
+                  ctx,
+                  symbolKey,
+                  bgPos,
+                  mainSeries,
+                  priceToY,
+                  cssWidth,
+                  cssHeight,
+                  []
+                );
+              } catch (e) {}
+            }
             if (autoTrailEnabled) {
               try {
                 const autoTrailCfg = getAutoTrailConfig();
@@ -25403,7 +25745,8 @@
           priceToY,
           cssWidth,
           cssHeight,
-          hypernovaVisualsEnabled ? latestHypernovaVisualPillRects : []
+          hypernovaVisualsEnabled ? latestHypernovaVisualPillRects : vestActiveTpSlPillRects,
+          mainSeries
         );
       } catch (e) {}
     }
@@ -27715,6 +28058,7 @@
         (currentSettings.orderBlocks && currentSettings.orderBlocks.enabled) ||
         (currentSettings.marketStructure && currentSettings.marketStructure.enabled) ||
         (isHypernovaMainWorldHost() && getHypernovaVisualsConfig().enabled) ||
+        (typeof getWorkspacePanelsMainWorldFirmId === 'function' && getWorkspacePanelsMainWorldFirmId() === 'vestmarkets') ||
         hasActiveOrderTicketTpSlPreview() ||
         hasEnabledPineScripts() ||
         isAutoTrailActiveMainWorldHost() ||

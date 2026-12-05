@@ -1,3 +1,11 @@
+Trading Cortex v1.1.201 — Ticks & Points on Stop Loss / Take Profit Pills + Vest Markets Active TP/SL Pills
+
+- **Ticks & Points on Every Stop Loss & Take Profit (`v1.1.201`)**:
+  - All **Take Profit**, **Stop Loss**, and **Trailing Stop Loss** preview pills now display the exact distance in **points and ticks** (e.g., **`Take Profit · $135.82 · 2 pts · 200 ticks`** / **`Stop Loss · $132.82 · 1 pt · 100 ticks`**), automatically reading each instrument's exact tick size from TradingView (`minmov / pricescale`, or your custom tick override) and measuring from your **Limit entry price** on Limit orders or live market price on Market orders.
+  - Active position **TP** and **SL** floating boxes on Hypernova, My Funded Perps, and Kalshi Pro now include a dedicated **points & ticks** row that updates live as you drag.
+- **Vest Markets Existing Stop Loss & Take Profit Pills (`v1.1.201`)**:
+  - Existing open-position **Stop Loss** and **Take Profit** lines on **Vest Markets** now get sleek non-blocking chart pills right beside the price scale showing exact **points & ticks** (e.g., **`TP · 2 pts · 200 ticks`**, **`SL · 1.25 pts · 125 ticks`**, including numbered partial legs like **`TP 1`** / **`TP 2`**) — tracking Vest's native lines live as you drag without blocking Vest's native drag handles or `[×]` cancel buttons.
+
 Trading Cortex v1.1.200 — Restored Entry, Take Profit & Stop Loss Chart Pills (TradingView Symbol Fix)
 
 - **Fixed Entry, Take Profit & Stop Loss Pills Suddenly Disappearing (`v1.1.200`)**:

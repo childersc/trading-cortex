@@ -10320,6 +10320,7 @@
 
     // Extract Limit Price if entered in Limit tab, else MFP Estimated Price, else live market price
     let entryPrice = null;
+    let limitEntryPrice = null;
     if (panel && panel.querySelectorAll) {
       const limitInp = Array.from(panel.querySelectorAll('input')).find(inp => {
         if (['checkbox', 'radio', 'range', 'hidden'].includes(inp.type) || !isOrderTicketElementVisible(inp)) return false;
@@ -10331,7 +10332,10 @@
       });
       if (limitInp && limitInp.value) {
         const parsed = parseOrderTicketPriceToken(limitInp.value);
-        if (parsed) entryPrice = parsed.price;
+        if (parsed) {
+          entryPrice = parsed.price;
+          limitEntryPrice = parsed.price;
+        }
       }
     }
     if (!entryPrice && panelText) {
@@ -10445,7 +10449,7 @@
       }
     }
 
-    return { side, entryPrice, leverage, orderQty, orderNotionalUsd, feeRate };
+    return { side, entryPrice, limitEntryPrice, leverage, orderQty, orderNotionalUsd, feeRate };
   }
 
   function computeTrailingStopEstimatedLossUsd({ startsAtPrice, entryPrice, side, orderQty, orderNotionalUsd, feeRate = 0, trailDistPct = null }) {
@@ -10911,11 +10915,19 @@
     let bestTp = null;
     let bestSl = null;
     let resolvedSide = null;
+    let resolvedEntryPrice = null;
+    let resolvedLimitEntryPrice = null;
     let anyEnabled = false;
 
     for (const container of containers) {
       const ctx = detectOrderTicketSideAndContext(container);
       if (!resolvedSide && ctx.side) resolvedSide = ctx.side;
+      if (!resolvedLimitEntryPrice && Number.isFinite(ctx.limitEntryPrice) && ctx.limitEntryPrice > 0) {
+        resolvedLimitEntryPrice = ctx.limitEntryPrice;
+      }
+      if (!resolvedEntryPrice && Number.isFinite(ctx.entryPrice) && ctx.entryPrice > 0) {
+        resolvedEntryPrice = ctx.entryPrice;
+      }
       const res = scrapeOrderTicketTpSlFromContainer(container, ctx);
       if (!res.tpslToggleOff) anyEnabled = true;
       if (!bestTp && res.tp) bestTp = res.tp;
@@ -10930,6 +10942,12 @@
       ));
       if (hasDirectInBody) {
         const ctx = detectOrderTicketSideAndContext(document.body);
+        if (!resolvedLimitEntryPrice && Number.isFinite(ctx.limitEntryPrice) && ctx.limitEntryPrice > 0) {
+          resolvedLimitEntryPrice = ctx.limitEntryPrice;
+        }
+        if (!resolvedEntryPrice && Number.isFinite(ctx.entryPrice) && ctx.entryPrice > 0) {
+          resolvedEntryPrice = ctx.entryPrice;
+        }
         const res = scrapeOrderTicketTpSlFromContainer(document.body, ctx);
         if (!res.tpslToggleOff) anyEnabled = true;
         if (res.tp) bestTp = res.tp;
@@ -10943,6 +10961,8 @@
       tpDecimals: bestTp ? bestTp.decimals : null,
       slPrice: bestSl ? bestSl.price : null,
       slDecimals: bestSl ? bestSl.decimals : null,
+      entryPrice: Number.isFinite(resolvedEntryPrice) && resolvedEntryPrice > 0 ? resolvedEntryPrice : null,
+      limitEntryPrice: Number.isFinite(resolvedLimitEntryPrice) && resolvedLimitEntryPrice > 0 ? resolvedLimitEntryPrice : null,
       slIsTrailing: Boolean(bestSl && bestSl.isTrailing),
       slEstLossUsd: (bestSl && Number.isFinite(bestSl.estLossUsd)) ? bestSl.estLossUsd : null,
       slTrailQty: (bestSl && Number.isFinite(bestSl.trailQty) && bestSl.trailQty > 0) ? bestSl.trailQty : null,
@@ -10961,13 +10981,14 @@
     const cfg = normalizeOrderTicketTpSlPreviewConfig(settings && settings.orderTicketTpSlPreview);
     const snap = cfg.enabled
       ? scrapeLiveOrderTicketTpSlPreview()
-      : { symbol: '', tpPrice: null, tpDecimals: null, slPrice: null, slDecimals: null, slIsTrailing: false, slEstLossUsd: null, side: null, tpslEnabled: false, updatedAt: Date.now() };
+      : { symbol: '', tpPrice: null, tpDecimals: null, slPrice: null, slDecimals: null, entryPrice: null, limitEntryPrice: null, slIsTrailing: false, slEstLossUsd: null, side: null, tpslEnabled: false, updatedAt: Date.now() };
     const sig = JSON.stringify({
       symbol: snap.symbol,
       tpPrice: snap.tpPrice,
       tpDecimals: snap.tpDecimals,
       slPrice: snap.slPrice,
       slDecimals: snap.slDecimals,
+      limitEntryPrice: snap.limitEntryPrice,
       slIsTrailing: Boolean(snap.slIsTrailing),
       slEstLossUsd: snap.slEstLossUsd,
       slTrailQty: snap.slTrailQty,
