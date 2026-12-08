@@ -1068,7 +1068,28 @@
     warningSeconds: 30,
     soundAlert: true,
     voiceAlert: true,
-    autoCloseModalOnTradeClose: true
+    autoCloseModalOnTradeClose: true,
+    showOutcomeModal: true,
+    showTallyPill: true
+  };
+
+  const DEFAULT_TRADE_TIMER_TALLY = {
+    wins: 0,
+    losses: 0,
+    breakevens: 0,
+    totalPnlUsd: 0,
+    streak: 0,
+    bestWinUsd: 0,
+    worstLossUsd: 0,
+    archivedTotals: {
+      wins: 0,
+      losses: 0,
+      breakevens: 0,
+      totalPnlUsd: 0,
+      bestWinUsd: 0,
+      worstLossUsd: 0
+    },
+    history: []
   };
 
   function normalizeTradeTimerConfig(rawCfg) {
@@ -1090,8 +1111,97 @@
       warningSeconds: Math.round(clamp(src.warningSeconds, 0, 300, DEFAULT_TRADE_TIMER.warningSeconds)),
       soundAlert: src.soundAlert !== false,
       voiceAlert: src.voiceAlert !== false,
-      autoCloseModalOnTradeClose: src.autoCloseModalOnTradeClose !== false
+      autoCloseModalOnTradeClose: src.autoCloseModalOnTradeClose !== false,
+      showOutcomeModal: src.showOutcomeModal !== false,
+      showTallyPill: src.showTallyPill !== false
     };
+  }
+
+  function normalizeTradeTimerTally(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const archSrc = src.archivedTotals && typeof src.archivedTotals === 'object' ? src.archivedTotals : {};
+    const archivedTotals = {
+      wins: Math.max(0, Math.round(Number(archSrc.wins) || 0)),
+      losses: Math.max(0, Math.round(Number(archSrc.losses) || 0)),
+      breakevens: Math.max(0, Math.round(Number(archSrc.breakevens) || 0)),
+      totalPnlUsd: Number.isFinite(Number(archSrc.totalPnlUsd)) ? Math.round(Number(archSrc.totalPnlUsd) * 100) / 100 : 0,
+      bestWinUsd: Number.isFinite(Number(archSrc.bestWinUsd)) ? Math.max(0, Math.round(Number(archSrc.bestWinUsd) * 100) / 100) : 0,
+      worstLossUsd: Number.isFinite(Number(archSrc.worstLossUsd)) ? Math.min(0, Math.round(Number(archSrc.worstLossUsd) * 100) / 100) : 0
+    };
+    const history = Array.isArray(src.history)
+      ? src.history.slice(-200).map((item) => {
+          if (!item || typeof item !== 'object') return null;
+          const pnlNum = (item.pnlUsd !== null && item.pnlUsd !== undefined && Number.isFinite(Number(item.pnlUsd)))
+            ? Math.round(Number(item.pnlUsd) * 100) / 100
+            : null;
+          const outcome = item.outcome === 'win' || item.outcome === 'loss' || item.outcome === 'breakeven'
+            ? item.outcome
+            : (pnlNum !== null ? (pnlNum >= 0.005 ? 'win' : (pnlNum <= -0.005 ? 'loss' : 'breakeven')) : 'breakeven');
+          return {
+            id: String(item.id || `tt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+            ts: Number(item.ts) || Date.now(),
+            firmId: String(item.firmId || 'venue'),
+            accountId: String(item.accountId || 'default'),
+            accountLabel: String(item.accountLabel || 'Default Account'),
+            symbol: String(item.symbol || 'TRADE'),
+            side: item.side === 'short' ? 'short' : 'long',
+            entryPrice: Number.isFinite(Number(item.entryPrice)) && Number(item.entryPrice) > 0 ? Number(item.entryPrice) : null,
+            exitPrice: Number.isFinite(Number(item.exitPrice)) && Number(item.exitPrice) > 0 ? Number(item.exitPrice) : null,
+            sizeQty: Number.isFinite(Number(item.sizeQty)) && Number(item.sizeQty) > 0 ? Number(item.sizeQty) : null,
+            durationSec: Math.max(1, Math.round(Number(item.durationSec) || 60)),
+            pnlUsd: pnlNum,
+            outcome,
+            edited: Boolean(item.edited)
+          };
+        }).filter(Boolean)
+      : [];
+
+    let wins = archivedTotals.wins;
+    let losses = archivedTotals.losses;
+    let breakevens = archivedTotals.breakevens;
+    let totalPnlUsd = archivedTotals.totalPnlUsd;
+    let bestWinUsd = archivedTotals.bestWinUsd;
+    let worstLossUsd = archivedTotals.worstLossUsd;
+    let streak = 0;
+
+    for (const h of history) {
+      if (h.outcome === 'win') {
+        wins++;
+        streak = streak >= 0 ? streak + 1 : 1;
+      } else if (h.outcome === 'loss') {
+        losses++;
+        streak = streak <= 0 ? streak - 1 : -1;
+      } else {
+        breakevens++;
+        streak = 0;
+      }
+      if (h.pnlUsd !== null) {
+        totalPnlUsd += h.pnlUsd;
+        if (h.pnlUsd > bestWinUsd) bestWinUsd = h.pnlUsd;
+        if (h.pnlUsd < worstLossUsd) worstLossUsd = h.pnlUsd;
+      }
+    }
+
+    return {
+      wins,
+      losses,
+      breakevens,
+      totalPnlUsd: Math.round(totalPnlUsd * 100) / 100,
+      streak,
+      bestWinUsd: Math.round(bestWinUsd * 100) / 100,
+      worstLossUsd: Math.round(worstLossUsd * 100) / 100,
+      archivedTotals,
+      history
+    };
+  }
+
+  function formatTradeTimerUsdSigned(val) {
+    if (val === null || val === undefined || !Number.isFinite(Number(val))) return 'N/A';
+    const n = Math.round(Number(val) * 100) / 100;
+    const absStr = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (n > 0.004) return `+$${absStr}`;
+    if (n < -0.004) return `-$${absStr}`;
+    return `$0.00`;
   }
 
   function formatTradeTimerDurationShort(totalSeconds) {
@@ -2717,6 +2827,7 @@
     spikeGuard: JSON.parse(JSON.stringify(DEFAULT_SPIKE_GUARD)),
     floorGuard: JSON.parse(JSON.stringify(DEFAULT_FLOOR_GUARD)),
     tradeTimer: JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER)),
+    tradeTimerTally: JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER_TALLY)),
     orderTicketTpSlPreview: JSON.parse(JSON.stringify(DEFAULT_ORDER_TICKET_TPSL_PREVIEW)),
     pineScripts: JSON.parse(JSON.stringify(DEFAULT_PINE_SCRIPTS)),
     chartPriceAlerts: [],
@@ -3346,6 +3457,9 @@
       }
       if (typeof applyDialogGlassEffect === 'function') {
         applyDialogGlassEffect(settings.dialogGlassEffect, settings.dialogGlassOpacity);
+      if (typeof renderTradeTimerTallyPill === 'function') {
+        renderTradeTimerTallyPill();
+      }
       }
       if (typeof syncActiveDrawingBarVisibility === 'function') {
         syncActiveDrawingBarVisibility();
@@ -3358,6 +3472,9 @@
       }
       if (typeof syncFloorGuardTicketBanner === 'function') {
         syncFloorGuardTicketBanner();
+      }
+      if (typeof renderTradeTimerTallyPill === 'function') {
+        renderTradeTimerTallyPill();
       }
     } catch (e) {}
 
@@ -8056,6 +8173,8 @@
   const TRADE_TIMER_STORAGE_KEY = '__trading_cortex_trade_timers_v1__';
   const TRADE_TIMER_LAST_OPEN_KEY = '__trading_cortex_tt_last_open_v1__';
   const TRADE_TIMER_HUD_POS_KEY = '__trading_cortex_tt_hud_pos_v1__';
+  const TRADE_TIMER_TALLY_STORAGE_KEY = '__trading_cortex_tt_tally_v1__';
+  const TRADE_TIMER_TALLY_PILL_POS_KEY = '__trading_cortex_tt_tally_pos_v1__';
   const TRADE_TIMER_PRESET_MINUTES = [1, 2, 3, 5, 10, 15, 30, 60];
 
   let tradeTimerBootAt = Date.now();
@@ -8069,7 +8188,11 @@
   let tradeTimerModalEl = null;
   let tradeTimerModalState = null;
   let tradeTimerModalKeyHandler = null;
+  let tradeTimerResultModalEl = null;
+  let tradeTimerResultModalKeyHandler = null;
   let tradeTimerHudEl = null;
+  let tradeTimerTallyPillEl = null;
+  let tradeTimerTallyCache = null;
   let tradeTimerLastAuthoritative = false;
   let tradeTimerLastActiveAccount = { firmId: 'venue', accountId: 'default', accountLabel: 'Default Account' };
 
@@ -8221,7 +8344,14 @@
           osc.start(now + offset);
           osc.stop(now + offset + dur + 0.02);
         };
-        if (kind === 'flatten') {
+        if (kind === 'win') {
+          tone(523.25, 0.00, 0.16, 'triangle', 0.21);
+          tone(659.25, 0.10, 0.18, 'triangle', 0.21);
+          tone(783.99, 0.20, 0.30, 'sine', 0.23);
+        } else if (kind === 'loss') {
+          tone(392.0, 0.00, 0.18, 'triangle', 0.18);
+          tone(311.13, 0.14, 0.28, 'sine', 0.20);
+        } else if (kind === 'flatten') {
           tone(880.0, 0.00, 0.18, 'triangle', 0.22);
           tone(659.25, 0.13, 0.18, 'triangle', 0.22);
           tone(523.25, 0.26, 0.30, 'sine', 0.24);
@@ -8253,35 +8383,319 @@
     const resolver = pendingTradeTimerNativeCloses.get(reqId);
     if (resolver) {
       pendingTradeTimerNativeCloses.delete(reqId);
-      try { resolver(Boolean(payload.closedViaNative)); } catch (e) {}
+      try {
+        resolver({
+          closedViaNative: Boolean(payload.closedViaNative),
+          snapshot: (payload && payload.snapshot && typeof payload.snapshot === 'object') ? payload.snapshot : null
+        });
+      } catch (e) {}
     }
   }
 
   function requestMainWorldNativeClose(symbol, side, timeoutMs = 240) {
     return new Promise((resolve) => {
       if (typeof postToMainWorlds !== 'function') {
-        resolve(false);
+        resolve({ closedViaNative: false, snapshot: null });
         return;
       }
       const reqId = `tt_nc_${Date.now()}_${++tradeTimerNativeCloseSeq}`;
       let done = false;
-      const finish = (val) => {
+      const finish = (res) => {
         if (done) return;
         done = true;
         pendingTradeTimerNativeCloses.delete(reqId);
-        resolve(Boolean(val));
+        if (res && typeof res === 'object') {
+          resolve({ closedViaNative: Boolean(res.closedViaNative), snapshot: res.snapshot || null });
+        } else {
+          resolve({ closedViaNative: Boolean(res), snapshot: null });
+        }
       };
       pendingTradeTimerNativeCloses.set(reqId, finish);
-      setTimeout(() => finish(false), Math.max(80, Number(timeoutMs) || 240));
+      setTimeout(() => finish({ closedViaNative: false, snapshot: null }), Math.max(80, Number(timeoutMs) || 240));
       try {
         postToMainWorlds({
           type: 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE',
           payload: { reqId, symbol, side }
         });
       } catch (e) {
-        finish(false);
+        finish({ closedViaNative: false, snapshot: null });
       }
     });
+  }
+
+  function getTradeTimerTally() {
+    if (settings && settings.tradeTimerTally && typeof settings.tradeTimerTally === 'object') {
+      const fromSettings = normalizeTradeTimerTally(settings.tradeTimerTally);
+      if (
+        fromSettings.wins + fromSettings.losses + fromSettings.breakevens > 0 ||
+        (fromSettings.history && fromSettings.history.length > 0)
+      ) {
+        tradeTimerTallyCache = fromSettings;
+        return fromSettings;
+      }
+    }
+    if (tradeTimerTallyCache) return normalizeTradeTimerTally(tradeTimerTallyCache);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(TRADE_TIMER_TALLY_STORAGE_KEY);
+        if (raw) {
+          const parsed = normalizeTradeTimerTally(JSON.parse(raw));
+          tradeTimerTallyCache = parsed;
+          if (settings && typeof settings === 'object') {
+            settings.tradeTimerTally = parsed;
+          }
+          return parsed;
+        }
+      }
+    } catch (e) {}
+    const empty = normalizeTradeTimerTally(null);
+    tradeTimerTallyCache = empty;
+    return empty;
+  }
+
+  function saveTradeTimerTally(rawTally) {
+    const clean = normalizeTradeTimerTally(rawTally);
+    tradeTimerTallyCache = clean;
+    if (settings && typeof settings === 'object') {
+      settings.tradeTimerTally = clean;
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(TRADE_TIMER_TALLY_STORAGE_KEY, JSON.stringify(clean));
+      }
+    } catch (e) {}
+    try {
+      if (typeof queueSettingsSave === 'function') {
+        queueSettingsSave({ tradeTimerTally: clean });
+      } else if (typeof safeStorageSet === 'function' && settings) {
+        safeStorageSet({ settings });
+      }
+    } catch (e) {}
+    renderTradeTimerTallyPill();
+    return clean;
+  }
+
+  function classifyTradeTimerOutcome(pnlUsd, entryPrice, exitPrice, side) {
+    if (pnlUsd !== null && pnlUsd !== undefined && Number.isFinite(Number(pnlUsd))) {
+      const v = Number(pnlUsd);
+      if (v >= 0.005) return 'win';
+      if (v <= -0.005) return 'loss';
+      return 'breakeven';
+    }
+    const ent = Number(entryPrice);
+    const ext = Number(exitPrice);
+    if (Number.isFinite(ent) && ent > 0 && Number.isFinite(ext) && ext > 0) {
+      const dir = side === 'short' ? -1 : 1;
+      const move = (ext - ent) * dir;
+      if (Math.abs(move) / ent >= 0.00001) {
+        return move > 0 ? 'win' : 'loss';
+      }
+    }
+    return 'breakeven';
+  }
+
+  function computeTradeTimerPnlFromSnapshot(snap = {}) {
+    if (snap && snap.unrealizedPnl !== null && snap.unrealizedPnl !== undefined && Number.isFinite(Number(snap.unrealizedPnl))) {
+      return Math.round(Number(snap.unrealizedPnl) * 100) / 100;
+    }
+    const ent = Number(snap && snap.entryPrice);
+    const ext = Number(snap && (snap.exitPrice !== undefined ? snap.exitPrice : snap.markPrice));
+    const dir = snap && snap.side === 'short' ? -1 : 1;
+    let qty = Number(snap && (snap.sizeQty !== undefined ? snap.sizeQty : snap.size));
+    const notional = Number(snap && snap.notionalUsd);
+    if (!(Number.isFinite(qty) && qty > 0) && Number.isFinite(notional) && notional > 0 && Number.isFinite(ent) && ent > 0) {
+      qty = notional / ent;
+    }
+    if (Number.isFinite(ent) && ent > 0 && Number.isFinite(ext) && ext > 0 && Number.isFinite(qty) && qty > 0) {
+      return Math.round(((ext - ent) * dir * qty) * 100) / 100;
+    }
+    return null;
+  }
+
+  function captureTradeTimerPositionSnapshot(timer) {
+    const known = timer && timer.key ? tradeTimerKnownOpenPositions.get(timer.key) : null;
+    let liveMatch = null;
+    try {
+      if (typeof getMergedVenueOpenPositions === 'function' && timer && timer.symbol) {
+        const list = getMergedVenueOpenPositions();
+        const targetNorm = typeof normalizeHypernovaBaseSymbol === 'function'
+          ? normalizeHypernovaBaseSymbol(timer.symbol)
+          : String(timer.symbol).trim().toUpperCase();
+        if (Array.isArray(list)) {
+          liveMatch = list.find(p => p && (
+            (typeof normalizeHypernovaBaseSymbol === 'function' ? normalizeHypernovaBaseSymbol(p.symbol) : String(p.symbol).trim().toUpperCase()) === targetNorm
+          )) || null;
+        }
+      }
+    } catch (e) {}
+
+    const liveHeaderPx = (typeof currentPrice !== 'undefined' && currentPrice)
+      ? Number(String(currentPrice).replace(/[^0-9.-]/g, ''))
+      : NaN;
+    const sameAsCurrentChart = Boolean(
+      timer && timer.symbol && typeof currentInstrument !== 'undefined' && currentInstrument &&
+      (typeof normalizeHypernovaBaseSymbol === 'function'
+        ? normalizeHypernovaBaseSymbol(timer.symbol) === normalizeHypernovaBaseSymbol(currentInstrument)
+        : String(timer.symbol).trim().toUpperCase() === String(currentInstrument).trim().toUpperCase())
+    );
+
+    const pickNum = (...vals) => {
+      for (const v of vals) {
+        if (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) return Number(v);
+      }
+      return null;
+    };
+    const pickPosNum = (...vals) => {
+      for (const v of vals) {
+        const n = Number(v);
+        if (v !== null && v !== undefined && v !== '' && Number.isFinite(n) && n > 0) return n;
+      }
+      return null;
+    };
+
+    const entryPrice = pickPosNum(
+      liveMatch && liveMatch.entryPrice,
+      known && known.entryPrice,
+      timer && timer.entryPrice
+    );
+    const exitPrice = pickPosNum(
+      liveMatch && liveMatch.markPrice,
+      known && known.markPrice,
+      timer && timer.lastMarkPrice,
+      sameAsCurrentChart && Number.isFinite(liveHeaderPx) && liveHeaderPx > 0 ? liveHeaderPx : null
+    );
+    const sizeQty = pickPosNum(
+      liveMatch && (liveMatch.sizeQty !== undefined ? liveMatch.sizeQty : liveMatch.size),
+      known && (known.sizeQty !== undefined ? known.sizeQty : known.size),
+      timer && timer.sizeQty
+    );
+    const notionalUsd = pickPosNum(
+      liveMatch && liveMatch.notionalUsd,
+      known && known.notionalUsd,
+      timer && timer.notionalUsd
+    );
+    const unrealizedPnl = pickNum(
+      liveMatch && liveMatch.unrealizedPnl,
+      known && known.unrealizedPnl,
+      timer && timer.lastUnrealizedPnl
+    );
+
+    return {
+      symbol: (timer && timer.symbol) || (liveMatch && liveMatch.symbol) || 'TRADE',
+      side: (timer && timer.side === 'short') ? 'short' : 'long',
+      entryPrice,
+      exitPrice,
+      sizeQty,
+      notionalUsd,
+      unrealizedPnl
+    };
+  }
+
+  function resolveTradeTimerFlattenOutcome(timer, preSnap = {}, nativeSnap = null, nowMs = Date.now()) {
+    const pickNum = (...vals) => {
+      for (const v of vals) {
+        if (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) return Number(v);
+      }
+      return null;
+    };
+    const pickPosNum = (...vals) => {
+      for (const v of vals) {
+        const n = Number(v);
+        if (v !== null && v !== undefined && v !== '' && Number.isFinite(n) && n > 0) return n;
+      }
+      return null;
+    };
+
+    const merged = {
+      symbol: (timer && timer.symbol) || (preSnap && preSnap.symbol) || 'TRADE',
+      side: (timer && timer.side === 'short') ? 'short' : 'long',
+      entryPrice: pickPosNum(preSnap && preSnap.entryPrice, nativeSnap && nativeSnap.entryPrice, timer && timer.entryPrice),
+      exitPrice: pickPosNum(nativeSnap && nativeSnap.exitPrice, preSnap && preSnap.exitPrice, timer && timer.lastMarkPrice),
+      sizeQty: pickPosNum(preSnap && preSnap.sizeQty, nativeSnap && nativeSnap.sizeQty, timer && timer.sizeQty),
+      notionalUsd: pickPosNum(preSnap && preSnap.notionalUsd, nativeSnap && nativeSnap.notionalUsd, timer && timer.notionalUsd),
+      unrealizedPnl: pickNum(preSnap && preSnap.unrealizedPnl, nativeSnap && nativeSnap.unrealizedPnl, timer && timer.lastUnrealizedPnl)
+    };
+
+    const pnlUsd = computeTradeTimerPnlFromSnapshot(merged);
+    const outcome = classifyTradeTimerOutcome(pnlUsd, merged.entryPrice, merged.exitPrice, merged.side);
+    const elapsedSec = timer && Number.isFinite(Number(timer.startedAt))
+      ? Math.max(1, Math.round((nowMs - Number(timer.startedAt)) / 1000))
+      : Math.max(1, Math.round(Number(timer && timer.durationSec) || 60));
+
+    return {
+      id: `tt_${nowMs}_${Math.random().toString(36).slice(2, 7)}`,
+      ts: nowMs,
+      firmId: (timer && timer.firmId) || tradeTimerLastActiveAccount.firmId || 'venue',
+      accountId: (timer && timer.accountId) || tradeTimerLastActiveAccount.accountId || 'default',
+      accountLabel: (timer && timer.accountLabel) || tradeTimerLastActiveAccount.accountLabel || 'Default Account',
+      symbol: merged.symbol,
+      side: merged.side,
+      entryPrice: merged.entryPrice,
+      exitPrice: merged.exitPrice,
+      sizeQty: merged.sizeQty,
+      durationSec: elapsedSec,
+      pnlUsd,
+      outcome,
+      edited: false
+    };
+  }
+
+  function recordTradeTimerOutcome(record) {
+    if (!record || typeof record !== 'object') return getTradeTimerTally();
+    const cur = getTradeTimerTally();
+    const nextHistory = cur.history.slice();
+    const nextArchived = { ...cur.archivedTotals };
+    nextHistory.push(record);
+    while (nextHistory.length > 200) {
+      const dropped = nextHistory.shift();
+      if (!dropped) continue;
+      if (dropped.outcome === 'win') nextArchived.wins++;
+      else if (dropped.outcome === 'loss') nextArchived.losses++;
+      else nextArchived.breakevens++;
+      if (dropped.pnlUsd !== null && Number.isFinite(Number(dropped.pnlUsd))) {
+        nextArchived.totalPnlUsd = Math.round((nextArchived.totalPnlUsd + Number(dropped.pnlUsd)) * 100) / 100;
+        if (Number(dropped.pnlUsd) > nextArchived.bestWinUsd) nextArchived.bestWinUsd = Number(dropped.pnlUsd);
+        if (Number(dropped.pnlUsd) < nextArchived.worstLossUsd) nextArchived.worstLossUsd = Number(dropped.pnlUsd);
+      }
+    }
+    return saveTradeTimerTally({
+      archivedTotals: nextArchived,
+      history: nextHistory
+    });
+  }
+
+  function updateTradeTimerHistoryEntryPnl(entryId, newPnlUsd) {
+    const n = Number(newPnlUsd);
+    if (!entryId || !Number.isFinite(n)) return getTradeTimerTally();
+    const rounded = Math.round(n * 100) / 100;
+    const cur = getTradeTimerTally();
+    const nextHistory = cur.history.map((item) => {
+      if (!item || item.id !== entryId) return item;
+      return {
+        ...item,
+        pnlUsd: rounded,
+        outcome: classifyTradeTimerOutcome(rounded, item.entryPrice, item.exitPrice, item.side),
+        edited: true
+      };
+    });
+    return saveTradeTimerTally({
+      archivedTotals: cur.archivedTotals,
+      history: nextHistory
+    });
+  }
+
+  function deleteTradeTimerHistoryEntry(entryId) {
+    if (!entryId) return getTradeTimerTally();
+    const cur = getTradeTimerTally();
+    const nextHistory = cur.history.filter(item => item && item.id !== entryId);
+    return saveTradeTimerTally({
+      archivedTotals: cur.archivedTotals,
+      history: nextHistory
+    });
+  }
+
+  function resetTradeTimerTally() {
+    return saveTradeTimerTally(JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER_TALLY)));
   }
 
   function evaluateTradeTimerPositionSync(positions = [], activeAccount = {}, positionsAuthoritative = false, accountChanged = false, nowMs = Date.now()) {
@@ -8311,7 +8725,10 @@
       for (const raw of positions) {
         if (!raw || !raw.symbol) continue;
         const entryNum = Number(raw.entryPrice);
-        const sizeNum = Number(raw.size);
+        const sizeNum = Number(raw.sizeQty !== undefined ? raw.sizeQty : raw.size);
+        const markNum = Number(raw.markPrice);
+        const notionalNum = Number(raw.notionalUsd);
+        const uPnlNum = (raw.unrealizedPnl !== null && raw.unrealizedPnl !== undefined && raw.unrealizedPnl !== '') ? Number(raw.unrealizedPnl) : NaN;
         if (!(Number.isFinite(entryNum) && entryNum > 0) && !(Number.isFinite(sizeNum) && sizeNum !== 0)) continue;
         const side = raw.side === 'short' ? 'short' : 'long';
         const symClean = String(raw.symbol).trim();
@@ -8324,7 +8741,11 @@
           symbol: symClean,
           side,
           entryPrice: Number.isFinite(entryNum) && entryNum > 0 ? entryNum : null,
-          size: Number.isFinite(sizeNum) ? Math.abs(sizeNum) : null,
+          markPrice: Number.isFinite(markNum) && markNum > 0 ? markNum : null,
+          size: Number.isFinite(sizeNum) && sizeNum !== 0 ? Math.abs(sizeNum) : null,
+          sizeQty: Number.isFinite(sizeNum) && sizeNum !== 0 ? Math.abs(sizeNum) : null,
+          notionalUsd: Number.isFinite(notionalNum) && notionalNum > 0 ? notionalNum : null,
+          unrealizedPnl: Number.isFinite(uPnlNum) ? uPnlNum : null,
           missingTicks: 0,
           lastSeenAt: nowMs
         });
@@ -8391,8 +8812,14 @@
         }
         tradeTimerKnownOpenPositions.set(key, { ...pos, missingTicks: 0, lastSeenAt: nowMs });
         const existingTimer = activeTradeTimers.get(key);
-        if (existingTimer && !existingTimer.isPreview && existingTimer.side === pos.side && pos.entryPrice) {
-          existingTimer.entryPrice = pos.entryPrice;
+        if (existingTimer && !existingTimer.isPreview && existingTimer.side === pos.side) {
+          if (pos.entryPrice) existingTimer.entryPrice = pos.entryPrice;
+          if (pos.markPrice) existingTimer.lastMarkPrice = pos.markPrice;
+          if (pos.sizeQty) existingTimer.sizeQty = pos.sizeQty;
+          if (pos.notionalUsd) existingTimer.notionalUsd = pos.notionalUsd;
+          if (pos.unrealizedPnl !== null && pos.unrealizedPnl !== undefined && Number.isFinite(Number(pos.unrealizedPnl))) {
+            existingTimer.lastUnrealizedPnl = Number(pos.unrealizedPnl);
+          }
         }
       }
     }
@@ -8429,7 +8856,10 @@
       symbol: String(payload.symbol).trim(),
       side: payload.side === 'short' ? 'short' : 'long',
       entryPrice: Number.isFinite(Number(payload.entryPrice)) ? Number(payload.entryPrice) : null,
-      size: Number.isFinite(Number(payload.size)) ? Number(payload.size) : 1
+      markPrice: Number.isFinite(Number(payload.markPrice)) ? Number(payload.markPrice) : null,
+      sizeQty: Number.isFinite(Number(payload.sizeQty !== undefined ? payload.sizeQty : payload.size)) ? Number(payload.sizeQty !== undefined ? payload.sizeQty : payload.size) : 1,
+      notionalUsd: Number.isFinite(Number(payload.notionalUsd)) ? Number(payload.notionalUsd) : null,
+      unrealizedPnl: (payload.unrealizedPnl !== null && payload.unrealizedPnl !== undefined && Number.isFinite(Number(payload.unrealizedPnl))) ? Number(payload.unrealizedPnl) : null
     };
     const key = makeTradeTimerPosKey(activeAcct.firmId, activeAcct.accountId, syntheticPos.symbol);
     if (tradeTimerKnownOpenPositions.has(key)) return;
@@ -8535,6 +8965,10 @@
       symbol: String(pos.symbol).trim(),
       side: pos.side === 'short' ? 'short' : 'long',
       entryPrice: Number.isFinite(Number(pos.entryPrice)) ? Number(pos.entryPrice) : null,
+      lastMarkPrice: Number.isFinite(Number(pos.markPrice)) && Number(pos.markPrice) > 0 ? Number(pos.markPrice) : null,
+      sizeQty: Number.isFinite(Number(pos.sizeQty !== undefined ? pos.sizeQty : pos.size)) && Number(pos.sizeQty !== undefined ? pos.sizeQty : pos.size) > 0 ? Math.abs(Number(pos.sizeQty !== undefined ? pos.sizeQty : pos.size)) : null,
+      notionalUsd: Number.isFinite(Number(pos.notionalUsd)) && Number(pos.notionalUsd) > 0 ? Number(pos.notionalUsd) : null,
+      lastUnrealizedPnl: (pos.unrealizedPnl !== null && pos.unrealizedPnl !== undefined && Number.isFinite(Number(pos.unrealizedPnl))) ? Number(pos.unrealizedPnl) : null,
       durationSec: cleanDuration,
       startedAt: nowMs,
       endsAt: nowMs + cleanDuration * 1000,
@@ -8626,12 +9060,34 @@
     if (timer.isPreview) {
       timer.status = 'flattened';
       timer.flattenCompletedAt = Date.now();
-      playTradeTimerChime('flatten');
+      const previewEntry = timer.entryPrice || 130.94;
+      const previewExit = timer.side === 'short' ? +(previewEntry - 1.16).toFixed(2) : +(previewEntry + 1.16).toFixed(2);
+      const previewOutcome = {
+        id: `tt_preview_${Date.now()}`,
+        ts: Date.now(),
+        firmId: timer.firmId || 'venue',
+        accountId: timer.accountId || 'default',
+        accountLabel: timer.accountLabel || 'Preview',
+        symbol,
+        side: timer.side,
+        entryPrice: previewEntry,
+        exitPrice: previewExit,
+        sizeQty: 25,
+        durationSec: timer.durationSec,
+        pnlUsd: 29.00,
+        outcome: 'win',
+        edited: false
+      };
+      playTradeTimerChime('win');
       speakTradeTimerPhrase(`Trade timer preview complete for ${symbol}.`);
       if (typeof showToast === 'function') {
         showToast(`⏱ [Preview] Auto-Flatten fired for ${sideLabel} ${symbol} (${durLabel}) — no live order sent`, 4200);
       }
       renderTradeTimerHud();
+      const ttCfgPrev = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+      if (ttCfgPrev.showOutcomeModal !== false) {
+        openTradeTimerResultModal(previewOutcome, getTradeTimerTally(), { isPreview: true });
+      }
       setTimeout(() => {
         if (activeTradeTimers.get(timer.key) === timer) {
           cancelTradeTimer(timer.key, { silent: true, reason: 'preview_done' });
@@ -8676,6 +9132,9 @@
       return false;
     }
 
+    // Capture fresh live PnL / mark-price snapshot right before executing Market Close
+    const preFlattenSnapshot = captureTradeTimerPositionSnapshot(timer);
+
     timer.status = 'flattening';
     renderTradeTimerHud();
 
@@ -8686,10 +9145,13 @@
     let didAutoExpandMobileCard = false;
     const savedScrollY = (typeof window !== 'undefined' && Number.isFinite(window.scrollY)) ? window.scrollY : null;
     let triggered = false;
+    let nativeSnap = null;
 
     try {
       // 1. Try fast native TradingView chart close bridge first (Vest / Hypernova / MFP)
-      const closedNative = await requestMainWorldNativeClose(symbol, timer.side, 240);
+      const nativeRes = await requestMainWorldNativeClose(symbol, timer.side, 240);
+      const closedNative = Boolean(nativeRes && nativeRes.closedViaNative);
+      nativeSnap = (nativeRes && nativeRes.snapshot) || null;
       if (closedNative) {
         triggered = true;
         if (typeof autoConfirmAnyExchangeCloseDialog === 'function') {
@@ -8761,17 +9223,43 @@
     persistActiveTradeTimers();
     renderTradeTimerHud();
 
-    playTradeTimerChime('flatten');
-    speakTradeTimerPhrase(`Trade timer reached zero. Flattening ${sideLabel.toLowerCase()} ${symbol}.`);
+    let recordedOutcome = null;
+    let updatedTally = null;
+    if (triggered) {
+      recordedOutcome = resolveTradeTimerFlattenOutcome(timer, preFlattenSnapshot, nativeSnap, timer.flattenCompletedAt);
+      updatedTally = recordTradeTimerOutcome(recordedOutcome);
+    }
+
+    const chimeKind = recordedOutcome
+      ? (recordedOutcome.outcome === 'win' ? 'win' : (recordedOutcome.outcome === 'loss' ? 'loss' : 'flatten'))
+      : 'flatten';
+    playTradeTimerChime(chimeKind);
+
+    const pnlSpeech = recordedOutcome && recordedOutcome.pnlUsd !== null
+      ? (recordedOutcome.outcome === 'win'
+          ? ` Profit of ${Math.abs(recordedOutcome.pnlUsd).toFixed(2)} dollars.`
+          : (recordedOutcome.outcome === 'loss'
+              ? ` Loss of ${Math.abs(recordedOutcome.pnlUsd).toFixed(2)} dollars.`
+              : ' Breakeven.'))
+      : '';
+    speakTradeTimerPhrase(`Trade timer reached zero. Flattened ${sideLabel.toLowerCase()} ${symbol}.${pnlSpeech}`);
 
     const venueLabel = typeof getChartVisualsHostDisplayName === 'function' ? getChartVisualsHostDisplayName() : 'Exchange';
     if (typeof showToast === 'function') {
+      const pnlSuffix = recordedOutcome && recordedOutcome.pnlUsd !== null
+        ? ` · ${formatTradeTimerUsdSigned(recordedOutcome.pnlUsd)}`
+        : '';
       showToast(
         triggered
-          ? `⏱ Trade Timer FLATTENED ${sideLabel} ${symbol} on ${venueLabel} (${durLabel} elapsed)`
+          ? `⏱ Trade Timer FLATTENED ${sideLabel} ${symbol} on ${venueLabel} (${durLabel}${pnlSuffix})`
           : `⚠️ Trade Timer reached 00:00 for ${sideLabel} ${symbol} — could not locate Close button, please verify`,
         5200
       );
+    }
+
+    const ttCfgDone = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+    if (triggered && recordedOutcome && ttCfgDone.showOutcomeModal !== false) {
+      openTradeTimerResultModal(recordedOutcome, updatedTally || getTradeTimerTally(), { isPreview: false });
     }
 
     if (typeof syncHypernovaPositionsToMainWorld === 'function') {
@@ -9282,6 +9770,343 @@
     if (needsFullRender) {
       renderTradeTimerHud();
     }
+  }
+
+  function closeTradeTimerResultModal() {
+    if (tradeTimerResultModalKeyHandler && typeof window !== 'undefined') {
+      window.removeEventListener('keydown', tradeTimerResultModalKeyHandler, true);
+      tradeTimerResultModalKeyHandler = null;
+    }
+    if (tradeTimerResultModalEl && tradeTimerResultModalEl.remove) {
+      tradeTimerResultModalEl.remove();
+    }
+    tradeTimerResultModalEl = null;
+  }
+
+  function formatTradeTimerPx(px) {
+    const n = Number(px);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return `$${n >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumFractionDigits: 5 })}`;
+  }
+
+  function openTradeTimerResultModal(record, tallyInput, { isPreview = false } = {}) {
+    if (typeof document === 'undefined' || !document.body || !record) return null;
+    closeTradeTimerResultModal();
+
+    let currentRecord = { ...record };
+    let currentTally = normalizeTradeTimerTally(tallyInput || getTradeTimerTally());
+
+    const modal = document.createElement('div');
+    modal.id = 'vest-trade-timer-result-modal';
+    modal.className = 'vest-tt-result-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-label', 'Trade Timer Result');
+
+    let resetArmed = false;
+
+    const renderBody = () => {
+      const out = currentRecord.outcome || 'breakeven';
+      const isWin = out === 'win';
+      const isLoss = out === 'loss';
+      modal.classList.toggle('is-win', isWin);
+      modal.classList.toggle('is-loss', isLoss);
+      modal.classList.toggle('is-breakeven', !isWin && !isLoss);
+
+      const headerIcon = isWin ? '🏆' : (isLoss ? '📉' : '⚖️');
+      const headerLabel = isWin ? 'TRADE FLATTENED — PROFIT' : (isLoss ? 'TRADE FLATTENED — LOSS' : 'TRADE FLATTENED — BREAKEVEN');
+      const pnlDisplay = currentRecord.pnlUsd !== null ? formatTradeTimerUsdSigned(currentRecord.pnlUsd) : (isWin ? 'WIN' : (isLoss ? 'LOSS' : '$0.00'));
+      const sideLabel = currentRecord.side === 'short' ? 'SHORT' : 'LONG';
+      const durStr = formatTradeTimerDurationShort(currentRecord.durationSec || 60);
+      const entryStr = formatTradeTimerPx(currentRecord.entryPrice);
+      const exitStr = formatTradeTimerPx(currentRecord.exitPrice);
+      const priceMoveStr = (entryStr && exitStr) ? `${entryStr} → ${exitStr}` : (entryStr || exitStr || '');
+
+      const decided = currentTally.wins + currentTally.losses;
+      const winRatePct = decided > 0 ? Math.round((currentTally.wins / decided) * 100) : 0;
+      const totalPnlStr = formatTradeTimerUsdSigned(currentTally.totalPnlUsd);
+      const totalPnlCls = currentTally.totalPnlUsd > 0.004 ? 'is-pos' : (currentTally.totalPnlUsd < -0.004 ? 'is-neg' : 'is-flat');
+      const streakBadge = currentTally.streak >= 2
+        ? `<span class="vest-tt-streak is-win">🔥 ${currentTally.streak}W Streak</span>`
+        : (currentTally.streak <= -2 ? `<span class="vest-tt-streak is-loss">❄️ ${Math.abs(currentTally.streak)}L Streak</span>` : '');
+
+      modal.innerHTML = `
+        <div class="vest-tt-result-head" id="vest-tt-result-drag">
+          <div class="vest-tt-modal-title-wrap">
+            <span class="vest-tt-modal-icon">${headerIcon}</span>
+            <span class="vest-tt-modal-title">${headerLabel}</span>
+            ${isPreview ? '<span class="vest-tt-tag-preview">PREVIEW</span>' : ''}
+          </div>
+          <button type="button" class="vest-tt-icon-close" id="vest-tt-result-close-btn" title="Close (Esc)">×</button>
+        </div>
+        <div class="vest-tt-result-body">
+          <div class="vest-tt-result-hero">
+            <div class="vest-tt-result-pnl ${isWin ? 'is-pos' : (isLoss ? 'is-neg' : 'is-flat')}">${escapeHtml(pnlDisplay)}</div>
+            <div class="vest-tt-result-meta">
+              <span class="vest-tt-side-pill ${currentRecord.side === 'short' ? 'is-short' : 'is-long'}">${sideLabel}</span>
+              <span class="vest-tt-result-sym">${escapeHtml(currentRecord.symbol)}</span>
+              <span class="vest-tt-result-dur">⏱ ${escapeHtml(durStr)}</span>
+              ${!isPreview ? '<button type="button" class="vest-tt-edit-pnl-btn" id="vest-tt-result-edit-btn" title="Adjust fill PnL for exact fees/slippage">✎ Edit PnL</button>' : ''}
+            </div>
+            ${priceMoveStr ? `<div class="vest-tt-result-prices">${escapeHtml(priceMoveStr)}</div>` : ''}
+            <div class="vest-tt-edit-pnl-row" id="vest-tt-result-edit-row" style="display:none;">
+              <input type="number" step="0.01" id="vest-tt-result-edit-input" value="${currentRecord.pnlUsd !== null ? currentRecord.pnlUsd : ''}" placeholder="e.g. 24.50 or -12.00" />
+              <button type="button" class="vest-tt-mini-btn is-arm-on" id="vest-tt-result-edit-save">Save</button>
+              <button type="button" class="vest-tt-mini-btn" id="vest-tt-result-edit-cancel">Cancel</button>
+            </div>
+          </div>
+
+          <div class="vest-tt-tally-box">
+            <div class="vest-tt-tally-box-head">
+              <span>RUNNING TALLY</span>
+              ${streakBadge}
+            </div>
+            <div class="vest-tt-tally-grid">
+              <div class="vest-tt-tally-stat">
+                <div class="vest-tt-tally-label">WINS</div>
+                <div class="vest-tt-tally-val is-pos">${currentTally.wins}</div>
+              </div>
+              <div class="vest-tt-tally-stat">
+                <div class="vest-tt-tally-label">LOSSES</div>
+                <div class="vest-tt-tally-val is-neg">${currentTally.losses}</div>
+              </div>
+              <div class="vest-tt-tally-stat">
+                <div class="vest-tt-tally-label">WIN RATE</div>
+                <div class="vest-tt-tally-val is-accent">${decided > 0 ? `${winRatePct}%` : '—'}</div>
+              </div>
+            </div>
+            <div class="vest-tt-tally-total-row">
+              <span>Overall PnL</span>
+              <strong class="vest-tt-tally-total-val ${totalPnlCls}">${escapeHtml(totalPnlStr)}</strong>
+            </div>
+          </div>
+
+          <div class="vest-tt-result-actions">
+            <button type="button" class="vest-tt-btn-muted" id="vest-tt-result-history-btn">Full Tally</button>
+            ${!isPreview ? `<button type="button" class="vest-tt-btn-muted ${resetArmed ? 'is-danger-arm' : ''}" id="vest-tt-result-reset-btn">${resetArmed ? 'Confirm Reset?' : 'Reset Tally'}</button>` : ''}
+            <button type="button" class="vest-tt-btn-done" id="vest-tt-result-done-btn">Done</button>
+          </div>
+        </div>
+      `;
+
+      modal.querySelector('#vest-tt-result-close-btn')?.addEventListener('click', closeTradeTimerResultModal);
+      modal.querySelector('#vest-tt-result-done-btn')?.addEventListener('click', closeTradeTimerResultModal);
+      modal.querySelector('#vest-tt-result-history-btn')?.addEventListener('click', () => {
+        closeTradeTimerResultModal();
+        if (typeof openStudioSettingsModal === 'function') {
+          openStudioSettingsModal('tradetimer');
+        }
+      });
+
+      const editBtn = modal.querySelector('#vest-tt-result-edit-btn');
+      const editRow = modal.querySelector('#vest-tt-result-edit-row');
+      const editInput = modal.querySelector('#vest-tt-result-edit-input');
+      if (editBtn && editRow && editInput) {
+        editBtn.addEventListener('click', () => {
+          editRow.style.display = 'flex';
+          editInput.focus();
+          editInput.select();
+        });
+        modal.querySelector('#vest-tt-result-edit-cancel')?.addEventListener('click', () => {
+          editRow.style.display = 'none';
+        });
+        const saveEdited = () => {
+          const v = Number(editInput.value);
+          if (!Number.isFinite(v)) return;
+          const rounded = Math.round(v * 100) / 100;
+          currentTally = updateTradeTimerHistoryEntryPnl(currentRecord.id, rounded);
+          currentRecord = {
+            ...currentRecord,
+            pnlUsd: rounded,
+            outcome: classifyTradeTimerOutcome(rounded, currentRecord.entryPrice, currentRecord.exitPrice, currentRecord.side),
+            edited: true
+          };
+          renderBody();
+        };
+        modal.querySelector('#vest-tt-result-edit-save')?.addEventListener('click', saveEdited);
+        editInput.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            saveEdited();
+          }
+        });
+      }
+
+      modal.querySelector('#vest-tt-result-reset-btn')?.addEventListener('click', () => {
+        if (!resetArmed) {
+          resetArmed = true;
+          renderBody();
+          return;
+        }
+        resetArmed = false;
+        currentTally = resetTradeTimerTally();
+        if (typeof showToast === 'function') {
+          showToast('Trade Timer running tally reset to 0', 2500);
+        }
+        renderBody();
+      });
+
+      const dragHead = modal.querySelector('#vest-tt-result-drag');
+      if (dragHead) {
+        let dragging = false;
+        let sx = 0;
+        let sy = 0;
+        let ol = 0;
+        let ot = 0;
+        const onMove = (ev) => {
+          if (!dragging || !modal.isConnected) return;
+          const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+          const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+          modal.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - modal.offsetWidth - 8, ol + (cx - sx))))}px`;
+          modal.style.top = `${Math.round(Math.max(8, Math.min(window.innerHeight - modal.offsetHeight - 8, ot + (cy - sy))))}px`;
+          modal.style.transform = 'none';
+        };
+        const onUp = () => {
+          dragging = false;
+          window.removeEventListener('mousemove', onMove, true);
+          window.removeEventListener('mouseup', onUp, true);
+          window.removeEventListener('touchmove', onMove, true);
+          window.removeEventListener('touchend', onUp, true);
+        };
+        const onDown = (ev) => {
+          if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+          const r = modal.getBoundingClientRect();
+          dragging = true;
+          sx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+          sy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+          ol = r.left;
+          ot = r.top;
+          window.addEventListener('mousemove', onMove, true);
+          window.addEventListener('mouseup', onUp, true);
+          window.addEventListener('touchmove', onMove, true);
+          window.addEventListener('touchend', onUp, true);
+        };
+        dragHead.addEventListener('mousedown', onDown);
+        dragHead.addEventListener('touchstart', onDown, { passive: true });
+      }
+    };
+
+    renderBody();
+    document.body.appendChild(modal);
+    tradeTimerResultModalEl = modal;
+
+    tradeTimerResultModalKeyHandler = (ev) => {
+      if (!tradeTimerResultModalEl || !tradeTimerResultModalEl.isConnected) return;
+      const active = document.activeElement;
+      if (active && active.id === 'vest-tt-result-edit-input') return;
+      if (ev.key === 'Escape' || ev.key === 'Enter') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeTradeTimerResultModal();
+      }
+    };
+    window.addEventListener('keydown', tradeTimerResultModalKeyHandler, true);
+    return modal;
+  }
+
+  function renderTradeTimerTallyPill() {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (typeof isTopWindow !== 'undefined' && !isTopWindow) return;
+    if (typeof isAutoTrailSupportedHost === 'function' && !isAutoTrailSupportedHost()) return;
+
+    const cfg = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+    const tally = getTradeTimerTally();
+    const totalTrades = tally.wins + tally.losses + tally.breakevens;
+    const shouldShow = Boolean(cfg.enabled && cfg.showTallyPill && totalTrades > 0);
+
+    if (!shouldShow) {
+      if (tradeTimerTallyPillEl && tradeTimerTallyPillEl.remove) tradeTimerTallyPillEl.remove();
+      tradeTimerTallyPillEl = null;
+      return;
+    }
+
+    if (!tradeTimerTallyPillEl || !tradeTimerTallyPillEl.isConnected) {
+      const pill = document.createElement('div');
+      pill.id = 'vest-trade-timer-tally-pill';
+      pill.className = 'vest-tt-tally-pill';
+      document.body.appendChild(pill);
+      tradeTimerTallyPillEl = pill;
+
+      try {
+        const rawPos = typeof localStorage !== 'undefined' ? localStorage.getItem(TRADE_TIMER_TALLY_PILL_POS_KEY) : null;
+        if (rawPos) {
+          const p = JSON.parse(rawPos);
+          if (p && Number.isFinite(p.left) && Number.isFinite(p.top)) {
+            pill.style.left = `${Math.round(Math.max(8, Math.min((window.innerWidth || 1280) - 200, p.left)))}px`;
+            pill.style.top = `${Math.round(Math.max(8, Math.min((window.innerHeight || 720) - 42, p.top)))}px`;
+            pill.style.right = 'auto';
+            pill.style.bottom = 'auto';
+          }
+        }
+      } catch (e) {}
+
+      let dragging = false;
+      let sx = 0;
+      let sy = 0;
+      let ol = 0;
+      let ot = 0;
+      const onMove = (ev) => {
+        if (!dragging || !pill.isConnected) return;
+        const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+        const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+        pill.style.left = `${Math.round(Math.max(8, Math.min(window.innerWidth - pill.offsetWidth - 8, ol + (cx - sx))))}px`;
+        pill.style.top = `${Math.round(Math.max(8, Math.min(window.innerHeight - pill.offsetHeight - 8, ot + (cy - sy))))}px`;
+        pill.style.right = 'auto';
+        pill.style.bottom = 'auto';
+      };
+      const onUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        window.removeEventListener('mousemove', onMove, true);
+        window.removeEventListener('mouseup', onUp, true);
+        window.removeEventListener('touchmove', onMove, true);
+        window.removeEventListener('touchend', onUp, true);
+        try {
+          const r = pill.getBoundingClientRect();
+          localStorage.setItem(TRADE_TIMER_TALLY_PILL_POS_KEY, JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) }));
+        } catch (e) {}
+      };
+      const onDown = (ev) => {
+        if (!ev.target || !ev.target.closest || !ev.target.closest('.vest-tt-pill-grip')) return;
+        const r = pill.getBoundingClientRect();
+        dragging = true;
+        sx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+        sy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+        ol = r.left;
+        ot = r.top;
+        window.addEventListener('mousemove', onMove, true);
+        window.addEventListener('mouseup', onUp, true);
+        window.addEventListener('touchmove', onMove, true);
+        window.addEventListener('touchend', onUp, true);
+      };
+      pill.addEventListener('mousedown', onDown);
+      pill.addEventListener('touchstart', onDown, { passive: true });
+    }
+
+    const decided = tally.wins + tally.losses;
+    const winPct = decided > 0 ? Math.round((tally.wins / decided) * 100) : 0;
+    const pnlStr = formatTradeTimerUsdSigned(tally.totalPnlUsd);
+    const pnlCls = tally.totalPnlUsd > 0.004 ? 'is-pos' : (tally.totalPnlUsd < -0.004 ? 'is-neg' : 'is-flat');
+
+    tradeTimerTallyPillEl.innerHTML = `
+      <span class="vest-tt-pill-grip" title="Drag tally pill">⋮⋮</span>
+      <button type="button" class="vest-tt-tally-pill-main" id="vest-tt-tally-open-btn" title="Click to view full Trade Timer tally & history">
+        <span class="vest-tt-tally-pill-ico">⏱</span>
+        <span class="vest-tt-tally-w">${tally.wins}W</span>
+        <span class="vest-tt-tally-sep">·</span>
+        <span class="vest-tt-tally-l">${tally.losses}L</span>
+        ${decided > 0 ? `<span class="vest-tt-tally-wr">(${winPct}%)</span>` : ''}
+        <span class="vest-tt-tally-sep">·</span>
+        <span class="vest-tt-tally-pnl ${pnlCls}">${escapeHtml(pnlStr)}</span>
+      </button>
+    `;
+
+    tradeTimerTallyPillEl.querySelector('#vest-tt-tally-open-btn')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (typeof openStudioSettingsModal === 'function') {
+        openStudioSettingsModal('tradetimer');
+      }
+    });
   }
 
   function openTradeTimerForCurrentOpenTrade() {
@@ -17160,6 +17985,9 @@
     menuEl.querySelector('#vest-sdm-toggle-glass-btn')?.addEventListener('click', () => {
       settings.dialogGlassEffect = !settings.dialogGlassEffect;
       applyDialogGlassEffect(settings.dialogGlassEffect, settings.dialogGlassOpacity);
+      if (typeof renderTradeTimerTallyPill === 'function') {
+        renderTradeTimerTallyPill();
+      }
       queueSettingsSave({ dialogGlassEffect: settings.dialogGlassEffect });
       safeStorageSet({ settings });
       showToast(
@@ -17602,6 +18430,9 @@
       }
       if (typeof syncFloorGuardTicketBanner === 'function') {
         syncFloorGuardTicketBanner();
+      }
+      if (typeof renderTradeTimerTallyPill === 'function') {
+        renderTradeTimerTallyPill();
       }
       if (typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') {
         syncOrderTicketTpSlPreviewToMainWorld(true);
@@ -19297,12 +20128,69 @@
         const tt = normalizeTradeTimerConfig(draftSettings.tradeTimer);
         draftSettings.tradeTimer = tt;
         const dimStyle = tt.enabled ? '' : 'opacity:0.45; pointer-events:none;';
+        const tally = typeof getTradeTimerTally === 'function' ? getTradeTimerTally() : normalizeTradeTimerTally(settings.tradeTimerTally);
+        const decidedCount = tally.wins + tally.losses;
+        const winRateStr = decidedCount > 0 ? `${Math.round((tally.wins / decidedCount) * 100)}%` : '—';
+        const totalPnlStr = formatTradeTimerUsdSigned(tally.totalPnlUsd);
+        const totalPnlColor = tally.totalPnlUsd > 0.004 ? '#34d399' : (tally.totalPnlUsd < -0.004 ? '#f87171' : '#e2e8f0');
+        const streakStr = tally.streak >= 2 ? `🔥 ${tally.streak}W Streak` : (tally.streak <= -2 ? `❄️ ${Math.abs(tally.streak)}L Streak` : '');
+        const recentRowsHtml = (tally.history || []).slice(-20).reverse().map((h) => {
+          const pStr = h.pnlUsd !== null ? formatTradeTimerUsdSigned(h.pnlUsd) : (h.outcome === 'win' ? 'WIN' : (h.outcome === 'loss' ? 'LOSS' : '$0.00'));
+          const pCol = h.outcome === 'win' ? '#34d399' : (h.outcome === 'loss' ? '#f87171' : '#94a3b8');
+          const sCol = h.side === 'short' ? '#f87171' : '#34d399';
+          const timeStr = new Date(h.ts || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          return `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 8px; border-radius:6px; background:rgba(15,23,42,0.72); border:1px solid rgba(148,163,184,0.12); font-size:11px;">
+              <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+                <span style="font-weight:800; color:${sCol}; font-size:9.5px;">${h.side === 'short' ? 'SHORT' : 'LONG'}</span>
+                <span style="font-weight:700; color:#f1f5f9;">${escapeHtml(h.symbol)}</span>
+                <span style="color:#64748b;">· ${escapeHtml(formatTradeTimerDurationShort(h.durationSec || 60))} · ${escapeHtml(timeStr)}</span>
+              </div>
+              <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                <span style="font-weight:800; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:${pCol};">${escapeHtml(pStr)}</span>
+                <button type="button" class="vest-tvs-action-btn" data-tt-del-id="${escapeHtml(h.id)}" title="Remove trade from tally" style="height:20px; width:20px; padding:0; font-size:11px; color:#94a3b8;">×</button>
+              </div>
+            </div>
+          `;
+        }).join('');
 
         return `
-          <div class="vest-tvs-section-title">TRADE TIMER (AUTO-FLATTEN COUNTDOWN)</div>
+          <div class="vest-tvs-section-title">TRADE TIMER (AUTO-FLATTEN COUNTDOWN &amp; RUNNING TALLY)</div>
           <p style="font-size:12px;color:#a1a1aa;line-height:1.55;margin:0 0 14px;">
-            Pops up a compact, non-blocking modal <strong style="color:#e2e8f0;">as soon as you open a new trade</strong> asking how long you want to stay in it. Starts a live floating countdown pill on screen and, when <strong style="color:#fbbf24;">Armed</strong>, <strong style="color:#38bdf8;">immediately Market-Closes your trade at 00:00</strong> with zero confirmation prompt.
+            Pops up a compact, non-blocking modal <strong style="color:#e2e8f0;">as soon as you open a new trade</strong> asking how long you want to stay in it. Starts a live floating countdown pill on screen and, when <strong style="color:#fbbf24;">Armed</strong>, <strong style="color:#38bdf8;">immediately Market-Closes your trade at 00:00</strong>, pops up your <strong style="color:#34d399;">Profit / Loss Result Modal</strong>, and updates your running tally.
           </p>
+
+          <!-- Running Tally Scoreboard -->
+          <div class="vest-ed-section" id="vest-tt-tally-dashboard" style="padding:12px 14px; background:linear-gradient(135deg, rgba(15,23,42,0.92), rgba(17,24,39,0.96)); border:1px solid rgba(52,211,153,0.34); border-radius:10px; margin-bottom:12px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span style="font-size:11px; font-weight:800; color:#34d399; text-transform:uppercase; letter-spacing:0.6px;">Running Trade Timer Tally</span>
+                ${streakStr ? `<span style="font-size:10px; font-weight:700; padding:1px 7px; border-radius:999px; background:rgba(251,191,36,0.16); border:1px solid rgba(251,191,36,0.4); color:#fde68a;">${escapeHtml(streakStr)}</span>` : ''}
+              </div>
+              <button type="button" class="vest-tvs-action-btn" id="vest-tt-tally-reset-btn" style="height:24px; padding:0 9px; font-size:10.5px; color:#fca5a5; border-color:rgba(248,113,113,0.38);">Reset Tally</button>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:8px; margin-bottom:${recentRowsHtml ? '10px' : '0'};">
+              <div style="padding:8px; border-radius:8px; background:rgba(16,185,129,0.09); border:1px solid rgba(52,211,153,0.25); text-align:center;">
+                <div style="font-size:9.5px; font-weight:700; color:#94a3b8; letter-spacing:0.5px;">WINS</div>
+                <div style="font-size:18px; font-weight:800; color:#34d399; font-variant-numeric:tabular-nums;">${tally.wins}</div>
+              </div>
+              <div style="padding:8px; border-radius:8px; background:rgba(239,68,68,0.09); border:1px solid rgba(248,113,113,0.25); text-align:center;">
+                <div style="font-size:9.5px; font-weight:700; color:#94a3b8; letter-spacing:0.5px;">LOSSES</div>
+                <div style="font-size:18px; font-weight:800; color:#f87171; font-variant-numeric:tabular-nums;">${tally.losses}</div>
+              </div>
+              <div style="padding:8px; border-radius:8px; background:rgba(56,189,248,0.09); border:1px solid rgba(56,189,248,0.25); text-align:center;">
+                <div style="font-size:9.5px; font-weight:700; color:#94a3b8; letter-spacing:0.5px;">WIN RATE</div>
+                <div style="font-size:18px; font-weight:800; color:#38bdf8; font-variant-numeric:tabular-nums;">${winRateStr}</div>
+              </div>
+              <div style="padding:8px; border-radius:8px; background:rgba(30,41,59,0.75); border:1px solid rgba(148,163,184,0.22); text-align:center;">
+                <div style="font-size:9.5px; font-weight:700; color:#94a3b8; letter-spacing:0.5px;">OVERALL PNL</div>
+                <div style="font-size:16px; font-weight:800; color:${totalPnlColor}; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-variant-numeric:tabular-nums;">${escapeHtml(totalPnlStr)}</div>
+              </div>
+            </div>
+            ${recentRowsHtml
+              ? `<div style="display:flex; flex-direction:column; gap:4px; max-height:142px; overflow-y:auto; padding-right:2px;">${recentRowsHtml}</div>`
+              : `<div style="font-size:11px; color:#64748b; margin-top:8px;">No timer-flattened trades recorded yet. Every time Trade Timer flattens a position, its Profit / Loss modal will pop up and log here automatically.</div>`}
+          </div>
 
           <!-- Master Enable & Default Arm -->
           <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(56,189,248,0.42); border-radius:10px; margin-bottom:12px;">
@@ -19349,10 +20237,10 @@
               </div>
             </div>
 
-            <!-- Section 2: Pre-Expiry Warnings & Alerts -->
+            <!-- Section 2: Pre-Expiry Warnings, Outcome Modal & Tally -->
             <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:10px; margin-bottom:12px;">
               <div style="font-size:11px; font-weight:700; color:#fbbf24; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
-                2. Warnings, Alerts &amp; Cleanup
+                2. Outcome Modal, Tally Pill, Warnings &amp; Alerts
               </div>
 
               <div class="vest-ed-field" style="margin-bottom:10px;">
@@ -19364,8 +20252,30 @@
               <div style="display:flex; flex-direction:column; gap:10px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
                   <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Show Profit / Loss Result Modal After Auto-Flatten</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Displays your trade&apos;s Profit or Loss right after flattening along with your Wins, Losses, Win Rate, and Overall PnL (with inline Edit PnL).</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-tt-show-outcome-modal" ${tt.showOutcomeModal !== false ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                  <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Show Floating Running Tally Pill On Screen</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Keeps a compact draggable scoreboard pill (<code style="color:#6ee7b7;">7W · 3L · +$184.25</code>) visible once you have recorded trades.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-tt-show-tally-pill" ${tt.showTallyPill !== false ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                  <div>
                     <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Audio Chime on Warning, Expiry &amp; Auto-Flatten</div>
-                    <div style="font-size:10.5px; color:#94a3b8;">Plays distinct chimes for pre-expiry warning, unarmed expiry, and armed flatten.</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Plays distinct chimes for pre-expiry warning, unarmed expiry, and Win / Loss flatten.</div>
                   </div>
                   <label class="vest-tvs-switch">
                     <input type="checkbox" id="vest-tt-sound-alert" ${tt.soundAlert ? 'checked' : ''} />
@@ -19376,7 +20286,7 @@
                 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
                   <div>
                     <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Spoken Voice Alert via Cortex Voice</div>
-                    <div style="font-size:10.5px; color:#94a3b8;">Announces the pre-expiry countdown warning and automatic flatten.</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Announces the pre-expiry countdown warning and flattened Profit / Loss.</div>
                   </div>
                   <label class="vest-tvs-switch">
                     <input type="checkbox" id="vest-tt-voice-alert" ${tt.voiceAlert ? 'checked' : ''} />
@@ -19406,6 +20316,7 @@
             <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="button" class="vest-tvs-action-btn" id="vest-tt-preview-btn" style="height:28px; padding:0 11px; font-size:11px; border-color:rgba(56,189,248,0.55); color:#7dd3fc;">⏱ Preview Popup</button>
+                <button type="button" class="vest-tvs-action-btn" id="vest-tt-preview-result-btn" style="height:28px; padding:0 11px; font-size:11px; border-color:rgba(52,211,153,0.55); color:#6ee7b7;">🏆 Preview P/L Modal</button>
                 <button type="button" class="vest-tvs-action-btn" id="vest-tt-open-now-btn" style="height:28px; padding:0 11px; font-size:11px; border-color:rgba(251,191,36,0.55); color:#fde68a;">⚡ Set Timer for Open Trade</button>
               </div>
               <button type="button" class="vest-tvs-action-btn" id="vest-tt-reset-btn" style="height:28px; padding:0 10px; font-size:11px; flex-shrink:0;">Reset Defaults</button>
@@ -21879,6 +22790,9 @@
       if (typeof renderChartNewsBox === 'function') renderChartNewsBox();
       if (typeof renderChartTradesBox === 'function') renderChartTradesBox();
       applyDialogGlassEffect(settings.dialogGlassEffect, settings.dialogGlassOpacity);
+      if (typeof renderTradeTimerTallyPill === 'function') {
+        renderTradeTimerTallyPill();
+      }
     }
 
     function onModalMouseMove(e) {
@@ -23049,6 +23963,8 @@
         if (q('#vest-tt-sound-alert')) tt.soundAlert = Boolean(q('#vest-tt-sound-alert').checked);
         if (q('#vest-tt-voice-alert')) tt.voiceAlert = Boolean(q('#vest-tt-voice-alert').checked);
         if (q('#vest-tt-autoclose-modal')) tt.autoCloseModalOnTradeClose = Boolean(q('#vest-tt-autoclose-modal').checked);
+        if (q('#vest-tt-show-outcome-modal')) tt.showOutcomeModal = Boolean(q('#vest-tt-show-outcome-modal').checked);
+        if (q('#vest-tt-show-tally-pill')) tt.showTallyPill = Boolean(q('#vest-tt-show-tally-pill').checked);
         draftSettings.tradeTimer = normalizeTradeTimerConfig(tt);
       }
       if (activeTab === 'pinescript') {
@@ -23080,15 +23996,20 @@
       pendingSettingsUpdate = null;
       const liveTrailRecords = normalizeAutoTrailRecords(settings.autoTrailRecords);
       const liveChartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);
+      const liveTradeTimerTally = typeof getTradeTimerTally === 'function' ? getTradeTimerTally() : normalizeTradeTimerTally(settings.tradeTimerTally);
       settings = {
         ...settings,
         ...draftSettings,
         autoTrailRecords: liveTrailRecords,
         chartPriceAlerts: liveChartPriceAlerts,
+        tradeTimerTally: liveTradeTimerTally,
         sidebarState: mergeSidebarState(draftSettings.sidebarState, settings.sidebarState),
         lastChartSettings: mergeLastChartSettings(draftSettings.lastChartSettings, settings.lastChartSettings)
       };
       applyDialogGlassEffect(settings.dialogGlassEffect, settings.dialogGlassOpacity);
+      if (typeof renderTradeTimerTallyPill === 'function') {
+        renderTradeTimerTallyPill();
+      }
       safeStorageSet({ templates, settings });
       notifyMainWorldConfig();
       if (settings.rememberSidebarTools !== false) {
@@ -24934,7 +25855,7 @@
         overlay.querySelector('#vest-tt-enabled')?.addEventListener('change', syncTtDimState);
 
         overlay.querySelectorAll('[id^="vest-tt-"]').forEach(el => {
-          if (['vest-tt-enabled', 'vest-tt-reset-btn', 'vest-tt-preview-btn', 'vest-tt-open-now-btn'].includes(el.id)) return;
+          if (['vest-tt-enabled', 'vest-tt-reset-btn', 'vest-tt-preview-btn', 'vest-tt-preview-result-btn', 'vest-tt-open-now-btn', 'vest-tt-tally-reset-btn'].includes(el.id)) return;
           const evtName = (el.tagName === 'INPUT' && (el.type === 'number' || el.type === 'range' || el.type === 'text')) ? 'input' : 'change';
           el.addEventListener(evtName, updateTtSummary);
           if (evtName === 'input') el.addEventListener('change', updateTtSummary);
@@ -24950,6 +25871,45 @@
             },
             { isPreview: true, isEdit: false }
           );
+        });
+
+        overlay.querySelector('#vest-tt-preview-result-btn')?.addEventListener('click', () => {
+          updateTtSummary();
+          const curSym = (typeof currentInstrument !== 'undefined' && currentInstrument) ? currentInstrument : 'NVDA-PERP';
+          openTradeTimerResultModal(
+            {
+              id: `tt_preview_${Date.now()}`,
+              ts: Date.now(),
+              symbol: curSym,
+              side: 'long',
+              entryPrice: 130.94,
+              exitPrice: 132.10,
+              durationSec: 300,
+              pnlUsd: 29.00,
+              outcome: 'win',
+              edited: false
+            },
+            getTradeTimerTally(),
+            { isPreview: true }
+          );
+        });
+
+        overlay.querySelector('#vest-tt-tally-reset-btn')?.addEventListener('click', () => {
+          resetTradeTimerTally();
+          draftSettings.tradeTimerTally = getTradeTimerTally();
+          renderDialog();
+          showToast('Trade Timer running tally reset to 0');
+        });
+
+        overlay.querySelectorAll('[data-tt-del-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const delId = btn.getAttribute('data-tt-del-id');
+            if (!delId) return;
+            deleteTradeTimerHistoryEntry(delId);
+            draftSettings.tradeTimerTally = getTradeTimerTally();
+            renderDialog();
+            showToast('Removed trade from Trade Timer tally');
+          });
         });
 
         overlay.querySelector('#vest-tt-open-now-btn')?.addEventListener('click', () => {
@@ -33018,6 +33978,7 @@ if (activeTab === 'diagnostics') {
           spikeGuard: normalizeSpikeGuardConfig(data.settings.spikeGuard),
           floorGuard: normalizeFloorGuardConfig(data.settings.floorGuard),
           tradeTimer: normalizeTradeTimerConfig(data.settings.tradeTimer),
+          tradeTimerTally: normalizeTradeTimerTally(data.settings.tradeTimerTally),
           orderTicketTpSlPreview: normalizeOrderTicketTpSlPreviewConfig(data.settings.orderTicketTpSlPreview),
           pineScripts: normalizePineScriptsConfig(data.settings.pineScripts),
           chartPriceAlerts: normalizeChartPriceAlerts(data.settings.chartPriceAlerts),
@@ -33052,6 +34013,7 @@ if (activeTab === 'diagnostics') {
         settings.spikeGuard = normalizeSpikeGuardConfig(settings.spikeGuard);
         settings.floorGuard = normalizeFloorGuardConfig(settings.floorGuard);
         settings.tradeTimer = normalizeTradeTimerConfig(settings.tradeTimer);
+        settings.tradeTimerTally = normalizeTradeTimerTally(settings.tradeTimerTally);
         settings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(settings.orderTicketTpSlPreview);
         settings.pineScripts = normalizePineScriptsConfig(settings.pineScripts);
         settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);
@@ -33062,6 +34024,9 @@ if (activeTab === 'diagnostics') {
         settings.favoriteTimeframes = normalizeFavoriteTimeframes(settings.favoriteTimeframes);
       }
       applyDialogGlassEffect(settings.dialogGlassEffect, settings.dialogGlassOpacity);
+      if (typeof renderTradeTimerTallyPill === 'function') {
+        renderTradeTimerTallyPill();
+      }
       // Persist cleaned templates & settings so legacy defaults are permanently removed
       safeStorageSet({ templates, settings });
 

@@ -130,7 +130,10 @@ function createSandbox(overrides = {}) {
     `${configBlock}\n${engineBlock}\n` +
     `this.__tt = {\n` +
     `  DEFAULT_TRADE_TIMER,\n` +
+    `  DEFAULT_TRADE_TIMER_TALLY,\n` +
     `  normalizeTradeTimerConfig,\n` +
+    `  normalizeTradeTimerTally,\n` +
+    `  formatTradeTimerUsdSigned,\n` +
     `  formatTradeTimerDurationShort,\n` +
     `  formatTradeTimerCountdown,\n` +
     `  formatTradeTimerBadge,\n` +
@@ -146,6 +149,14 @@ function createSandbox(overrides = {}) {
     `  executeTradeTimerFlatten,\n` +
     `  handleTradeTimerNativeCloseResult,\n` +
     `  restorePersistedTradeTimersForKeys,\n` +
+    `  getTradeTimerTally,\n` +
+    `  recordTradeTimerOutcome,\n` +
+    `  updateTradeTimerHistoryEntryPnl,\n` +
+    `  deleteTradeTimerHistoryEntry,\n` +
+    `  resetTradeTimerTally,\n` +
+    `  computeTradeTimerPnlFromSnapshot,\n` +
+    `  classifyTradeTimerOutcome,\n` +
+    `  resolveTradeTimerFlattenOutcome,\n` +
     `  activeTradeTimers,\n` +
     `  tradeTimerKnownOpenPositions,\n` +
     `  getBootAt: () => tradeTimerBootAt,\n` +
@@ -514,17 +525,167 @@ async function runTests() {
     assert.strictEqual(sharedLocal.getItem('__trading_cortex_trade_timers_v1__'), null);
   });
 
-  await test('10. Structural integration checks (Cortex Menu, Settings Tab, Main World native close, CSS)', () => {
+  await test('10. Structural integration checks (Cortex Menu, Settings Tab, Main World native close, Result Modal, Tally Pill, CSS)', () => {
     assert.ok(isoSrc.includes('id="vest-sdm-open-tradetimer-btn"'), 'Cortex Menu Trade Timer button missing');
     assert.ok(isoSrc.includes("openStudioSettingsModal('tradetimer')"), 'Menu click handler missing');
     assert.ok(isoSrc.includes("id: 'tradetimer'"), 'Settings modal NAV_ITEMS entry missing');
     assert.ok(isoSrc.includes("if (activeTab === 'tradetimer')"), 'Settings modal Trade Timer pane missing');
     assert.ok(isoSrc.includes('id="vest-tt-preview-btn"'), 'Preview Popup button missing in Settings tab');
+    assert.ok(isoSrc.includes('id="vest-tt-preview-result-btn"'), 'Preview P/L Modal button missing in Settings tab');
     assert.ok(isoSrc.includes('id="vest-tt-open-now-btn"'), 'Set Timer for Open Trade button missing');
+    assert.ok(isoSrc.includes('id="vest-tt-tally-dashboard"'), 'Running Tally dashboard missing in Settings tab');
+    assert.ok(isoSrc.includes('id="vest-tt-show-outcome-modal"'), 'Show Outcome Modal toggle missing');
+    assert.ok(isoSrc.includes('id="vest-tt-show-tally-pill"'), 'Show Tally Pill toggle missing');
     assert.ok(mainSrc.includes("case 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE':"), 'Main World native close handler missing');
     assert.ok(mainSrc.includes('function recordNativePositionForTradeTimer'), 'Main World native position tracker missing');
     assert.ok(cssSrc.includes('#vest-trade-timer-modal.vest-tt-modal'), 'Modal CSS missing');
     assert.ok(cssSrc.includes('#vest-trade-timer-hud.vest-tt-hud'), 'Floating countdown HUD CSS missing');
+    assert.ok(cssSrc.includes('#vest-trade-timer-result-modal.vest-tt-result-modal'), 'Result Modal CSS missing');
+    assert.ok(cssSrc.includes('#vest-trade-timer-tally-pill.vest-tt-tally-pill'), 'Tally Pill CSS missing');
+  });
+
+  await test('11. Post-flatten PnL capture (live DOM + Vest native snapshot + price math) & Running Tally accumulation', async () => {
+    const sharedLocal = makeMemoryStorage();
+    const acct = { firmId: 'vestmarkets', accountId: 'main', accountLabel: 'Main' };
+
+    // Trade 1: LONG NVDA-PERP flattened via Main World native snapshot (+$42.80 WIN)
+    const sb = createSandbox({
+      localStorage: sharedLocal,
+      activeAccount: acct,
+      onPostToMainWorlds: (msg, s) => {
+        if (msg && msg.type === 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE') {
+          s.__tt.handleTradeTimerNativeCloseResult({
+            reqId: msg.payload.reqId,
+            closedViaNative: true,
+            snapshot: {
+              symbol: 'NVDA-PERP',
+              side: 'long',
+              entryPrice: 130.94,
+              exitPrice: 132.65,
+              sizeQty: 25,
+              unrealizedPnl: 42.80
+            }
+          });
+        }
+      }
+    });
+
+    const t0 = sb.__tt.getBootAt();
+    sb.__tt.evaluateTradeTimerPositionSync(
+      [{ symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.94, sizeQty: 25 }],
+      acct,
+      true,
+      false,
+      t0 + 1500
+    );
+    const key1 = sb.__tt.makeTradeTimerPosKey('vestmarkets', 'main', 'NVDA-PERP');
+    const timer1 = sb.__tt.startTradeTimerForPosition(
+      { key: key1, firmId: 'vestmarkets', accountId: 'main', accountLabel: 'Main', symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.94, sizeQty: 25 },
+      120,
+      true,
+      { nowMs: t0 + 2000 }
+    );
+    const ok1 = await sb.__tt.executeTradeTimerFlatten(timer1);
+    assert.strictEqual(ok1, true);
+
+    let tally = sb.__tt.getTradeTimerTally();
+    assert.strictEqual(tally.wins, 1);
+    assert.strictEqual(tally.losses, 0);
+    assert.strictEqual(tally.totalPnlUsd, 42.80);
+    assert.strictEqual(tally.streak, 1);
+    assert.strictEqual(tally.history.length, 1);
+    assert.strictEqual(tally.history[0].outcome, 'win');
+
+    // Trade 2: SHORT BTC-USD flattened via DOM fallback with computed PnL (-$18.50 LOSS)
+    const closeBtn = { id: 'close-btc' };
+    const sb2 = createSandbox({
+      localStorage: sharedLocal,
+      activeAccount: acct,
+      onPostToMainWorlds: (msg, s) => {
+        if (msg && msg.type === 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE') {
+          s.__tt.handleTradeTimerNativeCloseResult({ reqId: msg.payload.reqId, closedViaNative: false });
+        }
+      },
+      findHypernovaPositionRowBySymbol: () => ({ closeTrigger: closeBtn }),
+      waitConditionResult: null
+    });
+    const t2 = sb2.__tt.getBootAt();
+    sb2.__tt.evaluateTradeTimerPositionSync(
+      [{ symbol: 'BTC-USD', side: 'short', entryPrice: 64000, markPrice: 64370, sizeQty: 0.05 }],
+      acct,
+      true,
+      false,
+      t2 + 1500
+    );
+    const key2 = sb2.__tt.makeTradeTimerPosKey('vestmarkets', 'main', 'BTC-USD');
+    const timer2 = sb2.__tt.startTradeTimerForPosition(
+      { key: key2, firmId: 'vestmarkets', accountId: 'main', accountLabel: 'Main', symbol: 'BTC-USD', side: 'short', entryPrice: 64000, markPrice: 64370, sizeQty: 0.05 },
+      60,
+      true,
+      { nowMs: t2 + 2000 }
+    );
+    const ok2 = await sb2.__tt.executeTradeTimerFlatten(timer2);
+    assert.strictEqual(ok2, true);
+
+    // Persisted across sessions: 1W, 1L, Overall PnL = 42.80 - 18.50 = +24.30
+    tally = sb2.__tt.getTradeTimerTally();
+    assert.strictEqual(tally.wins, 1);
+    assert.strictEqual(tally.losses, 1);
+    assert.strictEqual(tally.totalPnlUsd, 24.30);
+    assert.strictEqual(tally.streak, -1);
+    assert.strictEqual(tally.bestWinUsd, 42.80);
+    assert.strictEqual(tally.worstLossUsd, -18.50);
+    assert.strictEqual(tally.history.length, 2);
+
+    // Preview flatten MUST NOT pollute real tally!
+    const prevTimer = sb2.__tt.startTradeTimerForPosition(
+      { symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.94 },
+      10,
+      true,
+      { isPreview: true }
+    );
+    await sb2.__tt.executeTradeTimerFlatten(prevTimer);
+    tally = sb2.__tt.getTradeTimerTally();
+    assert.strictEqual(tally.wins, 1);
+    assert.strictEqual(tally.losses, 1);
+    assert.strictEqual(tally.totalPnlUsd, 24.30);
+  });
+
+  await test('12. Inline Edit PnL, Delete Entry, and Reset Tally recompute stats accurately', () => {
+    const sb = createSandbox();
+    const tt = sb.__tt;
+
+    tt.recordTradeTimerOutcome({ id: 't1', ts: 1000, symbol: 'NVDA', side: 'long', durationSec: 60, pnlUsd: 50.00, outcome: 'win' });
+    tt.recordTradeTimerOutcome({ id: 't2', ts: 2000, symbol: 'BTC', side: 'short', durationSec: 120, pnlUsd: -20.00, outcome: 'loss' });
+    let tally = tt.getTradeTimerTally();
+    assert.strictEqual(tally.wins, 1);
+    assert.strictEqual(tally.losses, 1);
+    assert.strictEqual(tally.totalPnlUsd, 30.00);
+
+    // Edit t2 from -$20.00 loss to +$15.50 win -> 2W, 0L, +$65.50, streak +2
+    tally = tt.updateTradeTimerHistoryEntryPnl('t2', 15.50);
+    assert.strictEqual(tally.wins, 2);
+    assert.strictEqual(tally.losses, 0);
+    assert.strictEqual(tally.totalPnlUsd, 65.50);
+    assert.strictEqual(tally.streak, 2);
+
+    // Delete t1 -> 1W, 0L, +$15.50
+    tally = tt.deleteTradeTimerHistoryEntry('t1');
+    assert.strictEqual(tally.wins, 1);
+    assert.strictEqual(tally.totalPnlUsd, 15.50);
+    assert.strictEqual(tally.history.length, 1);
+
+    // Reset tally -> all zeroes
+    tally = tt.resetTradeTimerTally();
+    assert.strictEqual(tally.wins, 0);
+    assert.strictEqual(tally.losses, 0);
+    assert.strictEqual(tally.totalPnlUsd, 0);
+    assert.strictEqual(tally.history.length, 0);
+
+    // Signed USD formatter check
+    assert.strictEqual(tt.formatTradeTimerUsdSigned(42.8), '+$42.80');
+    assert.strictEqual(tt.formatTradeTimerUsdSigned(-18.5), '-$18.50');
+    assert.strictEqual(tt.formatTradeTimerUsdSigned(0), '$0.00');
   });
 
   console.log(`\nAll ${passed} Trade Timer tests passed!`);

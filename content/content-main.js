@@ -5328,17 +5328,32 @@
         const reqId = payload && payload.reqId;
         const targetSym = normalizeHypernovaMainSymbol((payload && payload.symbol) || latestHypernovaSymbolKey || '');
         let closedViaNative = false;
+        let snapshot = null;
         try {
           const rec = (targetSym && latestNativeClosePosBySymbol.get(targetSym)) || null;
-          if (rec && (Date.now() - rec.updatedAt) <= 15000 && typeof rec.nativeCloseFn === 'function') {
-            closedViaNative = Boolean(rec.nativeCloseFn());
+          if (rec && (Date.now() - rec.updatedAt) <= 15000) {
+            const liveExitPx = (Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0)
+              ? latestChartMarketPrice
+              : rec.markPrice;
+            snapshot = {
+              symbol: rec.symbol,
+              side: rec.side,
+              entryPrice: rec.entryPrice,
+              exitPrice: Number.isFinite(liveExitPx) && liveExitPx > 0 ? liveExitPx : null,
+              sizeQty: rec.sizeQty,
+              notionalUsd: rec.notionalUsd,
+              unrealizedPnl: rec.unrealizedPnl
+            };
+            if (typeof rec.nativeCloseFn === 'function') {
+              closedViaNative = Boolean(rec.nativeCloseFn());
+            }
           }
         } catch (e) {}
         if (closedViaNative && reqId) {
           try {
             window.top.postMessage({
               type: 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE_RESULT',
-              payload: { reqId, closedViaNative: true }
+              payload: { reqId, closedViaNative: true, snapshot }
             }, '*');
           } catch (e) {}
         }
@@ -18147,11 +18162,19 @@
   function recordNativePositionForTradeTimer(pos, symbolKey) {
     const sym = normalizeHypernovaMainSymbol((pos && pos.symbol) || symbolKey || '');
     if (!sym) return;
-    if (pos && ((Number.isFinite(Number(pos.entryPrice)) && Number(pos.entryPrice) > 0) || (Number.isFinite(Number(pos.size)) && Number(pos.size) !== 0))) {
+    if (pos && ((Number.isFinite(Number(pos.entryPrice)) && Number(pos.entryPrice) > 0) || (Number.isFinite(Number(pos.sizeQty || pos.size)) && Number(pos.sizeQty || pos.size) !== 0))) {
+      const sizeQtyNum = Number(pos.sizeQty !== undefined ? pos.sizeQty : pos.size);
+      const notionalNum = Number(pos.notionalUsd);
+      const uPnlNum = (pos.unrealizedPnl !== null && pos.unrealizedPnl !== undefined) ? Number(pos.unrealizedPnl) : NaN;
+      const markPx = (Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0) ? latestChartMarketPrice : null;
       latestNativeClosePosBySymbol.set(sym, {
         symbol: pos.symbol || symbolKey || sym,
         side: pos.side === 'short' ? 'short' : 'long',
         entryPrice: Number.isFinite(Number(pos.entryPrice)) ? Number(pos.entryPrice) : null,
+        markPrice: markPx,
+        sizeQty: Number.isFinite(sizeQtyNum) && sizeQtyNum !== 0 ? Math.abs(sizeQtyNum) : null,
+        notionalUsd: Number.isFinite(notionalNum) && notionalNum > 0 ? notionalNum : null,
+        unrealizedPnl: Number.isFinite(uPnlNum) ? uPnlNum : null,
         nativeCloseFn: typeof pos.nativeCloseFn === 'function' ? pos.nativeCloseFn : null,
         updatedAt: Date.now()
       });
@@ -18165,7 +18188,10 @@
               symbol: pos.symbol || symbolKey || sym,
               side: pos.side === 'short' ? 'short' : 'long',
               entryPrice: Number.isFinite(Number(pos.entryPrice)) ? Number(pos.entryPrice) : null,
-              size: Number.isFinite(Number(pos.size)) ? Number(pos.size) : 1
+              markPrice: markPx,
+              sizeQty: Number.isFinite(sizeQtyNum) && sizeQtyNum !== 0 ? Math.abs(sizeQtyNum) : 1,
+              notionalUsd: Number.isFinite(notionalNum) && notionalNum > 0 ? notionalNum : null,
+              unrealizedPnl: Number.isFinite(uPnlNum) ? uPnlNum : null
             }
           }, '*');
         } catch (e) {}

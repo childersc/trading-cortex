@@ -7634,6 +7634,379 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #vest-hn-order-drawe
   }
 }
 
+/* ============================================================================
+   TRADE TIMER — POST-FLATTEN PROFIT / LOSS MODAL & FLOATING RUNNING TALLY PILL
+   ============================================================================ */
+#vest-trade-timer-result-modal.vest-tt-result-modal {
+  position: fixed;
+  top: 78px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 356px;
+  max-width: calc(100vw - 20px);
+  z-index: 2147483646 !important;
+  background: rgba(10, 15, 28, 0.97) !important;
+  border: 1px solid rgba(148, 163, 184, 0.42) !important;
+  border-radius: 14px;
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(15, 23, 42, 0.85);
+  color: #f1f5f9;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  overflow: hidden;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: vestTtPopIn 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#vest-trade-timer-result-modal.is-win {
+  border-color: rgba(52, 211, 153, 0.72) !important;
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.78), 0 0 30px rgba(16, 185, 129, 0.22);
+}
+
+#vest-trade-timer-result-modal.is-loss {
+  border-color: rgba(248, 113, 113, 0.72) !important;
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.78), 0 0 30px rgba(239, 68, 68, 0.22);
+}
+
+#vest-trade-timer-result-modal * {
+  box-sizing: border-box;
+}
+
+.vest-tt-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  background: rgba(15, 23, 42, 0.92);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  cursor: move;
+  user-select: none;
+}
+
+#vest-trade-timer-result-modal.is-win .vest-tt-result-head {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(15, 23, 42, 0.92));
+}
+
+#vest-trade-timer-result-modal.is-loss .vest-tt-result-head {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.24), rgba(15, 23, 42, 0.92));
+}
+
+.vest-tt-result-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vest-tt-result-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+#vest-trade-timer-result-modal.is-win .vest-tt-result-hero {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.12), rgba(15, 23, 42, 0.78));
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+#vest-trade-timer-result-modal.is-loss .vest-tt-result-hero {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.12), rgba(15, 23, 42, 0.78));
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.vest-tt-result-pnl {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 32px;
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vest-tt-result-pnl.is-pos {
+  color: #34d399;
+  text-shadow: 0 0 18px rgba(52, 211, 153, 0.35);
+}
+
+.vest-tt-result-pnl.is-neg {
+  color: #f87171;
+  text-shadow: 0 0 18px rgba(248, 113, 113, 0.35);
+}
+
+.vest-tt-result-pnl.is-flat {
+  color: #cbd5e1;
+}
+
+.vest-tt-result-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vest-tt-result-sym {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.vest-tt-result-dur {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.vest-tt-result-prices {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.vest-tt-edit-pnl-btn {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.72);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.vest-tt-edit-pnl-btn:hover {
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #ffffff;
+}
+
+.vest-tt-edit-pnl-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.vest-tt-edit-pnl-row input {
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(15, 23, 42, 0.96);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  outline: none;
+}
+
+.vest-tt-tally-box {
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vest-tt-tally-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: #94a3b8;
+}
+
+.vest-tt-streak {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.vest-tt-streak.is-win {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+
+.vest-tt-streak.is-loss {
+  background: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+
+.vest-tt-tally-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.vest-tt-tally-stat {
+  padding: 7px 6px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.58);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  text-align: center;
+}
+
+.vest-tt-tally-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: #94a3b8;
+}
+
+.vest-tt-tally-val {
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  margin-top: 1px;
+}
+
+.vest-tt-tally-val.is-pos { color: #34d399; }
+.vest-tt-tally-val.is-neg { color: #f87171; }
+.vest-tt-tally-val.is-accent { color: #38bdf8; }
+
+.vest-tt-tally-total-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(2, 6, 23, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.15);
+  font-size: 12px;
+  font-weight: 700;
+  color: #cbd5e1;
+}
+
+.vest-tt-tally-total-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.vest-tt-tally-total-val.is-pos { color: #34d399; }
+.vest-tt-tally-total-val.is-neg { color: #f87171; }
+.vest-tt-tally-total-val.is-flat { color: #e2e8f0; }
+
+.vest-tt-result-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vest-tt-btn-muted {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vest-tt-btn-muted:hover {
+  background: rgba(51, 65, 85, 0.85);
+  color: #ffffff;
+}
+
+.vest-tt-btn-muted.is-danger-arm {
+  border-color: rgba(248, 113, 113, 0.85);
+  background: rgba(239, 68, 68, 0.24);
+  color: #fecaca;
+}
+
+.vest-tt-btn-done {
+  flex: 1;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.vest-tt-btn-done:hover {
+  filter: brightness(1.08);
+}
+
+/* Compact Floating Running Tally Pill */
+#vest-trade-timer-tally-pill.vest-tt-tally-pill {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  z-index: 2147483641 !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  background: rgba(10, 15, 28, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.56);
+  color: #e2e8f0;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.vest-tt-tally-pill-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  padding: 2px 2px;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.vest-tt-tally-pill-ico { font-size: 12px; }
+.vest-tt-tally-w { color: #34d399; }
+.vest-tt-tally-l { color: #f87171; }
+.vest-tt-tally-wr { color: #94a3b8; font-weight: 700; font-size: 10.5px; }
+.vest-tt-tally-sep { color: #475569; }
+.vest-tt-tally-pnl {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 900;
+}
+.vest-tt-tally-pnl.is-pos { color: #34d399; }
+.vest-tt-tally-pnl.is-neg { color: #f87171; }
+.vest-tt-tally-pnl.is-flat { color: #cbd5e1; }
+
+@media (max-width: 640px) {
+  #vest-trade-timer-result-modal.vest-tt-result-modal {
+    top: 58px;
+    width: calc(100vw - 16px);
+  }
+  #vest-trade-timer-tally-pill.vest-tt-tally-pill {
+    bottom: 10px;
+    right: 8px;
+  }
+}
+
 
 
 

@@ -1,3 +1,12 @@
+Trading Cortex v1.1.204 — Trade Timer Profit / Loss Result Modal & Running Tally
+
+- **Post-Flatten Profit / Loss Result Modal (`v1.1.204`)**:
+  - Right after **Trade Timer** flattens your position, a sleek non-blocking **Profit / Loss Result Modal** pops up showing that specific trade's dollar **Profit** (green) or **Loss** (red), entry → exit move, elapsed time, and an inline **`✎ Edit PnL`** adjuster for exact fees/slippage.
+  - Plays distinct Win vs Loss chimes and announces the dollar result via Cortex Voice (when enabled), with a safe **`🏆 Preview P/L Modal`** button inside **Settings → Trade Timer**.
+- **Persistent Running Tally (Wins, Losses, Win Rate & Overall PnL) (`v1.1.204`)**:
+  - Automatically tracks every timer-flattened trade in a persistent running tally across refreshes and browser restarts: **Wins**, **Losses**, **Win Rate %**, **Overall PnL ($)**, **Win/Loss Streak**, and a scrollable trade history log with per-row remove and **Reset Tally**.
+  - Includes a compact draggable **Floating Tally Pill** on screen (`⏱ 7W · 3L (70%) · +$184.25`, toggleable in **Settings → Trade Timer**) plus a full **Running Trade Timer Tally** dashboard card inside Settings.
+
 Trading Cortex v1.1.203 — Trade Timer (Auto-Flatten Countdown Modal & Floating HUD)
 
 - **Trade Timer Popup Modal & Auto-Flatten Countdown (`v1.1.203`)**:

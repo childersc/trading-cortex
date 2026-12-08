@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.203`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.204`) are documented in this file.
+
+---
+
+## [v1.1.204] — 2026-12-07
+
+### 🏆 Trade Timer Profit / Loss Result Modal & Persistent Running Tally
+- **Instant Post-Flatten Profit / Loss Modal (`content/content-isolated.js`, `content/content-main.js`, `content/template-bar.css`)**:
+  - Immediately after Trade Timer flattens a position, Cortex captures the exact live dollar PnL (combining the live DOM Positions table / API unrealized PnL, Vest Markets / TradingView native chart snapshot returned via `VEST_TV_TRADE_TIMER_NATIVE_CLOSE_RESULT`, and entry-to-exit price math fallback) and displays a draggable, non-blocking **Profit / Loss Result Modal** (`#vest-trade-timer-result-modal`) styled in emerald for **PROFIT**, crimson for **LOSS**, or slate for **BREAKEVEN**.
+  - Shows that trade's dollar PnL, side, symbol, elapsed duration, entry → exit price move, and an inline **`✎ Edit PnL`** adjuster (so you can fine-tune exact fill fees/slippage) alongside the live **Running Tally** (`Wins`, `Losses`, `Win Rate`, `Overall PnL`, and `Streak`).
+  - Plays distinct Win vs Loss chimes and announces the dollar Profit / Loss via Cortex Voice when alerts are enabled.
+- **Persistent Running Tally, Floating Tally Pill & Settings Dashboard (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Persists the running tally (`settings.tradeTimerTally` + `localStorage` mirror) across refreshes and browser restarts — tracking **Wins**, **Losses**, **Breakevens**, **Win Rate %**, **Overall PnL ($)**, **Best Win**, **Worst Loss**, **Streak**, and the last 200 flattened trades (archiving older totals so nothing is ever lost).
+  - Added a compact draggable **Floating Running Tally Pill** (`#vest-trade-timer-tally-pill`, e.g., `⏱ 7W · 3L (70%) · +$184.25`) that links straight to **Settings → Trade Timer**, plus a full **Running Trade Timer Tally** dashboard card with trade log, per-row delete, 1-click **Reset Tally**, and **🏆 Preview P/L Modal** button (safe preview mode never pollutes your real tally).
+- **Expanded Regression Suite (`tests/trade-timer-flatten.test.js`)**:
+  - Added tests covering Vest native-snapshot PnL capture, DOM price-computed PnL capture, multi-trade Wins/Losses/Overall PnL persistence across sessions, preview non-pollution, inline PnL editing, row deletion, and tally reset (12/12 tests passing).
 
 ---
 
