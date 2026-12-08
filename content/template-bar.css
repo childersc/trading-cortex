@@ -5503,6 +5503,108 @@ body.vest-mobile-top-dock-active {
   transform: rotate(180deg);
 }
 
+#vest-studio-header-pill.has-desktop-hn-acct-switcher {
+  gap: 6px;
+}
+
+.vest-desktop-hn-acct-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  max-width: 150px !important;
+  padding: 0 9px 0 8px !important;
+  border-radius: 9999px !important;
+  border: 1px solid rgba(56, 189, 248, 0.42) !important;
+  background: linear-gradient(145deg, rgba(15, 23, 42, 0.94), rgba(15, 19, 28, 0.94)) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.55),
+    0 0 12px rgba(56, 189, 248, 0.2),
+    inset 0 1px 0 rgba(186, 230, 253, 0.16) !important;
+  color: #e0f2fe !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.2px !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  outline: none !important;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease !important;
+}
+
+.vest-desktop-hn-acct-btn:hover {
+  background: linear-gradient(145deg, rgba(20, 34, 54, 0.96), rgba(15, 25, 42, 0.96)) !important;
+  border-color: rgba(56, 189, 248, 0.72) !important;
+  color: #ffffff !important;
+  box-shadow:
+    0 6px 22px rgba(0, 0, 0, 0.62),
+    0 0 14px rgba(56, 189, 248, 0.34),
+    inset 0 1px 0 rgba(186, 230, 253, 0.22) !important;
+}
+
+.vest-desktop-hn-acct-btn.is-open,
+.vest-desktop-hn-acct-btn:active {
+  background: linear-gradient(145deg, rgba(14, 116, 144, 0.42), rgba(15, 23, 42, 0.96)) !important;
+  border-color: rgba(56, 189, 248, 0.92) !important;
+  color: #ffffff !important;
+  box-shadow:
+    0 0 0 2px rgba(56, 189, 248, 0.22),
+    0 6px 22px rgba(0, 0, 0, 0.65),
+    0 0 16px rgba(56, 189, 248, 0.42) !important;
+}
+
+.vest-desktop-hn-acct-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.85);
+  flex-shrink: 0;
+}
+
+.vest-desktop-hn-acct-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 78px;
+}
+
+.vest-desktop-hn-acct-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  color: #7dd3fc;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.vest-desktop-hn-acct-caret {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  color: #7dd3fc;
+  transition: transform 0.15s ease;
+}
+
+.vest-desktop-hn-acct-btn.is-open .vest-desktop-hn-acct-caret {
+  transform: rotate(180deg);
+}
+
 #vest-mobile-acct-menu {
   position: fixed !important;
   z-index: 2147483585 !important;
@@ -5520,6 +5622,17 @@ body.vest-mobile-top-dock-active {
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif !important;
   color-scheme: dark !important;
   box-sizing: border-box !important;
+}
+
+#vest-mobile-acct-menu.is-desktop-anchored {
+  width: min(316px, calc(100vw - 16px)) !important;
+  max-height: min(68vh, 440px) !important;
+  background: rgba(13, 18, 29, 0.96) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.82),
+    0 0 18px rgba(56, 189, 248, 0.18) !important;
 }
 
 .vest-mobile-acct-menu-header {
@@ -5575,8 +5688,9 @@ body.vest-mobile-top-dock-active {
   appearance: none !important;
 }
 
+.vest-mobile-acct-item:hover,
 .vest-mobile-acct-item:active {
-  background: rgba(56, 189, 248, 0.18) !important;
+  background: rgba(56, 189, 248, 0.16) !important;
   border-color: rgba(56, 189, 248, 0.55) !important;
 }
 
@@ -5664,6 +5778,7 @@ body.vest-mobile-top-dock-active {
   appearance: none !important;
 }
 
+.vest-mobile-acct-footer-btn:hover,
 .vest-mobile-acct-footer-btn:active {
   background: rgba(56, 189, 248, 0.2) !important;
   border-color: rgba(56, 189, 248, 0.55) !important;

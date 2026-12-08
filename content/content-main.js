@@ -28403,12 +28403,14 @@
     let vestSetActiveFn = null;
     let vestStoreApi = null;
     let hnSetSelectedFn = null;
+    let hnTradingAccountsRaw = null;
     const onSelectById = Object.create(null);
     const onSelectByBadge = Object.create(null);
     const onClickById = Object.create(null);
     const seenStores = new Set();
 
     const CLOSED_ACCOUNT_STATUS_RE = /^(failed|closed|claimed|expired|breached|liquidated|cancelled|canceled|inactive|archived|disabled)$/i;
+    const HN_CLOSED_STATE_RE = /(failed|closed|claimed|expired|breached|liquidated|cancelled|canceled|inactive|archived|disabled|passed)/i;
 
     const recordAccount = (entry) => {
       if (!entry || !entry.id) return;
@@ -28516,6 +28518,11 @@
       if (typeof obj.setSelectedAccount === 'function') {
         hnSetSelectedFn = obj.setSelectedAccount;
       }
+      if (Array.isArray(obj.tradingAccounts) && obj.tradingAccounts.length > 0 && obj.tradingAccounts[0] && obj.tradingAccounts[0].tradingAccountId) {
+        if (!hnTradingAccountsRaw || obj.tradingAccounts.length >= hnTradingAccountsRaw.length) {
+          hnTradingAccountsRaw = obj.tradingAccounts;
+        }
+      }
       if (Array.isArray(obj.tradingAccounts) && obj.selectedAccount && typeof obj.selectedAccount === 'object') {
         const selId = String(obj.selectedAccount.tradingAccountId || '');
         if (selId) vestActiveId = selId;
@@ -28526,6 +28533,10 @@
         const id = String(obj.account.tradingAccountId);
         const badge = String(obj.label).trim().toUpperCase();
         const plan = obj.planLabel ? String(obj.planLabel).trim() : '';
+        const openPnlStr = obj.openPnl ? String(obj.openPnl).trim() : '';
+        const metaParts = [];
+        if (openPnlStr) metaParts.push(openPnlStr);
+        if (plan && !openPnlStr.includes(plan)) metaParts.push(plan);
         onSelectById[id] = obj.onSelect;
         if (badge) onSelectByBadge[badge] = obj.onSelect;
         recordAccount({
@@ -28533,17 +28544,29 @@
           badge,
           shortLabel: badge,
           name: plan ? `${badge} · ${plan}` : badge,
-          meta: obj.openPnl ? String(obj.openPnl) : (plan || ''),
+          meta: metaParts.join(' · '),
           isActive: Boolean(obj.isSelected)
         });
       }
 
-      // 6. Hypernova bO props with children array of <vO> elements
-      if (Array.isArray(obj.children) && typeof obj.triggerLabel === 'string') {
-        for (let i = 0; i < obj.children.length; i++) {
-          const ch = obj.children[i];
-          if (ch && ch.props) inspectObject(ch.props);
-        }
+      // 6. Hypernova bO / switcher props with direct or nested children arrays of <vO> elements
+      if (obj.children && (typeof obj.triggerLabel === 'string' || obj['data-testid'] === 'account-switcher-list')) {
+        const walkChildren = (node, depth) => {
+          if (!node || depth > 4) return;
+          if (Array.isArray(node)) {
+            for (let i = 0; i < node.length && i < 60; i++) {
+              walkChildren(node[i], depth + 1);
+            }
+            return;
+          }
+          if (typeof node === 'object' && node.props && typeof node.props === 'object') {
+            inspectObject(node.props);
+            if (node.props.children) {
+              walkChildren(node.props.children, depth + 1);
+            }
+          }
+        };
+        walkChildren(obj.children, 0);
       }
     };
 
@@ -28709,6 +28732,36 @@
               meta: metaParts.join(' · '),
               isActive: Boolean(vestActiveId && id === vestActiveId)
             });
+          });
+        }
+      }
+
+      // Fallback B: Hypernova Desktop/Mobile CO() tradingAccounts list when <vO> popover children are lazily unmounted
+      if (accountsById.size === 0 && Array.isArray(hnTradingAccountsRaw) && hnTradingAccountsRaw.length > 0) {
+        const ordered = hnTradingAccountsRaw
+          .filter(a => a && typeof a === 'object' && a.tradingAccountId)
+          .slice()
+          .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+        const seqByPrefix = { A: 0, F: 0, D: 0 };
+        for (let i = 0; i < ordered.length; i++) {
+          const a = ordered[i];
+          const id = String(a.tradingAccountId).trim();
+          const typeStr = String(a.accountType || '').toUpperCase();
+          const stateStr = String(a.state || '').trim();
+          const prefix = typeStr.includes('FUNDED') ? 'F' : (typeStr.includes('DEMO') ? 'D' : 'A');
+          seqByPrefix[prefix] = (seqByPrefix[prefix] || 0) + 1;
+          const isExplicitActive = /ACTIVE/i.test(stateStr);
+          const isClosed = stateStr && !isExplicitActive && HN_CLOSED_STATE_RE.test(stateStr);
+          if (isClosed) continue;
+          const badge = `${prefix}${seqByPrefix[prefix]}`;
+          const tierLabel = prefix === 'F' ? 'Funded' : (prefix === 'D' ? 'Demo' : 'Assessment');
+          recordAccount({
+            id,
+            badge,
+            shortLabel: badge,
+            name: `${badge} · ${tierLabel}`,
+            meta: tierLabel,
+            isActive: Boolean(vestActiveId && id === vestActiveId)
           });
         }
       }

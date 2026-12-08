@@ -1,3 +1,10 @@
+Trading Cortex v1.1.208 — Desktop Hypernova Quick Account Switcher
+
+- **1-Click Desktop Hypernova Account Switcher (`v1.1.208`)**:
+  - Brought Cortex's instant, zero-flash **Quick Account Switcher** (`#vest-desktop-hn-acct-btn`) directly to the desktop version of **Hypernova** (`app.hypernova.xyz`), docked cleanly beside the floating **`CORTEX`** pill (`[ ⋮⋮ CORTEX ▾ ] [ ● A23 ▾ ]`) so it travels wherever you place your Cortex pill.
+  - Clicking the pill opens a viewport-aware **Switch Account** popover anchored right beneath it (auto-clamping inside screen edges and flipping above if dragged near the bottom), listing every active Hypernova assessment/funded/demo account with live plan, balance & open PnL details, **`✓ ACTIVE`** indicator, **`↻ Refresh List`**, and **`Open Site Switcher`**.
+  - Powered by enhanced Main-World React Fiber discovery (including nested `<bO>`/`<vO>` children and a chronological active-only `tradingAccounts` fallback that excludes failed/closed accounts) for instant 1-click zero-flash switching right on the live chart, with automatic Radix DOM fallback and strict mobile-dock mutual exclusion.
+
 Trading Cortex v1.1.207 — Animated Breach & Pass Zones Across All Prop Firms
 
 - **Animated Neon Breach & Passing Target Zones (`v1.1.207`)**:

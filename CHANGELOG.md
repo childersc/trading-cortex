@@ -1,6 +1,20 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.207`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.208`) are documented in this file.
+
+---
+
+## [v1.1.208] — 2026-12-08
+
+### ⚡ Desktop Hypernova Quick Account Switcher (`app.hypernova.xyz`)
+- **Floating Quick Account Switcher Pill Beside the Desktop Cortex Pill (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Added a sleek, matching Quick Account Switcher pill (`#vest-desktop-hn-acct-btn`) docked directly beside the floating `CORTEX` pill inside `#vest-studio-header-pill` on Desktop **Hypernova** (`app.hypernova.xyz`), showing a live emerald status dot, active account badge (e.g., `A23`, `F1`, `D1`), live account count pill when multiple accounts are detected, and rotating chevron.
+  - Moves seamlessly alongside the draggable `CORTEX` pill without interfering with pill dragging (`pointerdown` propagation guard), automatically inherits native-modal z-index drop (`body.vest-site-modal-open`), stays strictly hidden in Mobile Top Dock mode (never duplicating `#vest-mobile-dock-acct-btn`) and on non-Hypernova or disabled hosts, and excludes itself from native trigger/badge scrapers (`isElementInsideCortexMobileUi`, `readActiveHypernovaAccountBadgeKey`).
+- **Smart Viewport-Anchored Switcher Menu + Enhanced Desktop Fiber Discovery (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Upgraded `#vest-mobile-acct-menu` with `.is-desktop-anchored` viewport-aware positioning (anchors cleanly below `#vest-desktop-hn-acct-btn`, clamps inside viewport edges, flips above if the pill is dragged near the bottom of the screen, and adds smooth desktop `:hover` styling), showing all active Hypernova accounts with plan/balance/open PnL metadata, `✓ ACTIVE` / `Swap →` indicators, `↻ Refresh List`, and `Open Site Switcher`.
+  - Upgraded Main-World React Fiber discovery (`scanVenueSwitcherAccountsFromFiber`) to traverse nested/grouped `<bO>`/`<vO>` React children AND added a chronological active-only `CO()` `tradingAccounts` fallback (assigning accurate `A#`/`F#`/`D#` sequence badges while filtering out failed/closed assessments) so accounts and instant zero-flash 1-click switching (`onSelect` / `setSelectedAccount`, with automatic Tier-2 Radix DOM fallback) work immediately on Desktop Hypernova even before the native dropdown is ever opened.
+- **Automated Regression Suite (`tests/desktop-hypernova-account-switcher.test.js`)**:
+  - Added end-to-end VM test coverage verifying desktop pill mounting, drag/self-target exclusion guards, viewport clamping & flip-above positioning, nested Fiber discovery & instant switching, lazy `CO()` chronological active-only fallback, Tier-2 Radix DOM fallback, and mobile/host mutual exclusion.
 
 ---
 
