@@ -1,3 +1,12 @@
+Trading Cortex v1.1.207 — Animated Breach & Pass Zones Across All Prop Firms
+
+- **Animated Neon Breach & Passing Target Zones (`v1.1.207`)**:
+  - Upgraded existing **Breach**, **Fail Price**, and **Passing Target** flags across **Vest Markets**, **Hypernova**, **My Funded Perps**, and **Kalshi Pro** with 5 pure GPU-composited CSS/SVG animations:
+    - **Marching Ants Neon Glow Lines**: Flowing SVG dashed lines layered over a blurred emerald/crimson glow aura.
+    - **Animated Diagonal Hatch Zone Fills**: Translucent green (Passing Target) and red (Account Breach / Fail Price) gradient zones with drifting diagonal barber-pole stripes (auto-flipping direction for LONG vs SHORT trades).
+    - **Glass Shimmer Pills with Breathing Neon Aura & Radar Beacon Dots**: Sleek pills (`● 🏆 Passing Target | $134.76 +1.30%`, `● 🛡️ Account Breach | $130.53 -1.89%`) with a diagonal glint sweep every ~3.2s, breathing border glow, live radar ping dot, and matching neon price badges on the right price axis.
+  - Preserves Vest Markets' clickable **`Add Stop Loss`** buttons, cleanly replaces plain native exchange breach/pass lines without duplicates, auto-projects live Account Breach & Passing Target levels during open trades, and automatically pauses motion when OS **`prefers-reduced-motion`** is enabled (plus quick toggles in **Settings → Prop Firms → Chart & Lines**).
+
 Trading Cortex v1.1.206 — Fixed Wrong-Symbol Phantom Trade Timers & Short/Long Detection
 
 - **No More Phantom Timers on Other Open Positions (`v1.1.206`)**:

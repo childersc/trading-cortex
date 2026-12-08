@@ -5214,6 +5214,7 @@
           };
           if (switched) {
             lastTradingAccountSwitchAt = Date.now();
+            livePropFirmAccountMetrics = null;
             // Reset submit cooldown for the newly active account so restored trails catch up immediately!
             Object.keys(autoTrailStateBySymbol).forEach(k => {
               if (k.includes(`::${nextAccId}::`)) {
@@ -5228,6 +5229,9 @@
         liveHypernovaPositions = incoming;
         liveHypernovaOrderTicketBreach = (payload && payload.orderTicketBreach && typeof payload.orderTicketBreach === 'object')
           ? payload.orderTicketBreach
+          : null;
+        livePropFirmAccountMetrics = (payload && payload.accountMetrics && typeof payload.accountMetrics === 'object')
+          ? payload.accountMetrics
           : null;
         const activeSyms = new Set(incoming.map(p => p && normalizeHypernovaMainSymbol(p.symbol)).filter(Boolean));
         Object.keys(hypernovaManualTpSlBySymbol).forEach(sym => {
@@ -9939,6 +9943,8 @@
   // -------------------------------------------------------------
   let liveHypernovaPositions = [];
   let liveHypernovaOrderTicketBreach = null;
+  let livePropFirmAccountMetrics = null;
+  let latestResolvedActiveChartPos = null;
   let lastRenderedChartNormalizedSymbol = '';
   let previousChartNormalizedSymbol = '';
   let lastChartSymbolSwitchAt = 0;
@@ -14792,6 +14798,315 @@
           font-size: 9.5px !important;
           gap: 4px !important;
         }
+        /* === CORTEX ANIMATED BREACH & PASS ZONES (5 GPU CSS/SVG MOTION TECHNIQUES) === */
+        @keyframes cortexZoneLineFlowBreach {
+          0% { stroke-dashoffset: 0; }
+          100% { stroke-dashoffset: -28; }
+        }
+        @keyframes cortexZoneLineFlowPass {
+          0% { stroke-dashoffset: 0; }
+          100% { stroke-dashoffset: -28; }
+        }
+        @keyframes cortexZoneDrift {
+          0% { background-position: 0 0, 0 0; }
+          100% { background-position: 0 0, 33.941125px 0; }
+        }
+        @keyframes cortexZonePillSweep {
+          0%, 40% { transform: translateX(-150%) skewX(-24deg); opacity: 0; }
+          50% { opacity: 0.92; }
+          74% { transform: translateX(260%) skewX(-24deg); opacity: 0; }
+          100% { transform: translateX(260%) skewX(-24deg); opacity: 0; }
+        }
+        @keyframes cortexZoneBreachGlow {
+          0%, 100% {
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.56), 0 0 11px rgba(244, 63, 94, 0.34), inset 0 0 10px rgba(244, 63, 94, 0.14);
+          }
+          50% {
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.64), 0 0 24px rgba(244, 63, 94, 0.72), inset 0 0 16px rgba(244, 63, 94, 0.30);
+          }
+        }
+        @keyframes cortexZonePassGlow {
+          0%, 100% {
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.56), 0 0 11px rgba(16, 185, 129, 0.34), inset 0 0 10px rgba(16, 185, 129, 0.14);
+          }
+          50% {
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.64), 0 0 24px rgba(16, 185, 129, 0.72), inset 0 0 16px rgba(16, 185, 129, 0.30);
+          }
+        }
+        @keyframes cortexZoneTradeGlow {
+          0%, 100% {
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.56), 0 0 10px rgba(59, 130, 246, 0.32), inset 0 0 8px rgba(59, 130, 246, 0.14);
+          }
+          50% {
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.64), 0 0 20px rgba(59, 130, 246, 0.64), inset 0 0 14px rgba(59, 130, 246, 0.28);
+          }
+        }
+        @keyframes cortexZoneBeaconRing {
+          0% { transform: scale(1); opacity: 0.9; }
+          75% { transform: scale(2.4); opacity: 0; }
+          100% { transform: scale(2.4); opacity: 0; }
+        }
+        #vest-cortex-breach-pass-layer {
+          position: absolute !important;
+          inset: 0 !important;
+          pointer-events: none !important;
+          overflow: hidden !important;
+          z-index: 6 !important;
+          user-select: none !important;
+          -webkit-user-select: none !important;
+        }
+        #vest-cortex-breach-pass-pills {
+          position: absolute !important;
+          inset: 0 !important;
+          pointer-events: none !important;
+          overflow: hidden !important;
+          z-index: 22 !important;
+          user-select: none !important;
+          -webkit-user-select: none !important;
+        }
+        .vest-cz-zone {
+          position: absolute !important;
+          left: 0 !important;
+          right: 0 !important;
+          pointer-events: none !important;
+          will-change: background-position !important;
+          animation: cortexZoneDrift 2.6s linear infinite !important;
+        }
+        .vest-cz-zone.is-pass.is-up {
+          background-image:
+            linear-gradient(to top, rgba(16, 185, 129, 0.23) 0%, rgba(16, 185, 129, 0.12) 45%, rgba(16, 185, 129, 0.05) 100%),
+            repeating-linear-gradient(45deg, rgba(45, 212, 191, 0.15) 0px, rgba(45, 212, 191, 0.15) 5px, transparent 5px, transparent 12px) !important;
+        }
+        .vest-cz-zone.is-pass.is-down {
+          background-image:
+            linear-gradient(to bottom, rgba(16, 185, 129, 0.23) 0%, rgba(16, 185, 129, 0.12) 45%, rgba(16, 185, 129, 0.05) 100%),
+            repeating-linear-gradient(45deg, rgba(45, 212, 191, 0.15) 0px, rgba(45, 212, 191, 0.15) 5px, transparent 5px, transparent 12px) !important;
+        }
+        .vest-cz-zone.is-breach.is-down {
+          background-image:
+            linear-gradient(to bottom, rgba(244, 63, 94, 0.24) 0%, rgba(244, 63, 94, 0.13) 45%, rgba(244, 63, 94, 0.06) 100%),
+            repeating-linear-gradient(-45deg, rgba(251, 113, 133, 0.15) 0px, rgba(251, 113, 133, 0.15) 5px, transparent 5px, transparent 12px) !important;
+        }
+        .vest-cz-zone.is-breach.is-up {
+          background-image:
+            linear-gradient(to top, rgba(244, 63, 94, 0.24) 0%, rgba(244, 63, 94, 0.13) 45%, rgba(244, 63, 94, 0.06) 100%),
+            repeating-linear-gradient(-45deg, rgba(251, 113, 133, 0.15) 0px, rgba(251, 113, 133, 0.15) 5px, transparent 5px, transparent 12px) !important;
+        }
+        .vest-cz-line-svg {
+          position: absolute !important;
+          left: 0 !important;
+          width: 100% !important;
+          height: 16px !important;
+          pointer-events: none !important;
+          overflow: visible !important;
+          display: block !important;
+        }
+        .vest-cz-line-aura {
+          stroke-width: 5.5 !important;
+          opacity: 0.52 !important;
+        }
+        .vest-cz-line-svg.is-pass .vest-cz-line-aura {
+          stroke: #10b981 !important;
+          filter: blur(3.2px) drop-shadow(0 0 6px rgba(16, 185, 129, 0.9)) !important;
+        }
+        .vest-cz-line-svg.is-breach .vest-cz-line-aura {
+          stroke: #f43f5e !important;
+          filter: blur(3.2px) drop-shadow(0 0 6px rgba(244, 63, 94, 0.92)) !important;
+        }
+        .vest-cz-line-svg.is-breach-trade .vest-cz-line-aura {
+          stroke: #3b82f6 !important;
+          filter: blur(3px) drop-shadow(0 0 5px rgba(59, 130, 246, 0.85)) !important;
+        }
+        .vest-cz-line-dash {
+          stroke-width: 2 !important;
+          stroke-dasharray: 9 5 !important;
+          stroke-linecap: round !important;
+        }
+        .vest-cz-line-svg.is-pass .vest-cz-line-dash {
+          stroke: #34d399 !important;
+          animation: cortexZoneLineFlowPass 1.15s linear infinite !important;
+        }
+        .vest-cz-line-svg.is-breach .vest-cz-line-dash {
+          stroke: #fb7185 !important;
+          animation: cortexZoneLineFlowBreach 1.15s linear infinite !important;
+        }
+        .vest-cz-line-svg.is-breach-trade .vest-cz-line-dash {
+          stroke: #60a5fa !important;
+          animation: cortexZoneLineFlowBreach 1.25s linear infinite !important;
+        }
+        .vest-cz-pill {
+          position: absolute !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          gap: 6px !important;
+          height: 26px !important;
+          padding: 0 11px 0 9px !important;
+          border-radius: 999px !important;
+          font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif !important;
+          font-size: 11.5px !important;
+          font-weight: 700 !important;
+          line-height: 1 !important;
+          white-space: nowrap !important;
+          pointer-events: none !important;
+          box-sizing: border-box !important;
+          backdrop-filter: blur(10px) !important;
+          -webkit-backdrop-filter: blur(10px) !important;
+        }
+        .vest-cz-pill.is-compact {
+          height: 22px !important;
+          padding: 0 8px 0 7px !important;
+          gap: 4.5px !important;
+          font-size: 10px !important;
+        }
+        .vest-cz-pill.is-pass {
+          background: linear-gradient(135deg, rgba(6, 58, 45, 0.94), rgba(4, 32, 28, 0.96)) !important;
+          border: 1.25px solid rgba(52, 211, 153, 0.88) !important;
+          color: #ecfdf5 !important;
+          animation: cortexZonePassGlow 2.8s ease-in-out infinite !important;
+        }
+        .vest-cz-pill.is-breach {
+          background: linear-gradient(135deg, rgba(72, 12, 27, 0.94), rgba(38, 7, 16, 0.96)) !important;
+          border: 1.25px solid rgba(251, 113, 133, 0.88) !important;
+          color: #fff1f2 !important;
+          animation: cortexZoneBreachGlow 2.4s ease-in-out infinite !important;
+        }
+        .vest-cz-pill.is-breach-trade {
+          background: linear-gradient(135deg, rgba(13, 35, 76, 0.94), rgba(8, 20, 46, 0.96)) !important;
+          border: 1.25px dashed rgba(96, 165, 250, 0.9) !important;
+          color: #eff6ff !important;
+          animation: cortexZoneTradeGlow 2.6s ease-in-out infinite !important;
+        }
+        .vest-cz-pill-sheen-clip {
+          position: absolute !important;
+          inset: 0 !important;
+          border-radius: inherit !important;
+          overflow: hidden !important;
+          pointer-events: none !important;
+        }
+        .vest-cz-pill-sheen {
+          position: absolute !important;
+          top: -30% !important;
+          bottom: -30% !important;
+          left: 0 !important;
+          width: 34% !important;
+          background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.28) 50%, rgba(255, 255, 255, 0) 100%) !important;
+          transform: translateX(-150%) skewX(-24deg) !important;
+          animation: cortexZonePillSweep 3.2s ease-in-out infinite !important;
+          pointer-events: none !important;
+        }
+        .vest-cz-beacon {
+          position: relative !important;
+          width: 6px !important;
+          height: 6px !important;
+          border-radius: 50% !important;
+          flex-shrink: 0 !important;
+        }
+        .vest-cz-beacon::after {
+          content: '' !important;
+          position: absolute !important;
+          inset: 0 !important;
+          border-radius: 50% !important;
+          border: 1.5px solid currentColor !important;
+          animation: cortexZoneBeaconRing 1.9s cubic-bezier(0.15, 0.7, 0.4, 1) infinite !important;
+        }
+        .vest-cz-pill.is-pass .vest-cz-beacon {
+          background: #34d399 !important;
+          color: #34d399 !important;
+          box-shadow: 0 0 7px rgba(52, 211, 153, 0.95) !important;
+        }
+        .vest-cz-pill.is-breach .vest-cz-beacon {
+          background: #fb7185 !important;
+          color: #fb7185 !important;
+          box-shadow: 0 0 7px rgba(251, 113, 133, 0.95) !important;
+        }
+        .vest-cz-pill.is-breach-trade .vest-cz-beacon {
+          background: #60a5fa !important;
+          color: #60a5fa !important;
+          box-shadow: 0 0 7px rgba(96, 165, 250, 0.95) !important;
+        }
+        .vest-cz-icon {
+          width: 12px !important;
+          height: 12px !important;
+          display: inline-flex !important;
+          align-items: center !important;
+          justify-content: center !important;
+          flex-shrink: 0 !important;
+          opacity: 0.94 !important;
+        }
+        .vest-cz-pill.is-pass .vest-cz-icon { color: #6ee7b7 !important; }
+        .vest-cz-pill.is-breach .vest-cz-icon { color: #fda4af !important; }
+        .vest-cz-pill.is-breach-trade .vest-cz-icon { color: #93c5fd !important; }
+        .vest-cz-label {
+          font-weight: 700 !important;
+          letter-spacing: 0.01em !important;
+          color: rgba(248, 250, 252, 0.94) !important;
+        }
+        .vest-cz-sep {
+          width: 1px !important;
+          height: 12px !important;
+          background: rgba(255, 255, 255, 0.22) !important;
+          flex-shrink: 0 !important;
+        }
+        .vest-cz-price {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+          font-weight: 800 !important;
+          color: #ffffff !important;
+          font-variant-numeric: tabular-nums !important;
+        }
+        .vest-cz-pct {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+          font-size: 0.91em !important;
+          font-weight: 800 !important;
+          padding: 2px 5px !important;
+          border-radius: 999px !important;
+          font-variant-numeric: tabular-nums !important;
+        }
+        .vest-cz-pill.is-pass .vest-cz-pct {
+          background: rgba(16, 185, 129, 0.22) !important;
+          color: #6ee7b7 !important;
+        }
+        .vest-cz-pill.is-breach .vest-cz-pct {
+          background: rgba(244, 63, 94, 0.22) !important;
+          color: #fda4af !important;
+        }
+        .vest-cz-pill.is-breach-trade .vest-cz-pct {
+          background: rgba(59, 130, 246, 0.22) !important;
+          color: #93c5fd !important;
+        }
+        .vest-cz-off-arrow {
+          font-size: 0.88em !important;
+          opacity: 0.85 !important;
+        }
+        .vest-cz-no-motion .vest-cz-zone,
+        .vest-cz-no-motion .vest-cz-line-dash,
+        .vest-cz-no-motion .vest-cz-pill,
+        .vest-cz-no-motion .vest-cz-pill-sheen,
+        .vest-cz-no-motion .vest-cz-beacon::after {
+          animation: none !important;
+        }
+        .vest-cz-no-motion .vest-cz-pill-sheen {
+          display: none !important;
+        }
+        html.vest-cz-suppress-mfp-bp [data-funding-perps-chart-labels] [data-chart-trading-label="liquidation"],
+        html.vest-cz-suppress-mfp-bp [data-funding-perps-chart-labels] [data-chart-trading-label="breach"],
+        html.vest-cz-suppress-mfp-bp [data-funding-perps-chart-labels] [data-chart-trading-label="pass"],
+        html.vest-cz-suppress-mfp-bp [data-funding-perps-chart-labels] [data-chart-trading-label="passing_target"] {
+          visibility: hidden !important;
+          opacity: 0 !important;
+          pointer-events: none !important;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .vest-cz-zone,
+          .vest-cz-line-dash,
+          .vest-cz-pill,
+          .vest-cz-pill-sheen,
+          .vest-cz-beacon::after {
+            animation: none !important;
+          }
+          .vest-cz-pill-sheen {
+            display: none !important;
+          }
+        }
       `;
       doc.head.appendChild(style);
     } catch (e) {}
@@ -15725,6 +16040,787 @@
     scheduleIctSessionsRender(false);
   }
 
+  // === CORTEX ANIMATED BREACH & PASS ZONES ENGINE ===
+  let breachPassZoneLayerEl = null;
+  let breachPassPillLayerEl = null;
+  const breachPassZoneSlotNodes = new Map();
+  const breachPassPillSlotNodes = new Map();
+  let lastNativeBreachPassSuppressionSig = '';
+  let breachPassSuppressionActive = false;
+
+  const BREACH_PASS_TROPHY_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6v3.6a3 3 0 0 1-6 0V2.5Z"/><path d="M5 3.6H3a1.5 1.5 0 0 0 0 3h2"/><path d="M11 3.6h2a1.5 1.5 0 0 1 0 3h-2"/><path d="M8 9.1V12.5"/><path d="M5.5 13.5h5"/></svg>';
+  const BREACH_PASS_SHIELD_SVG = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13.2 4v3.8c0 3.3-2.2 5.6-5.2 6.6-3-1-5.2-3.3-5.2-6.6V4L8 1.8Z"/><path d="M8 5.6v3.1"/><circle cx="8" cy="11.1" r="0.65" fill="currentColor" stroke="none"/></svg>';
+
+  function getBreachPassZonesConfig() {
+    const raw = (currentSettings && currentSettings.breachPassZones && typeof currentSettings.breachPassZones === 'object')
+      ? currentSettings.breachPassZones
+      : {};
+    return {
+      enabled: raw.enabled !== false,
+      showZoneFill: raw.showZoneFill !== false,
+      animateMotion: raw.animateMotion !== false,
+      showComputedLevels: raw.showComputedLevels !== false
+    };
+  }
+
+  function classifyNativeBreachPassLabel(rawText) {
+    const txt = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!txt) return null;
+    if (/take\s*profit|\btp\b|\bsl\b|stop\s*loss|\blimit\b/i.test(txt)) return null;
+    if (/\bpass(?:ing)?(?:\s*(?:target|price|line|goal|eval|level))?\b|\bprofit\s*target\b|\btarget\s*pass\b|\beval(?:uation)?\s*target\b/i.test(txt)) {
+      return 'pass';
+    }
+    if (/\bbreach\b|\bfail\s*price\b|\baccount\s*breach\b|\bdaily\s*(?:floor|breach|loss)\b|\bmax\s*(?:loss|dd|drawdown)\b|\bliq(?:uidat(?:ion)?)?\b/i.test(txt)) {
+      return 'breach';
+    }
+    return null;
+  }
+
+  function formatBreachPassPillLabel(kind, rawText) {
+    const cleaned = String(rawText || '')
+      .replace(/[\u2212\u2013]/g, '-')
+      .replace(/[+-]?\s*\$\s*[\d,]+(?:\.\d+)?/g, '')
+      .replace(/[+-]?\s*\d+(?:\.\d+)?\s*%/g, '')
+      .replace(/[|·•]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (kind === 'pass') {
+      if (/passing\s*target/i.test(cleaned)) return 'Passing Target';
+      if (/profit\s*target/i.test(cleaned)) return 'Passing Target';
+      if (cleaned && cleaned.length >= 4 && cleaned.length <= 26 && !/^pass$/i.test(cleaned)) return cleaned;
+      return 'Passing Target';
+    }
+    if (kind === 'breach-trade') {
+      return (cleaned && cleaned.length <= 26) ? cleaned : 'Breach Trade';
+    }
+    if (/long\s*fail/i.test(cleaned)) return 'Long Fail Price';
+    if (/short\s*fail/i.test(cleaned)) return 'Short Fail Price';
+    if (/daily\s*(?:floor|breach|loss)/i.test(cleaned)) return 'Daily Floor Breach';
+    if (/max\s*(?:loss|dd|drawdown)/i.test(cleaned)) return 'Account Breach';
+    if (/account\s*breach/i.test(cleaned)) return 'Account Breach';
+    if (/liq(?:uidat(?:ion)?)?/i.test(cleaned) && !/breach/i.test(cleaned)) return 'Liquidation Breach';
+    if (cleaned && cleaned.length >= 4 && cleaned.length <= 26 && !/^breach$/i.test(cleaned)) return cleaned;
+    return 'Account Breach';
+  }
+
+  function extractNativePropFirmBreachPassLines(model, livePrice, ownerDoc = null, priceToY = null, yToPrice = null, paneRect = null) {
+    const items = [];
+    const seenKeys = new Set();
+    const isPlausible = (px) => {
+      const n = Number(px);
+      if (!Number.isFinite(n) || n <= 0) return false;
+      if (!Number.isFinite(Number(livePrice)) || Number(livePrice) <= 0) return true;
+      const ratio = n / Number(livePrice);
+      return ratio >= 0.1 && ratio <= 10;
+    };
+    const pushItem = (kind, price, rawText, src, adapter = null, domEl = null) => {
+      if (!kind || !isPlausible(price)) return;
+      const px = Number(price);
+      const bucket = `${kind}::${Math.round(px * 1000)}`;
+      if (seenKeys.has(bucket)) return;
+      seenKeys.add(bucket);
+      items.push({
+        kind,
+        price: px,
+        rawText: String(rawText || '').trim(),
+        label: formatBreachPassPillLabel(kind, rawText),
+        src: src || null,
+        adapter: adapter || null,
+        domEl: domEl || null,
+        source: 'native'
+      });
+    };
+
+    try {
+      const mainSeries = model && typeof model.mainSeries === 'function' ? model.mainSeries() : null;
+      const panes = model && typeof model.panes === 'function' ? (model.panes() || []) : [];
+      const sources = collectModelChartSources(model);
+
+      for (const src of sources) {
+        if (!src || src === mainSeries) continue;
+        if (typeof src.metaInfo === 'function' || src._metaInfo || src._studyId) continue;
+
+        const toolName = String(src.toolname || src._toolName || (typeof src.name === 'function' ? src.name() : '') || '');
+        const isOrderOrPos = /^LineTool(Order|Position)$/i.test(toolName);
+        const isHorzLine = /^LineToolHorz(Line|Ray)$/i.test(toolName);
+        if (/^LineTool/i.test(toolName) && !isOrderOrPos && !isHorzLine) continue;
+
+        const adapter = getSourceTradingAdapter(src);
+        const paneViews = collectSourcePaneViews(src, panes);
+        const rInfo = inspectOrderOrPositionRendererData(paneViews);
+
+        let price = NaN;
+        let text = '';
+        let qtyText = '';
+        try {
+          const adapterData = adapter && adapter._data && typeof adapter._data === 'object' ? adapter._data : null;
+          const srcData = (typeof src.data === 'function' ? src.data() : null) || src._data || null;
+          const rawProps = typeof src.properties === 'function' ? src.properties() : null;
+          const srcProps = (rawProps && typeof rawProps.childs === 'function') ? rawProps.childs() : rawProps;
+          const readPropVal = (p) => (p && typeof p.value === 'function' ? p.value() : p);
+
+          if (adapter && typeof adapter.getPrice === 'function') price = Number(adapter.getPrice());
+          else if (typeof src.getPrice === 'function') price = Number(src.getPrice());
+          else if (typeof src.price === 'function') price = Number(src.price());
+          else if (typeof src._price === 'number') price = Number(src._price);
+          else if (srcData && typeof srcData.price === 'number') price = Number(srcData.price);
+          else if (srcProps && srcProps.price !== undefined) price = Number(readPropVal(srcProps.price));
+
+          if ((!Number.isFinite(price) || price <= 0) && typeof src.points === 'function') {
+            const pts = src.points();
+            if (Array.isArray(pts) && pts[0] && Number.isFinite(Number(pts[0].price))) price = Number(pts[0].price);
+          }
+          if ((!Number.isFinite(price) || price <= 0) && Array.isArray(src._points) && src._points[0] && Number.isFinite(Number(src._points[0].price))) {
+            price = Number(src._points[0].price);
+          }
+          if ((!Number.isFinite(price) || price <= 0) && Number.isFinite(rInfo.y) && typeof yToPrice === 'function') {
+            const fromY = Number(yToPrice(rInfo.y));
+            if (Number.isFinite(fromY) && fromY > 0) price = fromY;
+          }
+
+          if (adapter && typeof adapter.getText === 'function') text = String(adapter.getText() || '');
+          else if (adapterData && typeof adapterData.bodyText === 'string') text = adapterData.bodyText;
+          else if (typeof src.getText === 'function') text = String(src.getText() || '');
+          else if (typeof src.text === 'function') text = String(src.text() || '');
+          else if (typeof src._text === 'string') text = src._text;
+          else if (srcData && typeof srcData.text === 'string') text = srcData.text;
+          else if (srcProps && srcProps.text !== undefined) text = String(readPropVal(srcProps.text) || '');
+
+          if (adapter && typeof adapter.getQuantity === 'function') qtyText = String(adapter.getQuantity() || '');
+          else if (adapterData && typeof adapterData.quantityText === 'string') qtyText = adapterData.quantityText;
+          else if (typeof src.getQuantity === 'function') qtyText = String(src.getQuantity() || '');
+        } catch (e) {}
+
+        if (!text && rInfo.text) text = rInfo.text;
+        if (!qtyText && rInfo.quantityText) qtyText = rInfo.quantityText;
+        const combined = `${text} ${qtyText}`.trim();
+        const kind = classifyNativeBreachPassLabel(combined);
+        if (kind && Number.isFinite(price) && price > 0) {
+          pushItem(kind, price, combined, src, adapter, null);
+        }
+      }
+
+      // Also inspect TradingView custom price lines attached directly to mainSeries (e.g. mainSeries.createPriceLine)
+      if (mainSeries) {
+        const seriesPriceLines = [];
+        try {
+          if (typeof mainSeries.priceLines === 'function') {
+            const pl = mainSeries.priceLines();
+            if (Array.isArray(pl)) seriesPriceLines.push(...pl);
+          }
+          if (Array.isArray(mainSeries._customPriceLines)) seriesPriceLines.push(...mainSeries._customPriceLines);
+          if (Array.isArray(mainSeries._priceLines)) seriesPriceLines.push(...mainSeries._priceLines);
+        } catch (e) {}
+        for (const pl of seriesPriceLines) {
+          if (!pl || typeof pl !== 'object') continue;
+          try {
+            const opts = (typeof pl.options === 'function' ? pl.options() : null) || pl._options || pl;
+            const title = String((opts && (opts.title || opts.text)) || '').trim();
+            const px = Number(opts && opts.price);
+            const kind = classifyNativeBreachPassLabel(title);
+            if (kind && Number.isFinite(px) && px > 0) {
+              pushItem(kind, px, title, pl, null, null);
+            }
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
+
+    // Also inspect MFP DOM chart label portal for any native breach/liquidation/pass labels
+    try {
+      const docs = [];
+      if (ownerDoc) docs.push(ownerDoc);
+      if (typeof document !== 'undefined' && document && !docs.includes(document)) docs.push(document);
+      for (const d of docs) {
+        const portal = d && d.querySelector ? d.querySelector('[data-funding-perps-chart-labels]') : null;
+        if (!portal) continue;
+        const nodes = portal.querySelectorAll('[data-chart-trading-label]');
+        for (const el of nodes) {
+          const roleAttr = String(el.getAttribute('data-chart-trading-label') || '').toLowerCase();
+          if (roleAttr === 'position' || roleAttr === 'take_profit' || roleAttr === 'stop_loss') continue;
+          const labelTxt = `${roleAttr.replace(/_/g, ' ')} ${(el.innerText || el.textContent || '')}`.trim();
+          const kind = classifyNativeBreachPassLabel(labelTxt);
+          if (!kind) continue;
+          let px = NaN;
+          const pm = labelTxt.replace(/,/g, '').match(/\$\s*(\d+(?:\.\d+)?)/);
+          if (pm && pm[1]) px = Number(pm[1]);
+          if ((!Number.isFinite(px) || px <= 0) && typeof yToPrice === 'function' && paneRect) {
+            const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+            if (r && (r.height > 0 || r.width > 0)) {
+              px = Number(yToPrice((r.top + r.height / 2) - paneRect.top));
+            }
+          }
+          if (Number.isFinite(px) && px > 0) {
+            pushItem(kind, px, labelTxt, null, null, el);
+          }
+        }
+      }
+    } catch (e) {}
+
+    return items;
+  }
+
+  function hookNativeBreachPassPaneView(pv, role) {
+    if (!pv || typeof pv !== 'object' || typeof pv.renderer !== 'function') return false;
+    const prevRole = pv.__cortexBpRole;
+    pv.__cortexBpRole = role;
+    if (pv.__cortexBpLineWrapped) {
+      return prevRole !== role;
+    }
+    const origRenderer = pv.renderer.bind(pv);
+    pv.__cortexBpOrigRenderer = origRenderer;
+    pv.__cortexBpLineWrapped = true;
+    pv.renderer = function (...args) {
+      try {
+        if (breachPassSuppressionActive && pv.__cortexBpRole) {
+          return EMPTY_NATIVE_LINE_RENDERER;
+        }
+      } catch (e) {}
+      return origRenderer(...args);
+    };
+    return true;
+  }
+
+  function syncNativeBreachPassLineSuppression(model, nativeBpItems, suppressEnabled, ownerDoc = null) {
+    breachPassSuppressionActive = Boolean(suppressEnabled);
+    let hookedNew = false;
+    const panes = (model && typeof model.panes === 'function') ? (model.panes() || []) : [];
+    let hasMfpDomSuppressed = false;
+
+    if (suppressEnabled && Array.isArray(nativeBpItems)) {
+      for (const item of nativeBpItems) {
+        if (!item) continue;
+        if (item.domEl) hasMfpDomSuppressed = true;
+        if (!item.src) continue;
+        const views = collectSourcePaneViews(item.src, panes);
+        for (const pv of views) {
+          if (hookNativeBreachPassPaneView(pv, item.kind)) {
+            hookedNew = true;
+          }
+        }
+      }
+    }
+
+    try {
+      const docs = [];
+      if (ownerDoc) docs.push(ownerDoc);
+      if (typeof document !== 'undefined' && document && !docs.includes(document)) docs.push(document);
+      for (const d of docs) {
+        if (d && d.documentElement) {
+          d.documentElement.classList.toggle('vest-cz-suppress-mfp-bp', Boolean(suppressEnabled && hasMfpDomSuppressed));
+        }
+      }
+    } catch (e) {}
+
+    const sig = `${Boolean(suppressEnabled)}|${Array.isArray(nativeBpItems) ? nativeBpItems.length : 0}|${hasMfpDomSuppressed}`;
+    if (hookedNew || sig !== lastNativeBreachPassSuppressionSig) {
+      lastNativeBreachPassSuppressionSig = sig;
+      if (model) {
+        try {
+          if (typeof model.updateAllViews === 'function') model.updateAllViews();
+          if (typeof model.lightUpdate === 'function') model.lightUpdate();
+        } catch (e) {}
+      }
+    }
+  }
+
+  function collectActiveBreachPassFlags({ model, symbolKey, pos, livePrice, hnCfg, bpCfg, failLinesEnabled, ownerDoc, priceToY, yToPrice, paneRect } = {}) {
+    const flags = [];
+    const refPx = (Number.isFinite(Number(livePrice)) && Number(livePrice) > 0)
+      ? Number(livePrice)
+      : (pos && Number.isFinite(Number(pos.entryPrice)) && Number(pos.entryPrice) > 0 ? Number(pos.entryPrice) : null);
+    const plausible = (px) => {
+      const n = Number(px);
+      if (!Number.isFinite(n) || n <= 0) return false;
+      if (!refPx) return true;
+      const r = n / refPx;
+      return r >= 0.1 && r <= 10;
+    };
+    const hasSimilar = (kind, price) => flags.some(f =>
+      f && f.kind === kind && Number.isFinite(f.price) && f.price > 0 &&
+      Math.abs(f.price - price) / Math.max(f.price, price) < 0.004
+    );
+    const computeFillDir = (price, explicitDir = null) => {
+      if (explicitDir === 'up' || explicitDir === 'down') return explicitDir;
+      if (refPx) return price >= refPx ? 'up' : 'down';
+      return 'down';
+    };
+
+    // 1. Native exchange Breach / Fail / Liq / Pass / Passing Target lines on TradingView (ALL prop firms!)
+    const nativeBpItems = model
+      ? extractNativePropFirmBreachPassLines(model, refPx, ownerDoc, priceToY, yToPrice, paneRect)
+      : [];
+    nativeBpItems.forEach((item, idx) => {
+      if (!plausible(item.price) || hasSimilar(item.kind, item.price)) return;
+      flags.push({
+        id: `native-${item.kind}-${idx}`,
+        kind: item.kind,
+        label: item.label,
+        price: item.price,
+        decimals: null,
+        fillDir: computeFillDir(item.price),
+        showZone: true,
+        showLabel: true,
+        showPrice: true,
+        align: 'right',
+        isComputed: false,
+        source: 'native'
+      });
+    });
+
+    // 2. Vest Markets Fail Price lines (upgraded in-place with clickable Add Stop Loss preserved!)
+    if (failLinesEnabled && liveFailPrices) {
+      const safeFailShort = plausible(liveFailPrices.short) ? Number(liveFailPrices.short) : null;
+      const safeFailLong = plausible(liveFailPrices.long) ? Number(liveFailPrices.long) : null;
+      if (safeFailShort !== null && !hasSimilar('breach', safeFailShort)) {
+        flags.push({
+          id: 'vest-fail-short',
+          kind: 'breach',
+          label: 'Short Fail Price',
+          price: safeFailShort,
+          decimals: null,
+          fillDir: computeFillDir(safeFailShort, 'up'),
+          showZone: true,
+          showLabel: true,
+          showPrice: true,
+          align: 'right',
+          failButtonSide: 'short',
+          isComputed: false,
+          source: 'vest-fail'
+        });
+      }
+      if (safeFailLong !== null && !hasSimilar('breach', safeFailLong)) {
+        flags.push({
+          id: 'vest-fail-long',
+          kind: 'breach',
+          label: 'Long Fail Price',
+          price: safeFailLong,
+          decimals: null,
+          fillDir: computeFillDir(safeFailLong, 'down'),
+          showZone: true,
+          showLabel: true,
+          showPrice: true,
+          align: 'right',
+          failButtonSide: 'long',
+          isComputed: false,
+          source: 'vest-fail'
+        });
+      }
+    }
+
+    // 3. Hypernova Order Ticket Pre-Trade Breach Price & In-Trade Add-On Breach Trade lines
+    if (hnCfg && hnCfg.enabled) {
+      if (hnCfg.breachPriceLineEnabled) {
+        const breachData = resolveActiveHypernovaBreachPrice(symbolKey, pos);
+        if (breachData && plausible(breachData.price) && !hasSimilar('breach', breachData.price)) {
+          flags.push({
+            id: 'hn-pretrade-breach',
+            kind: 'breach',
+            label: (hnCfg.breachPriceText || '').trim() || 'Account Breach',
+            price: Number(breachData.price),
+            decimals: Number.isInteger(breachData.decimals) ? breachData.decimals : null,
+            fillDir: computeFillDir(Number(breachData.price)),
+            showZone: true,
+            showLabel: hnCfg.breachPriceShowLabel !== false,
+            showPrice: hnCfg.breachPriceShowPrice !== false,
+            align: hnCfg.breachPriceLabelAlign || 'right',
+            isComputed: false,
+            source: 'hn-ticket'
+          });
+        }
+      }
+      if (hnCfg.breachTradeLineEnabled) {
+        const breachTradeData = resolveActiveHypernovaBreachTradePrice(symbolKey, pos);
+        if (breachTradeData && plausible(breachTradeData.price)) {
+          flags.push({
+            id: 'hn-breach-trade',
+            kind: 'breach-trade',
+            label: (hnCfg.breachTradeText || '').trim() || 'Breach Trade',
+            price: Number(breachTradeData.price),
+            decimals: Number.isInteger(breachTradeData.decimals) ? breachTradeData.decimals : null,
+            fillDir: computeFillDir(Number(breachTradeData.price)),
+            showZone: false,
+            showLabel: hnCfg.breachTradeShowLabel !== false,
+            showPrice: hnCfg.breachTradeShowPrice !== false,
+            align: hnCfg.breachTradeLabelAlign || 'right',
+            isComputed: false,
+            source: 'hn-ticket-add'
+          });
+        }
+      }
+    }
+
+    // 4. Live Computed Account Breach & Passing Target during an open trade (when prop firm has no native chart lines!)
+    if (bpCfg && bpCfg.showComputedLevels !== false && pos && refPx) {
+      const side = pos.side === 'short' ? 'short' : 'long';
+      const qty = (Number.isFinite(Number(pos.sizeQty)) && Number(pos.sizeQty) > 0)
+        ? Number(pos.sizeQty)
+        : ((Number.isFinite(Number(pos.notionalUsd)) && Number(pos.notionalUsd) > 0 && Number.isFinite(Number(pos.entryPrice)) && Number(pos.entryPrice) > 0)
+            ? Number(pos.notionalUsd) / Number(pos.entryPrice)
+            : null);
+      const metrics = livePropFirmAccountMetrics && typeof livePropFirmAccountMetrics === 'object' ? livePropFirmAccountMetrics : null;
+
+      // 4a. Account Breach from exact Positions table breachPrice OR live dailyBuffer / maxDrawdownBuffer
+      let computedBreachPx = null;
+      if (Number.isFinite(Number(pos.breachPrice)) && Number(pos.breachPrice) > 0 && plausible(pos.breachPrice)) {
+        computedBreachPx = Number(pos.breachPrice);
+      } else if (qty && metrics && Number.isFinite(Number(metrics.effectiveBreachBuffer)) && Number(metrics.effectiveBreachBuffer) > 0.01) {
+        const dist = Number(metrics.effectiveBreachBuffer) / qty;
+        const cand = side === 'short' ? (refPx + dist) : (refPx - dist);
+        if (cand > 0 && plausible(cand)) computedBreachPx = cand;
+      }
+      if (computedBreachPx !== null && !hasSimilar('breach', computedBreachPx)) {
+        flags.push({
+          id: 'computed-breach',
+          kind: 'breach',
+          label: 'Account Breach',
+          price: computedBreachPx,
+          decimals: Number.isInteger(pos.priceDecimals) ? pos.priceDecimals : null,
+          fillDir: side === 'short' ? 'up' : 'down',
+          showZone: true,
+          showLabel: true,
+          showPrice: true,
+          align: 'right',
+          isComputed: true,
+          source: 'computed'
+        });
+      }
+
+      // 4b. Passing Target from live profitTargetRemaining (evaluation / assessment accounts)
+      if (qty && metrics && Number.isFinite(Number(metrics.profitTargetRemaining)) && Number(metrics.profitTargetRemaining) > 0.01) {
+        const passDist = Number(metrics.profitTargetRemaining) / qty;
+        const passPx = side === 'short' ? (refPx - passDist) : (refPx + passDist);
+        if (passPx > 0 && plausible(passPx) && !hasSimilar('pass', passPx)) {
+          flags.push({
+            id: 'computed-pass',
+            kind: 'pass',
+            label: 'Passing Target',
+            price: passPx,
+            decimals: Number.isInteger(pos.priceDecimals) ? pos.priceDecimals : null,
+            fillDir: side === 'short' ? 'down' : 'up',
+            showZone: true,
+            showLabel: true,
+            showPrice: true,
+            align: 'right',
+            isComputed: true,
+            source: 'computed'
+          });
+        }
+      }
+    }
+
+    return { flags, nativeBpItems };
+  }
+
+  function removeAnimatedBreachPassZones() {
+    try {
+      if (breachPassZoneLayerEl && breachPassZoneLayerEl.isConnected) {
+        breachPassZoneLayerEl.remove();
+      }
+    } catch (e) {}
+    try {
+      if (breachPassPillLayerEl && breachPassPillLayerEl.isConnected) {
+        breachPassPillLayerEl.remove();
+      }
+    } catch (e) {}
+    breachPassZoneLayerEl = null;
+    breachPassPillLayerEl = null;
+    breachPassZoneSlotNodes.clear();
+    breachPassPillSlotNodes.clear();
+  }
+
+  function formatBreachPassPriceString(price, decimalsHint = null) {
+    const n = Number(price);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (Number.isInteger(decimalsHint) && decimalsHint >= 0 && decimalsHint <= 8) {
+      return `$${n.toFixed(decimalsHint)}`;
+    }
+    if (typeof formatHypernovaDisplayPrice === 'function') {
+      return `$${formatHypernovaDisplayPrice(n)}`;
+    }
+    return `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
+  }
+
+  function renderAnimatedBreachPassZones({ targetCanvas, flags, bpCfg, priceToY, cssWidth, cssHeight, livePrice, priceScaleBadges = null, occupiedPillRects = [] } = {}) {
+    if (!targetCanvas || !targetCanvas.parentElement || !Array.isArray(flags) || flags.length === 0 || !bpCfg || !bpCfg.enabled) {
+      removeAnimatedBreachPassZones();
+      return [];
+    }
+
+    const parent = targetCanvas.parentElement;
+    const ownerDoc = targetCanvas.ownerDocument || document;
+    ensureHypernovaVisualStyles(ownerDoc);
+
+    try {
+      const cs = ownerDoc.defaultView ? ownerDoc.defaultView.getComputedStyle(parent) : null;
+      if (cs && cs.position === 'static') {
+        parent.style.position = 'relative';
+      }
+    } catch (e) {}
+
+    if (!breachPassZoneLayerEl || !breachPassZoneLayerEl.isConnected || breachPassZoneLayerEl.parentElement !== parent) {
+      removeAnimatedBreachPassZones();
+      breachPassZoneLayerEl = ownerDoc.createElement('div');
+      breachPassZoneLayerEl.id = 'vest-cortex-breach-pass-layer';
+      parent.appendChild(breachPassZoneLayerEl);
+
+      breachPassPillLayerEl = ownerDoc.createElement('div');
+      breachPassPillLayerEl.id = 'vest-cortex-breach-pass-pills';
+      parent.appendChild(breachPassPillLayerEl);
+    }
+
+    const noMotion = bpCfg.animateMotion === false;
+    breachPassZoneLayerEl.classList.toggle('vest-cz-no-motion', noMotion);
+    breachPassPillLayerEl.classList.toggle('vest-cz-no-motion', noMotion);
+
+    const isCompact = cssWidth <= 560;
+    const pillH = isCompact ? 22 : 26;
+    const activeIds = new Set();
+    const placedPillRects = Array.isArray(occupiedPillRects) ? occupiedPillRects.slice() : [];
+    const newPillRects = [];
+    const seenFailButtons = new Set();
+
+    for (const flag of flags) {
+      if (!flag || !Number.isFinite(flag.price) || flag.price <= 0) continue;
+      const rawY = typeof priceToY === 'function' ? priceToY(flag.price) : null;
+      if (rawY === null || !Number.isFinite(rawY)) continue;
+
+      const isAbove = rawY < -4;
+      const isBelow = rawY > cssHeight + 4;
+      const isOffscreen = isAbove || isBelow;
+      const pctDiff = (Number.isFinite(Number(livePrice)) && Number(livePrice) > 0)
+        ? ((flag.price - Number(livePrice)) / Number(livePrice)) * 100
+        : null;
+
+      // Avoid cluttering the chart edge with computed targets that are wildly far off-screen (> 18% away)
+      if (isOffscreen && flag.isComputed && (pctDiff === null || Math.abs(pctDiff) > 18)) {
+        continue;
+      }
+
+      activeIds.add(flag.id);
+      const kindCls = flag.kind === 'pass' ? 'is-pass' : (flag.kind === 'breach-trade' ? 'is-breach-trade' : 'is-breach');
+      const dirCls = flag.fillDir === 'up' ? 'is-up' : 'is-down';
+      const clampedY = Math.max(2, Math.min(cssHeight - 2, rawY));
+
+      // 1. Zone fill + SVG Marching Ants glow line (only when line is on-screen, or zone covers viewport!)
+      let zoneEntry = breachPassZoneSlotNodes.get(flag.id);
+      if (!zoneEntry) {
+        const zoneEl = ownerDoc.createElement('div');
+        zoneEl.className = 'vest-cz-zone';
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svgEl = ownerDoc.createElementNS(svgNS, 'svg');
+        svgEl.setAttribute('class', 'vest-cz-line-svg');
+        svgEl.setAttribute('preserveAspectRatio', 'none');
+        const auraLine = ownerDoc.createElementNS(svgNS, 'line');
+        auraLine.setAttribute('class', 'vest-cz-line-aura');
+        auraLine.setAttribute('x1', '0');
+        auraLine.setAttribute('y1', '8');
+        auraLine.setAttribute('x2', '100%');
+        auraLine.setAttribute('y2', '8');
+        const dashLine = ownerDoc.createElementNS(svgNS, 'line');
+        dashLine.setAttribute('class', 'vest-cz-line-dash');
+        dashLine.setAttribute('x1', '0');
+        dashLine.setAttribute('y1', '8');
+        dashLine.setAttribute('x2', '100%');
+        dashLine.setAttribute('y2', '8');
+        svgEl.appendChild(auraLine);
+        svgEl.appendChild(dashLine);
+        breachPassZoneLayerEl.appendChild(zoneEl);
+        breachPassZoneLayerEl.appendChild(svgEl);
+        zoneEntry = { zoneEl, svgEl };
+        breachPassZoneSlotNodes.set(flag.id, zoneEntry);
+      }
+
+      const wantZone = Boolean(bpCfg.showZoneFill !== false && flag.showZone !== false && flag.kind !== 'breach-trade');
+      const zoneCls = `vest-cz-zone ${kindCls} ${dirCls}`;
+      if (zoneEntry.zoneEl.className !== zoneCls) zoneEntry.zoneEl.className = zoneCls;
+
+      if (wantZone && !isOffscreen) {
+        const zoneTop = flag.fillDir === 'up' ? 0 : Math.round(clampedY);
+        const zoneHeight = flag.fillDir === 'up' ? Math.max(0, Math.round(clampedY)) : Math.max(0, Math.round(cssHeight - clampedY));
+        if (zoneHeight > 2) {
+          zoneEntry.zoneEl.style.display = 'block';
+          zoneEntry.zoneEl.style.top = `${zoneTop}px`;
+          zoneEntry.zoneEl.style.height = `${zoneHeight}px`;
+        } else {
+          zoneEntry.zoneEl.style.display = 'none';
+        }
+      } else {
+        zoneEntry.zoneEl.style.display = 'none';
+      }
+
+      const svgCls = `vest-cz-line-svg ${kindCls}`;
+      if (zoneEntry.svgEl.getAttribute('class') !== svgCls) zoneEntry.svgEl.setAttribute('class', svgCls);
+      if (!isOffscreen) {
+        zoneEntry.svgEl.style.display = 'block';
+        zoneEntry.svgEl.style.top = `${Math.round(clampedY - 8)}px`;
+      } else {
+        zoneEntry.svgEl.style.display = 'none';
+      }
+
+      // Push right-hand price scale axis badge (neon green for Pass, neon crimson for Breach)
+      if (!isOffscreen && Array.isArray(priceScaleBadges)) {
+        const badgeColor = flag.kind === 'pass' ? '#10b981' : (flag.kind === 'breach-trade' ? '#3b82f6' : '#f43f5e');
+        priceScaleBadges.push({
+          y: clampedY,
+          price: flag.price,
+          color: badgeColor,
+          label: flag.label
+        });
+      }
+
+      // 2. Glass Shimmer / Breathing Neon Glow / Radar Beacon Pill
+      if (flag.showLabel === false && flag.showPrice === false) {
+        const existingPill = breachPassPillSlotNodes.get(flag.id);
+        if (existingPill && existingPill.pillEl) existingPill.pillEl.style.display = 'none';
+        continue;
+      }
+
+      let pillEntry = breachPassPillSlotNodes.get(flag.id);
+      if (!pillEntry) {
+        const pillEl = ownerDoc.createElement('div');
+        pillEl.className = `vest-cz-pill ${kindCls}${isCompact ? ' is-compact' : ''}`;
+        pillEl.innerHTML =
+          '<span class="vest-cz-pill-sheen-clip"><span class="vest-cz-pill-sheen"></span></span>' +
+          '<span class="vest-cz-beacon"></span>' +
+          `<span class="vest-cz-icon">${flag.kind === 'pass' ? BREACH_PASS_TROPHY_SVG : BREACH_PASS_SHIELD_SVG}</span>` +
+          '<span class="vest-cz-off-arrow" style="display:none;"></span>' +
+          '<span class="vest-cz-label"></span>' +
+          '<span class="vest-cz-sep"></span>' +
+          '<span class="vest-cz-price"></span>' +
+          '<span class="vest-cz-pct" style="display:none;"></span>';
+        breachPassPillLayerEl.appendChild(pillEl);
+        pillEntry = {
+          pillEl,
+          kind: flag.kind,
+          iconEl: pillEl.querySelector('.vest-cz-icon'),
+          arrowEl: pillEl.querySelector('.vest-cz-off-arrow'),
+          labelEl: pillEl.querySelector('.vest-cz-label'),
+          sepEl: pillEl.querySelector('.vest-cz-sep'),
+          priceEl: pillEl.querySelector('.vest-cz-price'),
+          pctEl: pillEl.querySelector('.vest-cz-pct')
+        };
+        breachPassPillSlotNodes.set(flag.id, pillEntry);
+      }
+
+      const nextPillCls = `vest-cz-pill ${kindCls}${isCompact ? ' is-compact' : ''}`;
+      if (pillEntry.pillEl.className !== nextPillCls) pillEntry.pillEl.className = nextPillCls;
+      if (pillEntry.kind !== flag.kind) {
+        pillEntry.kind = flag.kind;
+        if (pillEntry.iconEl) pillEntry.iconEl.innerHTML = flag.kind === 'pass' ? BREACH_PASS_TROPHY_SVG : BREACH_PASS_SHIELD_SVG;
+      }
+
+      if (pillEntry.arrowEl) {
+        if (isOffscreen) {
+          pillEntry.arrowEl.textContent = isAbove ? '▲' : '▼';
+          pillEntry.arrowEl.style.display = 'inline';
+        } else {
+          pillEntry.arrowEl.style.display = 'none';
+        }
+      }
+
+      const showLbl = flag.showLabel !== false && Boolean(flag.label);
+      const showPx = flag.showPrice !== false;
+      const priceText = formatBreachPassPriceString(flag.price, flag.decimals);
+      if (pillEntry.labelEl) {
+        pillEntry.labelEl.style.display = showLbl ? 'inline' : 'none';
+        if (showLbl && pillEntry.labelEl.textContent !== flag.label) {
+          pillEntry.labelEl.textContent = flag.label;
+        }
+      }
+      if (pillEntry.sepEl) {
+        pillEntry.sepEl.style.display = (showLbl && showPx && priceText) ? 'inline-block' : 'none';
+      }
+      if (pillEntry.priceEl) {
+        pillEntry.priceEl.style.display = (showPx && priceText) ? 'inline' : 'none';
+        if (showPx && priceText && pillEntry.priceEl.textContent !== priceText) {
+          pillEntry.priceEl.textContent = priceText;
+        }
+      }
+      if (pillEntry.pctEl) {
+        if (pctDiff !== null && Number.isFinite(pctDiff) && Math.abs(pctDiff) < 999) {
+          const sign = pctDiff >= 0 ? '+' : '';
+          const pctStr = `${sign}${pctDiff.toFixed(2)}%`;
+          pillEntry.pctEl.style.display = 'inline';
+          if (pillEntry.pctEl.textContent !== pctStr) pillEntry.pctEl.textContent = pctStr;
+        } else {
+          pillEntry.pctEl.style.display = 'none';
+        }
+      }
+
+      pillEntry.pillEl.style.display = 'inline-flex';
+      const measuredW = pillEntry.pillEl.offsetWidth || (isCompact ? 170 : 220);
+      const edgeMargin = isCompact ? 6 : 10;
+      let pillX = cssWidth - measuredW - edgeMargin;
+      if (flag.align === 'left') pillX = edgeMargin;
+      else if (flag.align === 'center') pillX = Math.round((cssWidth - measuredW) / 2);
+      if (flag.failButtonSide) {
+        pillX = Math.max(104, pillX);
+      }
+      pillX = Math.max(4, Math.min(cssWidth - measuredW - 4, pillX));
+
+      let pillY;
+      if (isAbove) pillY = 8;
+      else if (isBelow) pillY = Math.max(4, cssHeight - pillH - 8);
+      else pillY = Math.max(4, Math.min(cssHeight - pillH - 4, Math.round(rawY - pillH / 2)));
+
+      // Smart vertical anti-overlap nudge against existing pills (Current Price, sibling Breach/Pass pills)
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const blocker = placedPillRects.find(r =>
+          pillX < (r.x + r.w + 4) && (pillX + measuredW + 4) > r.x &&
+          pillY < (r.y + r.h + 4) && (pillY + pillH + 4) > r.y
+        );
+        if (!blocker) break;
+        const preferBelow = rawY >= (blocker.y + blocker.h / 2);
+        const candA = preferBelow ? blocker.y + blocker.h + 4 : blocker.y - pillH - 4;
+        const candB = preferBelow ? blocker.y - pillH - 4 : blocker.y + blocker.h + 4;
+        if (candA >= 4 && candA + pillH <= cssHeight - 4) pillY = candA;
+        else pillY = Math.max(4, Math.min(cssHeight - pillH - 4, candB));
+      }
+
+      pillEntry.pillEl.style.left = `${Math.round(pillX)}px`;
+      pillEntry.pillEl.style.top = `${Math.round(pillY)}px`;
+
+      const rectObj = { x: Math.round(pillX), y: Math.round(pillY), w: measuredW, h: pillH };
+      placedPillRects.push(rectObj);
+      newPillRects.push(rectObj);
+
+      // Keep Vest Markets clickable "Add Stop Loss" button docked neatly beside each Fail Price glass pill!
+      if (flag.failButtonSide && typeof positionFailPriceLineButton === 'function') {
+        seenFailButtons.add(flag.failButtonSide);
+        const btnW = isCompact ? 78 : 90;
+        const btnH = isCompact ? 20 : 24;
+        const btnX = Math.max(4, Math.round(pillX - btnW - 6));
+        const btnY = Math.round(pillY + (pillH - btnH) / 2);
+        positionFailPriceLineButton(flag.failButtonSide, btnX, btnY, btnW, btnH, isCompact ? 10 : 11);
+      }
+    }
+
+    // Remove unused fail-price Stop Loss buttons when Vest failLinesEnabled is active through animated zones
+    if (flags.some(f => f && f.source === 'vest-fail') || (currentSettings && currentSettings.failLines && currentSettings.failLines.enabled)) {
+      if (!seenFailButtons.has('long') && typeof removeFailPriceLineButton === 'function') removeFailPriceLineButton('long');
+      if (!seenFailButtons.has('short') && typeof removeFailPriceLineButton === 'function') removeFailPriceLineButton('short');
+    }
+
+    // Prune stale slot DOM nodes cleanly
+    for (const [id, entry] of Array.from(breachPassZoneSlotNodes.entries())) {
+      if (!activeIds.has(id)) {
+        try { entry.zoneEl.remove(); } catch (e) {}
+        try { entry.svgEl.remove(); } catch (e) {}
+        breachPassZoneSlotNodes.delete(id);
+      }
+    }
+    for (const [id, entry] of Array.from(breachPassPillSlotNodes.entries())) {
+      if (!activeIds.has(id)) {
+        try { entry.pillEl.remove(); } catch (e) {}
+        breachPassPillSlotNodes.delete(id);
+      }
+    }
+
+    return newPillRects;
+  }
+  // === END CORTEX ANIMATED BREACH & PASS ZONES ENGINE ===
+
   function renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, model, mainSeries, priceToY, yToPrice, cssWidth, cssHeight) {
     const earlyOwnerDoc = (ictSessionsCanvas && ictSessionsCanvas.ownerDocument) || (targetCanvas && targetCanvas.ownerDocument) || document;
     if (!isHypernovaMainWorldHost()) {
@@ -15835,6 +16931,7 @@
 
     // Resolve Active Position early so Breach Price can track pre-trade state AND we can suppress duplicate native TP/SL/Position boxes
     const pos = resolveActiveHypernovaPosition(symbolKey, model, latestChartMarketPrice, ownerDoc, priceToY, yToPrice, latestHypernovaPaneRect);
+    latestResolvedActiveChartPos = pos || null;
     const resolvedTpForSuppress = (activeHypernovaDrag && activeHypernovaDrag.kind === 'tp')
       ? activeHypernovaDrag.previewPrice
       : (pos && pos.tpPrice);
@@ -15875,8 +16972,9 @@
       hasSl: Number.isFinite(Number(resolvedSlForSuppress)) && Number(resolvedSlForSuppress) > 0
     });
 
-    // 1b. Hypernova Live "Breach Price" Red Line & Badge Box (moves dynamically with Order Ticket & Open Position)
-    const breachData = hnCfg.breachPriceLineEnabled ? resolveActiveHypernovaBreachPrice(symbolKey, pos) : null;
+    // 1b. Hypernova Live "Breach Price" Red Line & Badge Box (fallback when Animated Breach & Pass Zones is disabled)
+    const bpZonesActiveNow = getBreachPassZonesConfig().enabled;
+    const breachData = (!bpZonesActiveNow && hnCfg.breachPriceLineEnabled) ? resolveActiveHypernovaBreachPrice(symbolKey, pos) : null;
     if (breachData && Number.isFinite(breachData.price) && breachData.price > 0) {
       const breachY = priceToY(breachData.price);
       if (breachY !== null && Number.isFinite(breachY)) {
@@ -15988,9 +17086,8 @@
       }
     }
 
-    // 1c. Hypernova Live In-Trade "Breach Trade" Blue Dashed Line & Dashed-Outline Badge Box
-    // Shows projected new Breach Price while in an open position whenever sizing an add-on order in the Order Ticket!
-    const breachTradeData = hnCfg.breachTradeLineEnabled ? resolveActiveHypernovaBreachTradePrice(symbolKey, pos) : null;
+    // 1c. Hypernova Live In-Trade "Breach Trade" Blue Dashed Line & Dashed-Outline Badge Box (fallback when Animated Breach & Pass Zones is disabled)
+    const breachTradeData = (!bpZonesActiveNow && hnCfg.breachTradeLineEnabled) ? resolveActiveHypernovaBreachTradePrice(symbolKey, pos) : null;
     if (breachTradeData && Number.isFinite(breachTradeData.price) && breachTradeData.price > 0) {
       const btY = priceToY(breachTradeData.price);
       if (btY !== null && Number.isFinite(btY)) {
@@ -24431,6 +25528,8 @@
       isAutoTrailSupportedMainWorldHost() &&
       (!currentSettings || !currentSettings.floorGuard || currentSettings.floorGuard.enabled !== false)
     );
+    const breachPassZonesCfg = getBreachPassZonesConfig();
+    const breachPassZonesEnabled = Boolean(breachPassZonesCfg.enabled);
     if (!failLinesEnabled) removeFailPriceLineButtons();
     if (!cortexIndicatorEnabled) syncCortexManualBuyButton(false, '', null);
     if (!spikeGuardEnabled) {
@@ -24475,12 +25574,13 @@
       clearIctPriceScaleBadges();
       removeFailPriceLineButtons();
       removeHypernovaOverlayWidgets();
+      removeAnimatedBreachPassZones();
       removeSpikeGuardPill();
       postSpikeGuardStatusToTop({ active: false });
       syncCortexManualBuyButton(false, '', null);
     };
 
-    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled && !tradeTimerEnabled) {
+    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled && !tradeTimerEnabled && !breachPassZonesEnabled) {
       clearAllChartOverlays();
       return;
     }
@@ -24516,7 +25616,9 @@
         previousChartNormalizedSymbol = lastRenderedChartNormalizedSymbol;
         lastChartSymbolSwitchAt = Date.now();
         activeHypernovaDrag = null;
+        latestResolvedActiveChartPos = null;
         removeHypernovaOverlayWidgets();
+        removeAnimatedBreachPassZones();
         removeHypernovaPriceAlertWidgets();
         removeSpikeGuardPill();
         removeStandaloneAutoTrailPill();
@@ -24787,10 +25889,11 @@
     const hasCanvasFvgs = autoFvgEnabled && !fvgConfig.syncNativeDrawings && cachedComputedAutoFvgs.length > 0;
     const hasCanvasOrderBlocks = orderBlocksEnabled && (cachedComputedOrderBlocks.length > 0 || cachedComputedMtfOrderBlocks.length > 0);
     const hasCanvasMarketStructure = marketStructureEnabled && cachedComputedMarketStructure.length > 0;
-    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !tradeTimerEnabled) {
+    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !tradeTimerEnabled && !breachPassZonesEnabled) {
       lastRenderedCandleOhlcHitBoxes = [];
       clearIctPriceScaleBadges();
       removeHypernovaOverlayWidgets();
+      removeAnimatedBreachPassZones();
       ctx.restore();
       return;
     }
@@ -25743,8 +26846,10 @@
       };
       const safeFailLong = isChartPositionPricePlausible(liveFailPrices.long, latestChartMarketPrice, 0.1, 10) ? liveFailPrices.long : null;
       const safeFailShort = isChartPositionPricePlausible(liveFailPrices.short, latestChartMarketPrice, 0.1, 10) ? liveFailPrices.short : null;
-      drawFailLine(safeFailLong, 'Long', '#10d69a', 'long');
-      drawFailLine(safeFailShort, 'Short', '#f2365b', 'short');
+      if (!breachPassZonesEnabled) {
+        drawFailLine(safeFailLong, 'Long', '#10d69a', 'long');
+        drawFailLine(safeFailShort, 'Short', '#f2365b', 'short');
+      }
 
       if (liveEstimatedStopLoss.side && Number.isFinite(latestChartMarketPrice)) {
         const failPrice = liveEstimatedStopLoss.side === 'long' ? safeFailLong : safeFailShort;
@@ -25868,7 +26973,7 @@
       removeHypernovaOverlayWidgets('entry');
       removeHypernovaOverlayWidgets('tp');
       removeHypernovaOverlayWidgets('sl');
-      if (autoTrailEnabled || spikeGuardEnabled || isVestActiveTpSlHost || tradeTimerEnabled) {
+      if (autoTrailEnabled || spikeGuardEnabled || isVestActiveTpSlHost || tradeTimerEnabled || breachPassZonesEnabled) {
         try {
           const ownerDoc = targetCanvas.ownerDocument || document;
           const paneRect = typeof targetCanvas.getBoundingClientRect === 'function'
@@ -25889,6 +26994,7 @@
               }
             }
           }
+          latestResolvedActiveChartPos = bgPos || null;
           if (typeof recordNativePositionForTradeTimer === 'function') {
             recordNativePositionForTradeTimer(bgPos, symbolKey);
           }
@@ -25967,6 +27073,45 @@
       latestHypernovaVisualPillRects = [];
     }
 
+    // Unified Animated Breach & Pass Zones across ALL prop firms (Vest Markets, Hypernova, My Funded Perps, Kalshi Pro)
+    let animatedBreachPassPillRects = [];
+    try {
+      const bpOwnerDoc = targetCanvas.ownerDocument || document;
+      const bpPaneRect = typeof targetCanvas.getBoundingClientRect === 'function'
+        ? targetCanvas.getBoundingClientRect()
+        : { left: 0, top: 0, width: cssWidth, height: cssHeight };
+      if (breachPassZonesEnabled) {
+        const bpCollected = collectActiveBreachPassFlags({
+          model: extracted.model,
+          symbolKey,
+          pos: latestResolvedActiveChartPos,
+          livePrice: latestChartMarketPrice,
+          hnCfg: hypernovaVisualsEnabled ? getHypernovaVisualsConfig() : null,
+          bpCfg: breachPassZonesCfg,
+          failLinesEnabled,
+          ownerDoc: bpOwnerDoc,
+          priceToY,
+          yToPrice: hypernovaYToPrice,
+          paneRect: bpPaneRect
+        });
+        syncNativeBreachPassLineSuppression(extracted.model, bpCollected.nativeBpItems, bpCollected.nativeBpItems.length > 0, bpOwnerDoc);
+        animatedBreachPassPillRects = renderAnimatedBreachPassZones({
+          targetCanvas,
+          flags: bpCollected.flags,
+          bpCfg: breachPassZonesCfg,
+          priceToY,
+          cssWidth,
+          cssHeight,
+          livePrice: latestChartMarketPrice,
+          priceScaleBadges,
+          occupiedPillRects: hypernovaVisualsEnabled ? latestHypernovaVisualPillRects : vestActiveTpSlPillRects
+        });
+      } else {
+        syncNativeBreachPassLineSuppression(extracted.model, [], false, bpOwnerDoc);
+        removeAnimatedBreachPassZones();
+      }
+    } catch (e) {}
+
     if (orderTicketTpSlPreviewActive) {
       try {
         renderOrderTicketTpSlPreviewLines(
@@ -25975,7 +27120,7 @@
           priceToY,
           cssWidth,
           cssHeight,
-          hypernovaVisualsEnabled ? latestHypernovaVisualPillRects : vestActiveTpSlPillRects,
+          [...(hypernovaVisualsEnabled ? latestHypernovaVisualPillRects : vestActiveTpSlPillRects), ...animatedBreachPassPillRects],
           mainSeries
         );
       } catch (e) {}
@@ -25985,8 +27130,8 @@
 
     lastIctRenderDurationMs = Math.round((performance.now() - renderStartTime) * 10) / 10;
 
-    // Render the price tags on the right-hand price scale axis!
-    if (sessionsEnabled && showPermDotted && priceScaleBadges.length > 0) {
+    // Render the price tags on the right-hand price scale axis (ICT Sessions + Animated Breach & Pass Zones)!
+    if (priceScaleBadges.length > 0) {
       renderIctPriceScaleBadges(targetCanvas, priceScaleBadges, cssHeight);
     } else {
       clearIctPriceScaleBadges();
@@ -28225,6 +29370,7 @@
           }
           clearIctPriceScaleBadges();
           removeHypernovaOverlayWidgets();
+          removeAnimatedBreachPassZones();
         } else {
           scheduleIctSessionsRender(false);
         }

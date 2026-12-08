@@ -2447,6 +2447,23 @@
     };
   }
 
+  const DEFAULT_BREACH_PASS_ZONES = {
+    enabled: true,
+    showZoneFill: true,
+    animateMotion: true,
+    showComputedLevels: true
+  };
+
+  function normalizeBreachPassZonesConfig(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    return {
+      enabled: src.enabled !== false,
+      showZoneFill: src.showZoneFill !== false,
+      animateMotion: src.animateMotion !== false,
+      showComputedLevels: src.showComputedLevels !== false
+    };
+  }
+
   const DEFAULT_PINE_SCRIPTS = {
     enabled: true,
     subPaneHeightPx: 126,
@@ -2829,6 +2846,7 @@
     tradeTimer: JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER)),
     tradeTimerTally: JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER_TALLY)),
     orderTicketTpSlPreview: JSON.parse(JSON.stringify(DEFAULT_ORDER_TICKET_TPSL_PREVIEW)),
+    breachPassZones: JSON.parse(JSON.stringify(DEFAULT_BREACH_PASS_ZONES)),
     pineScripts: JSON.parse(JSON.stringify(DEFAULT_PINE_SCRIPTS)),
     chartPriceAlerts: [],
     debugMode: false,
@@ -6965,7 +6983,7 @@
       const idxValue = headers.findIndex(h => /\bvalue\b|\bnotional\b|\bposition\b/.test(h));
       const idxEntry = headers.findIndex(h => /entry|open price|avg/.test(h));
       const idxMark = headers.findIndex(h => /mark|mid|oracle|index|last|current/.test(h));
-      const idxBreach = headers.findIndex(h => /breach|liq\.?\s*price|liquidation/.test(h));
+      const idxBreach = headers.findIndex(h => /breach|fail\s*price|liq\.?\s*price|liquidation/.test(h));
       const idxPnl = headers.findIndex(h => (/pnl|u\.?pnl|profit|total\s*trade/.test(h)) && !/realized|\brpnl\b/.test(h));
       const idxTpSl = headers.findIndex(h => /tp\s*\/?\s*sl|take\s*profit|stop\s*loss/.test(h));
 
@@ -7488,6 +7506,97 @@
     return { firmId, accountId, accountLabel };
   }
 
+  function scrapeBreachPassAccountMetrics() {
+    try {
+      const activeFirm = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
+      const firmId = (typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : null) ||
+        (typeof getAutoTrailHostFirmId === 'function' ? getAutoTrailHostFirmId() : null) ||
+        (activeFirm && activeFirm.id) ||
+        '';
+      if (!firmId) return null;
+
+      const posFinite = (v) => {
+        const n = Number(v);
+        return (v !== null && v !== undefined && v !== '' && Number.isFinite(n) && n > 0) ? n : null;
+      };
+      const nonNegFinite = (v) => {
+        const n = Number(v);
+        return (v !== null && v !== undefined && v !== '' && Number.isFinite(n) && n >= 0) ? n : null;
+      };
+
+      if (firmId === 'hypernova' && typeof scrapeHypernovaPortfolioSummaryRaw === 'function' && typeof computeHypernovaAccountMetrics === 'function') {
+        const raw = scrapeHypernovaPortfolioSummaryRaw();
+        if (raw) {
+          const m = computeHypernovaAccountMetrics(raw);
+          const dailyBuf = nonNegFinite(m.dailyBuffer);
+          const maxDdBuf = (posFinite(m.accountValue) !== null && posFinite(m.meterBreach) !== null)
+            ? Math.max(0, m.accountValue - m.meterBreach)
+            : null;
+          const bufs = [dailyBuf, maxDdBuf].filter(v => v !== null && v > 0.01);
+          return {
+            firmId,
+            equity: posFinite(m.accountValue),
+            dailyBuffer: dailyBuf,
+            maxDrawdownBuffer: maxDdBuf,
+            effectiveBreachBuffer: bufs.length ? Math.min(...bufs) : null,
+            profitTargetRemaining: nonNegFinite(m.profitTargetRemaining),
+            profitTargetGoal: posFinite(m.profitTargetGoal)
+          };
+        }
+      }
+
+      if (firmId === 'myfundedperpetuals' && typeof scrapeMfpAccountSummaryRaw === 'function' && typeof computeMfpAccountMetrics === 'function') {
+        const raw = scrapeMfpAccountSummaryRaw();
+        if (raw) {
+          const m = computeMfpAccountMetrics(raw);
+          const dailyBuf = nonNegFinite(m.dailyBuffer);
+          return {
+            firmId,
+            equity: posFinite(m.equity),
+            dailyBuffer: dailyBuf,
+            maxDrawdownBuffer: null,
+            effectiveBreachBuffer: (dailyBuf !== null && dailyBuf > 0.01) ? dailyBuf : null,
+            profitTargetRemaining: nonNegFinite(m.profitTargetRemaining),
+            profitTargetGoal: posFinite(m.profitTargetGoal)
+          };
+        }
+      }
+
+      if ((firmId === 'vestmarkets' || firmId === 'vest') && typeof document !== 'undefined') {
+        let equity = null;
+        let maxRoom = null;
+        let profitTargetRemaining = null;
+        const healthCard = document.getElementById('account-health');
+        if (healthCard) {
+          const valNode = healthCard.querySelector ? healthCard.querySelector('[data-testid="account-value"]') : null;
+          const valTxt = valNode ? String(valNode.textContent || '') : String(healthCard.textContent || '');
+          const mEq = valTxt.match(/(?:Account\s*Value)?\s*\$?\s*([\d,]+(?:\.\d+)?)/i);
+          if (mEq && mEq[1]) equity = posFinite(mEq[1].replace(/,/g, ''));
+        }
+        const hdr = document.querySelector('header, nav');
+        if (hdr) {
+          const hTxt = String(hdr.textContent || '');
+          const mRoom = hTxt.match(/MAX\s*\$\s*([\d,]+(?:\.\d+)?)\s*room/i);
+          if (mRoom && mRoom[1]) maxRoom = nonNegFinite(mRoom[1].replace(/,/g, ''));
+          const mTarget = hTxt.match(/(?:PASS|TARGET)\s*(?:LEFT|REMAINING)?\s*[:\s]*\$\s*([\d,]+(?:\.\d+)?)/i);
+          if (mTarget && mTarget[1]) profitTargetRemaining = nonNegFinite(mTarget[1].replace(/,/g, ''));
+        }
+        if (equity !== null || maxRoom !== null || profitTargetRemaining !== null) {
+          return {
+            firmId: 'vestmarkets',
+            equity,
+            dailyBuffer: maxRoom,
+            maxDrawdownBuffer: null,
+            effectiveBreachBuffer: (maxRoom !== null && maxRoom > 0.01) ? maxRoom : null,
+            profitTargetRemaining,
+            profitTargetGoal: null
+          };
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
   function syncHypernovaPositionsToMainWorld(force = false) {
     if (!isTopWindow || !isAutoTrailSupportedHost()) return;
     if (typeof applyHypernovaWorkspacePanelsLayout === 'function') {
@@ -7517,7 +7626,8 @@
       syncTradeTimerPositions(positions, activeAccount, lastPositionsDomAuthoritative, accountChanged);
     }
     const orderTicketBreach = scrapeHypernovaOrderTicketBreachPrice();
-    const sig = JSON.stringify({ positions, orderTicketBreach, activeAccount, positionsAuthoritative: lastPositionsDomAuthoritative });
+    const accountMetrics = scrapeBreachPassAccountMetrics();
+    const sig = JSON.stringify({ positions, orderTicketBreach, accountMetrics, activeAccount, positionsAuthoritative: lastPositionsDomAuthoritative });
     // Periodically rebroadcast every 4th tick (~3.2s) so newly recreated TradingView iframes always stay in sync (including flat!)
     const periodicRefresh = (hypernovaSyncTickCount % 4 === 0);
     if (!force && !accountChanged && !periodicRefresh && sig === lastHypernovaPositionsSig) return;
@@ -7527,6 +7637,7 @@
       payload: {
         positions,
         orderTicketBreach,
+        accountMetrics,
         activeAccount,
         positionsAuthoritative: lastPositionsDomAuthoritative
       }
@@ -18854,6 +18965,7 @@
         floorGuard: settings.floorGuard,
         tradeTimer: settings.tradeTimer,
         orderTicketTpSlPreview: settings.orderTicketTpSlPreview,
+        breachPassZones: settings.breachPassZones,
         pineScripts: settings.pineScripts,
         diagnosticsBox: settings.diagnosticsBox,
         accountsRiskBox: settings.accountsRiskBox,
@@ -19183,6 +19295,54 @@
               slEnabled: true, slColor: '#ef4444', slLineStyle: 'dotted', slLineWidth: 1.5, slOpacity: 90,
               slText: 'Stop Loss', slFontSize: 11, slShowLabel: true, slShowPrice: true, slLabelAlign: 'right', slBoxDashedOutline: true
             };
+
+        const breachPassCfg = typeof normalizeBreachPassZonesConfig === 'function'
+          ? normalizeBreachPassZonesConfig(draftSettings && draftSettings.breachPassZones)
+          : { enabled: true, showZoneFill: true, animateMotion: true, showComputedLevels: true };
+
+        const breachPassZonesCardHtml = `
+          <div class="vest-pf-card is-cyan">
+            <div class="vest-pf-card-head">
+              <div class="vest-pf-card-head-left">
+                <span class="vest-pf-card-icon">🛡️</span>
+                <div>
+                  <div class="vest-pf-card-title">Animated Breach &amp; Pass Zones (All Prop Firms)</div>
+                  <div class="vest-pf-card-desc">Upgrades breach, fail-price, and passing-target flags across Vest Markets, Hypernova, My Funded Perps &amp; Kalshi Pro with GPU-accelerated marching-ants glow lines, drifting diagonal hatch zones, shimmer glass pills &amp; radar beacon dots (auto-pauses on OS reduced motion).</div>
+                </div>
+              </div>
+              <div class="vest-pf-card-actions">
+                <span class="vest-pf-state-pill ${breachPassCfg.enabled ? 'is-on' : 'is-off'}">${breachPassCfg.enabled ? 'ON' : 'OFF'}</span>
+                <label class="vest-tvs-switch" title="Master toggle for Animated Breach & Pass Zones across all prop firms">
+                  <input type="checkbox" id="vest-pf-bpz-enabled" ${breachPassCfg.enabled ? 'checked' : ''} />
+                  <span class="vest-tvs-switch-slider"></span>
+                </label>
+              </div>
+            </div>
+            <div id="vest-pf-bpz-body" class="vest-pf-card-body" style="gap:8px; ${breachPassCfg.enabled ? '' : 'opacity:0.45; pointer-events:none;'}">
+              ${pfToggleRow(
+                `<input type="checkbox" id="vest-pf-bpz-zone-fill" ${breachPassCfg.showZoneFill ? 'checked' : ''} />`,
+                'Animated Diagonal Hatch Zone Fills (Red Breach / Green Pass)',
+                'Renders translucent vertical gradient + barber-pole diagonal stripes above Passing Target and below Account Breach (auto-flips for SHORTs).',
+                breachPassCfg.showZoneFill,
+                'Toggle red and green hatched zone fills'
+              )}
+              ${pfToggleRow(
+                `<input type="checkbox" id="vest-pf-bpz-motion" ${breachPassCfg.animateMotion ? 'checked' : ''} />`,
+                'Live Motion Effects (Marching Ants, Stripe Drift, Pill Shimmer, Neon Pulse &amp; Beacon)',
+                'Pure GPU-composited CSS/SVG motion — automatically pauses when OS prefers-reduced-motion is enabled.',
+                breachPassCfg.animateMotion,
+                'Toggle live CSS/SVG motion animations'
+              )}
+              ${pfToggleRow(
+                `<input type="checkbox" id="vest-pf-bpz-computed" ${breachPassCfg.showComputedLevels ? 'checked' : ''} />`,
+                'Auto-Project Account Breach &amp; Passing Target in Open Trades',
+                'Projects exact live Account Breach and Passing Target zones during open trades on prop firms that do not draw native chart lines.',
+                breachPassCfg.showComputedLevels,
+                'Auto-project live Breach & Passing Target levels during open trades'
+              )}
+            </div>
+          </div>
+        `;
 
         const orderTicketTpSlPreviewCardHtml = `
           <div class="vest-pf-card is-emerald">
@@ -19709,6 +19869,7 @@
               </div>
             </div>
             ` : ''}
+            ${breachPassZonesCardHtml}
             ${orderTicketTpSlPreviewCardHtml}
           </div>
         `;
@@ -23639,6 +23800,19 @@
         }
       }
 
+      const bpzMasterEn = overlay.querySelector('#vest-pf-bpz-enabled');
+      if (bpzMasterEn) {
+        const prevBpz = normalizeBreachPassZonesConfig(draftSettings.breachPassZones);
+        const q = (sel) => overlay.querySelector(sel);
+        draftSettings.breachPassZones = normalizeBreachPassZonesConfig({
+          ...prevBpz,
+          enabled: Boolean(bpzMasterEn.checked),
+          showZoneFill: q('#vest-pf-bpz-zone-fill') ? Boolean(q('#vest-pf-bpz-zone-fill').checked) : prevBpz.showZoneFill,
+          animateMotion: q('#vest-pf-bpz-motion') ? Boolean(q('#vest-pf-bpz-motion').checked) : prevBpz.animateMotion,
+          showComputedLevels: q('#vest-pf-bpz-computed') ? Boolean(q('#vest-pf-bpz-computed').checked) : prevBpz.showComputedLevels
+        });
+      }
+
       const ticketMasterEn = overlay.querySelector('#vest-pf-ticket-tpsl-enabled');
       if (ticketMasterEn) {
         const prevTicket = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
@@ -25873,6 +26047,15 @@
           if (hnBreachTradeFontRange && hnBreachTradeFontVal) {
             hnBreachTradeFontRange.addEventListener('input', () => {
               hnBreachTradeFontVal.textContent = `${hnBreachTradeFontRange.value}px`;
+            });
+          }
+
+          const bpzMasterToggle = detailCard.querySelector('#vest-pf-bpz-enabled');
+          const bpzMasterBody = detailCard.querySelector('#vest-pf-bpz-body');
+          if (bpzMasterToggle && bpzMasterBody) {
+            bpzMasterToggle.addEventListener('change', () => {
+              bpzMasterBody.style.opacity = bpzMasterToggle.checked ? '1' : '0.45';
+              bpzMasterBody.style.pointerEvents = bpzMasterToggle.checked ? 'auto' : 'none';
             });
           }
 
@@ -34417,6 +34600,7 @@ if (activeTab === 'diagnostics') {
           tradeTimer: normalizeTradeTimerConfig(data.settings.tradeTimer),
           tradeTimerTally: normalizeTradeTimerTally(data.settings.tradeTimerTally),
           orderTicketTpSlPreview: normalizeOrderTicketTpSlPreviewConfig(data.settings.orderTicketTpSlPreview),
+          breachPassZones: normalizeBreachPassZonesConfig(data.settings.breachPassZones),
           pineScripts: normalizePineScriptsConfig(data.settings.pineScripts),
           chartPriceAlerts: normalizeChartPriceAlerts(data.settings.chartPriceAlerts),
           diagnosticsBox: normalizeDiagnosticsBoxConfig(data.settings.diagnosticsBox),

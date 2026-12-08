@@ -1,6 +1,24 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.206`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.207`) are documented in this file.
+
+---
+
+## [v1.1.207] — 2026-12-08
+
+### 🛡️ Animated Breach & Pass Zones Across All Prop Firms (5 GPU CSS/SVG Motion Effects)
+- **Unified Animated Breach & Pass Zone Renderer (`content/content-main.js`)**:
+  - Upgraded existing breach, fail-price, liquidation, and passing-target flags across **Vest Markets**, **Hypernova**, **My Funded Perps**, **Kalshi Pro**, and custom prop firms with a zero-overhead, click-through (`pointer-events: none`) GPU CSS/SVG overlay engine implementing all 5 motion techniques:
+    1. **Marching Ants Dashed Lines**: Animated SVG `stroke-dashoffset` (`cortexZoneLineFlowPass`, `cortexZoneLineFlowBreach`) layered over a blurred neon glow aura line (`filter: blur + drop-shadow`).
+    2. **Animated Diagonal Hatch / Barber-Pole Zone Fills**: Translucent vertical gradient fading cleanly away from the line layered with seamless drifting diagonal hatch stripes (`cortexZoneDrift`, `45deg` emerald for Passing Target, `-45deg` crimson for Account Breach — automatically flipping `up`/`down` for LONG vs SHORT trades).
+    3. **Pill Light Reflection (Shimmer Sweep)**: Translucent white skewed sheen (`skewX(-24deg)`) sweeping diagonally across each glass pill every ~3.2s (`cortexZonePillSweep`).
+    4. **Pill Border Aura (Breathing Neon Pulse Glow)**: Smooth ease-in-out oscillation of outer and inset neon `box-shadow` (`cortexZonePassGlow`, `cortexZoneBreachGlow`, `cortexZoneTradeGlow`).
+    5. **Live Radar Beacon Dot**: Expanding `::after` ring (`scale(1)` → `scale(2.4)`, fading to `opacity: 0`, `cortexZoneBeaconRing`) alongside crisp Trophy (Pass) / Shield (Breach) vector icons, live price, `%` distance chip, and matching right-hand price scale axis badges.
+  - Automatically pauses all motion when OS-level `prefers-reduced-motion: reduce` is enabled (or via the Settings motion toggle), and reuses pooled DOM/SVG nodes per slot so animations never stutter or reset during ticks or chart panning.
+- **Native Exchange Line Upgrade + Live Open-Trade Projection (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Detects and reversibly suppresses plain native TradingView breach/fail/liquidation/pass lines (and MFP DOM chart labels) so there are never duplicate lines, upgrades Vest Markets `Long Fail Price` / `Short Fail Price` while keeping clickable **`Add Stop Loss`** buttons aligned, upgrades Hypernova pre-trade `Breach Price` & in-trade `Breach Trade`, scrapes Vest's Active Positions `Fail Price` column, broadcasts live account metrics (`effectiveBreachBuffer`, `profitTargetRemaining`) to Main World, and automatically projects exact live **Account Breach** & **Passing Target** zones during open trades when a venue doesn't draw native chart lines.
+- **All-Prop-Firms Settings Controls & Regression Suite (`content/content-isolated.js`, `tests/breach-pass-zones.test.js`)**:
+  - Added an **Animated Breach & Pass Zones (All Prop Firms)** card in **Settings → Prop Firms → Chart & Lines** (enabled by default with toggles for Zone Fills, Motion Effects, and Auto-Projected Open-Trade Levels) and added a 6-test suite in `tests/breach-pass-zones.test.js`.
 
 ---
 
