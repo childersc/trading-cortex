@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.208`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.209`) are documented in this file.
+
+---
+
+## [v1.1.209] — 2026-12-08
+
+### 🪟 In-Page Update Center Modal + Service Worker OTA Deploy Engine
+- **True In-Page Update Center Modal (`content/content-isolated.js`, `content/template-bar.css`, `popup/popup.js`)**:
+  - Replaced opening a separate standalone tab when launching the updater from the `CORTEX` menu, **Settings → About**, or the Chrome toolbar popup on a trading screen with a draggable, glass-mode-compatible **Update Center Modal** (`#vest-updater-modal-overlay`) rendered directly over your active chart.
+  - Includes the full Update Center workflow right on screen: Stable / Dev Branch switcher, Installed vs Latest telemetry cards, Linked Folder controls, Background Heartbeat toggle, 4-stage live deployment progress bar, formatted Release Notes / Dev Commit feed, real-time Live Sync Console, and a `↗` shortcut if you ever want the standalone tab.
+- **Secure Service Worker OTA Deploy Engine (`background/service-worker.js`)**:
+  - Moved GitHub release/commit checking, ZIP download & SHA-256 verification, Web `DecompressionStream` extraction, private extension-IndexedDB `FileSystemDirectoryHandle` file writing, local `user-data/cortex-db.json` backup, and hot-reload + trading tab refresh directly into `background/service-worker.js` — keeping your local folder handle isolated from exchange page origins while streaming real-time progress and logs into the in-page modal.
+  - Added `content/pine-runtime.js` to both Service Worker and standalone Raw CDN fallback manifests (`WORKER_CORE_DIST_FILES` / `CORE_DIST_FILES`).
+- **Compact Auto-Closing Folder Authorization Helper (`update/update.html`, `update/update.js`, `update/update.css`)**:
+  - Because Chrome requires a top-level `chrome-extension://` user gesture for `showDirectoryPicker()` / `requestPermission()`, clicking **Link Folder** or deploying when permission needs confirmation opens a compact centered `460×340` authorization popup (`?authMode=pick|grant&autoDeploy=1`) that saves/grants the handle, keeps the extension origin active during disk writes (preventing non-persistent *"Allow this time"* permission drops), resumes deployment inside your chart modal, and auto-closes upon completion.
+- **Automated Regression Suite (`tests/updater-modal.test.js`)**:
+  - Added end-to-end VM and structural tests covering modal mount/dedupe, channel switching, permission-prompt auto-resume, 4-stage progress streaming, folder unlinking, Escape dismissal, service worker routes, and Dialog Glass Mode styling.
 
 ---
 

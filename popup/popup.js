@@ -143,7 +143,17 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (btnOpenUpdater) {
     btnOpenUpdater.addEventListener('click', () => {
-      chrome.tabs.create({ url: chrome.runtime.getURL('update/update.html') });
+      try {
+        chrome.runtime.sendMessage({ action: 'openUpdaterPage' }, () => {
+          if (chrome.runtime.lastError) {
+            chrome.tabs.create({ url: chrome.runtime.getURL('update/update.html') });
+          } else {
+            window.close();
+          }
+        });
+      } catch (e) {
+        chrome.tabs.create({ url: chrome.runtime.getURL('update/update.html') });
+      }
     });
   }
 

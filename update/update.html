@@ -9,6 +9,46 @@
 <body>
   <div class="bg-glow"></div>
 
+  <!-- Compact Extension Folder Authorization Popup (launched only when Chrome requires user gesture for File System Access) -->
+  <div class="folder-auth-shell" id="folder-auth-shell" style="display: none;">
+    <div class="folder-auth-card">
+      <div class="folder-auth-head">
+        <div class="studio-emblem folder-auth-emblem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 17 12 22 22 17"></polyline>
+            <polyline points="2 12 12 17 22 12"></polyline>
+          </svg>
+        </div>
+        <div>
+          <div class="studio-badge-row">
+            <span class="studio-tag">TRADING CORTEX</span>
+            <span class="studio-divider">/</span>
+            <span class="studio-subtag">FOLDER ACCESS</span>
+          </div>
+          <h1 class="folder-auth-title" id="auth-title">Link Extension Folder</h1>
+        </div>
+      </div>
+      <p class="folder-auth-desc" id="auth-desc">
+        Select your local Trading Cortex folder (containing <code>manifest.json</code>) to enable 1-click updates right inside your chart modal.
+      </p>
+      <p class="folder-auth-tip">
+        Tip: Choose <strong>"Allow on every visit"</strong> in Chrome's prompt so future updates deploy completely inside your chart modal with zero popups.
+      </p>
+      <div class="error-banner" id="auth-error" style="display: none;"></div>
+      <div class="folder-auth-actions">
+        <button type="button" class="btn-deploy folder-auth-primary" id="auth-primary-btn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+          <span id="auth-primary-label">Select Extension Folder</span>
+        </button>
+        <button type="button" class="btn-ghost" id="auth-pick-alt-btn" style="display: none;">Change Folder</button>
+        <button type="button" class="btn-ghost" id="auth-cancel-btn">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <div class="studio-shell">
     <!-- Top Hero Banner -->
     <header class="hero-banner">

@@ -8209,6 +8209,843 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #vest-hn-order-drawe
   }
 }
 
+/* ============================================================= */
+/* Trading Cortex In-Page Update Center Modal                    */
+/* ============================================================= */
+
+#vest-updater-modal-overlay.vest-upd-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483647 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 16px !important;
+  background: rgba(2, 6, 14, 0.72) !important;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  color-scheme: dark !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif !important;
+}
+
+#vest-updater-modal.vest-upd-modal {
+  width: min(980px, calc(100vw - 32px)) !important;
+  max-height: min(88vh, 790px) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  background: #070b12 !important;
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(16, 185, 129, 0.12), transparent 42%),
+    radial-gradient(circle at 88% 8%, rgba(6, 182, 212, 0.1), transparent 42%) !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(16, 185, 129, 0.36) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.85), 0 0 28px rgba(16, 185, 129, 0.14) !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  color-scheme: dark !important;
+}
+
+#vest-updater-modal.vest-upd-modal * {
+  box-sizing: border-box;
+}
+
+body.vest-dialog-glass-mode #vest-updater-modal.vest-upd-modal {
+  background: rgba(7, 11, 18, var(--vest-dialog-glass-alpha, 0.78)) !important;
+  backdrop-filter: blur(20px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(140%) !important;
+}
+
+.vest-upd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 15px 18px;
+  background: rgba(13, 19, 31, 0.94);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  border-left: 3px solid #10b981;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.vest-upd-header:active {
+  cursor: grabbing;
+}
+
+.vest-upd-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.vest-upd-emblem {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 182, 212, 0.16));
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #34d399;
+  flex-shrink: 0;
+}
+
+.vest-upd-emblem svg {
+  width: 19px;
+  height: 19px;
+}
+
+.vest-upd-title-col {
+  min-width: 0;
+}
+
+.vest-upd-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  margin-bottom: 3px;
+}
+
+.vest-upd-tag { color: #34d399; }
+.vest-upd-div { color: #64748b; }
+.vest-upd-subtag { color: #94a3b8; }
+.vest-upd-last-checked {
+  color: #cbd5e1;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.vest-upd-heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vest-upd-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vest-upd-btn-ghost {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 8px 12px !important;
+  border-radius: 8px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+  color: #cbd5e1 !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.vest-upd-btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  color: #ffffff !important;
+}
+
+.vest-upd-btn-ghost.checking {
+  color: #34d399 !important;
+  border-color: rgba(16, 185, 129, 0.45) !important;
+  background: rgba(16, 185, 129, 0.12) !important;
+}
+
+@keyframes vestUpdSpin {
+  to { transform: rotate(360deg); }
+}
+
+.vest-upd-btn-ghost.checking svg {
+  animation: vestUpdSpin 0.85s linear infinite;
+}
+
+.vest-upd-btn-ghost svg,
+.vest-upd-btn-deploy svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.vest-upd-btn-deploy {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 8px 14px !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba(52, 211, 153, 0.55) !important;
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  color: #022c22 !important;
+  font-size: 12px !important;
+  font-weight: 800 !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.32) !important;
+  transition: filter 0.15s ease, transform 0.12s ease;
+}
+
+.vest-upd-btn-deploy:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.vest-upd-btn-deploy:disabled,
+.vest-upd-btn-ghost:disabled {
+  opacity: 0.55 !important;
+  cursor: not-allowed !important;
+}
+
+.vest-upd-icon-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 30px !important;
+  height: 30px !important;
+  padding: 0 !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba(148, 163, 184, 0.2) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: #cbd5e1 !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+  line-height: 1 !important;
+}
+
+.vest-upd-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.11) !important;
+  color: #ffffff !important;
+}
+
+.vest-upd-close-btn:hover {
+  background: rgba(239, 68, 68, 0.22) !important;
+  border-color: rgba(248, 113, 113, 0.55) !important;
+  color: #fecaca !important;
+}
+
+.vest-upd-body {
+  padding: 16px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.vest-upd-banner {
+  padding: 10px 13px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.vest-upd-banner.is-error {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.vest-upd-banner.is-success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #a7f3d0;
+}
+
+.vest-upd-banner.is-info {
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+}
+
+.vest-upd-telemetry {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.vest-upd-tile {
+  background: rgba(15, 23, 38, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 12px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 9px;
+  min-width: 0;
+}
+
+.vest-upd-tile.is-accent {
+  border-color: rgba(16, 185, 129, 0.34);
+  background: linear-gradient(160deg, rgba(16, 185, 129, 0.08), rgba(15, 23, 38, 0.92));
+}
+
+.vest-upd-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vest-upd-tile-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #94a3b8;
+}
+
+.vest-upd-status-chip {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #6ee7b7;
+}
+
+.vest-upd-metric {
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vest-upd-metric.is-highlight {
+  color: #34d399;
+}
+
+.vest-upd-metric-sm {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f1f5f9;
+}
+
+.vest-upd-metric-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vest-upd-delta-pill {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.vest-upd-delta-pill strong {
+  color: #e2e8f0;
+}
+
+.vest-upd-tile-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+  min-width: 0;
+}
+
+.vest-upd-folder-pill {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.vest-upd-folder-pill.is-ready { color: #6ee7b7; }
+.vest-upd-folder-pill.is-warn { color: #fcd34d; }
+
+.vest-upd-folder-btns,
+.vest-upd-ext-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.vest-upd-link-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 3px 8px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(56, 189, 248, 0.35) !important;
+  background: rgba(56, 189, 248, 0.1) !important;
+  color: #7dd3fc !important;
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  text-decoration: none !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+}
+
+.vest-upd-link-btn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.22) !important;
+  color: #ffffff !important;
+}
+
+.vest-upd-unlink-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 21px !important;
+  height: 21px !important;
+  padding: 0 !important;
+  border-radius: 5px !important;
+  border: 1px solid rgba(248, 113, 113, 0.3) !important;
+  background: rgba(239, 68, 68, 0.1) !important;
+  color: #fca5a5 !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+}
+
+.vest-upd-ext-link {
+  color: #94a3b8 !important;
+  text-decoration: none !important;
+  font-size: 10.5px !important;
+  white-space: nowrap !important;
+}
+
+.vest-upd-ext-link:hover {
+  color: #e2e8f0 !important;
+}
+
+.vest-upd-asset-lbl {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vest-upd-asset-lbl code,
+.vest-upd-ext-link code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+.vest-upd-ch-group {
+  display: inline-flex;
+  background: rgba(2, 6, 14, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.vest-upd-ch-btn {
+  padding: 3px 8px !important;
+  border-radius: 5px !important;
+  border: none !important;
+  background: transparent !important;
+  color: #94a3b8 !important;
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  cursor: pointer !important;
+}
+
+.vest-upd-ch-btn.active {
+  background: rgba(16, 185, 129, 0.22) !important;
+  color: #6ee7b7 !important;
+}
+
+.vest-upd-ch-btn.dev-active {
+  background: rgba(245, 158, 11, 0.24) !important;
+  color: #fde68a !important;
+}
+
+.vest-upd-switch {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 19px;
+}
+
+.vest-upd-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.vest-upd-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  cursor: pointer;
+  transition: background 0.18s ease;
+}
+
+.vest-upd-slider::before {
+  content: "";
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  left: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: #f8fafc;
+  transition: transform 0.18s ease;
+}
+
+.vest-upd-switch input:checked + .vest-upd-slider {
+  background: #10b981;
+}
+
+.vest-upd-switch input:checked + .vest-upd-slider::before {
+  transform: translateX(15px);
+}
+
+.vest-upd-checked-foot strong {
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.vest-upd-pipeline {
+  background: rgba(15, 23, 38, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 12px;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vest-upd-pipe-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vest-upd-pipe-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #94a3b8;
+}
+
+.vest-upd-pipe-stats {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+
+.vest-upd-mono {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: #34d399;
+  font-weight: 700;
+}
+
+.vest-upd-pipe-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.vest-upd-pipe-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #06b6d4);
+  transition: width 0.22s ease;
+}
+
+.vest-upd-pipe-nodes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vest-upd-node {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.vest-upd-node.active {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(14, 165, 233, 0.12);
+}
+
+.vest-upd-node.done {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 185, 129, 0.11);
+}
+
+.vest-upd-node-idx {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: rgba(148, 163, 184, 0.12);
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.vest-upd-node.active .vest-upd-node-idx {
+  background: rgba(56, 189, 248, 0.25);
+  color: #7dd3fc;
+}
+
+.vest-upd-node.done .vest-upd-node-idx {
+  background: rgba(16, 185, 129, 0.28);
+  color: #6ee7b7;
+}
+
+.vest-upd-node-body {
+  min-width: 0;
+}
+
+.vest-upd-node-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vest-upd-node-desc {
+  font-size: 10px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vest-upd-split {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 12px;
+  min-height: 210px;
+}
+
+.vest-upd-card {
+  background: rgba(15, 23, 38, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-height: 260px;
+}
+
+.vest-upd-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vest-upd-card-title-grp {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.vest-upd-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.7);
+  flex-shrink: 0;
+}
+
+.vest-upd-dot.dev-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+}
+
+.vest-upd-dot.is-term {
+  background: #06b6d4;
+  box-shadow: 0 0 8px rgba(6, 182, 212, 0.7);
+}
+
+.vest-upd-card-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.vest-upd-notes-lead {
+  margin: 0;
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.4;
+}
+
+.vest-upd-notes-body {
+  overflow-y: auto;
+  flex: 1;
+  padding-right: 4px;
+}
+
+.vest-upd-notes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.vest-upd-notes-list li strong {
+  color: #f8fafc;
+}
+
+.vest-upd-notes-list li code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.14);
+  color: #7dd3fc;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.vest-upd-sha-link {
+  text-decoration: none !important;
+  margin-right: 5px;
+}
+
+.vest-upd-sha-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.vest-upd-commit-meta {
+  color: #64748b;
+  font-size: 10.5px;
+  margin-left: 4px;
+}
+
+.vest-upd-raw-notes {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+}
+
+.vest-upd-clear-log {
+  padding: 3px 8px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  color: #94a3b8 !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+}
+
+.vest-upd-clear-log:hover {
+  color: #f8fafc !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+}
+
+.vest-upd-terminal {
+  flex: 1;
+  overflow-y: auto;
+  background: rgba(4, 7, 13, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vest-upd-term-line {
+  display: flex;
+  gap: 6px;
+  word-break: break-word;
+}
+
+.vest-upd-term-ts {
+  color: #475569;
+  flex-shrink: 0;
+}
+
+.vest-upd-term-msg { color: #cbd5e1; }
+.vest-upd-term-msg.is-info { color: #7dd3fc; }
+.vest-upd-term-msg.is-ok { color: #34d399; }
+.vest-upd-term-msg.is-warn { color: #fbbf24; }
+.vest-upd-term-msg.is-err { color: #f87171; }
+
+@media (max-width: 860px) {
+  .vest-upd-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .vest-upd-header-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .vest-upd-telemetry,
+  .vest-upd-pipe-nodes,
+  .vest-upd-split {
+    grid-template-columns: 1fr;
+  }
+}
+
 
 
 

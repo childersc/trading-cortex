@@ -1,3 +1,10 @@
+Trading Cortex v1.1.209 — In-Page Update Center Modal (Zero New Tabs)
+
+- **Update Center Right Over Your Chart (`v1.1.209`)**:
+  - Clicking **Update Ready / Dev Update Ready** in the `CORTEX` menu, **Settings → About → Open Update Center**, or **Update Center** in the Chrome toolbar popup now opens a sleek, draggable **in-page Update Center modal** directly over your active trading screen instead of opening a standalone browser tab.
+  - Powered securely by the background service worker (`background/service-worker.js`) using your private extension folder handle — streaming live 4-stage deployment progress, file counts, and Sync Console logs right inside the modal while keeping your local folder completely isolated from exchange page origins.
+  - Only when Chrome needs a folder pick or one-time write permission confirmation does a compact centered authorization prompt open briefly, resume deployment inside your chart modal automatically, and close itself when finished (tip: pick Chrome's *"Allow on every visit"* once for 100% zero-popup updates).
+
 Trading Cortex v1.1.208 — Desktop Hypernova Quick Account Switcher
 
 - **1-Click Desktop Hypernova Account Switcher (`v1.1.208`)**:

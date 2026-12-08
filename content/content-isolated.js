@@ -5495,6 +5495,16 @@
             payload: { templateId: message.templateId }
           });
           sendResponse({ status: 'ok' });
+        } else if (message && message.action === 'openUpdaterModal') {
+          if (isTopWindow && typeof openUpdaterModal === 'function') {
+            openUpdaterModal(message.channel || null);
+            sendResponse({ ok: true });
+          }
+        } else if (message && message.action === 'updaterModalEvent') {
+          if (isTopWindow && typeof handleUpdaterModalRuntimeEvent === 'function') {
+            handleUpdaterModalRuntimeEvent(message.payload || {});
+          }
+          sendResponse({ ok: true });
         }
       });
     }
@@ -18578,13 +18588,17 @@
       menuEl.onclick = (e) => e.stopPropagation();
     }
 
-    // Update Ready Button -> opens Update Center directly
+    // Update Ready Button -> opens in-page Update Center modal directly on current screen
     menuEl.querySelector('#vest-sdm-open-updater-btn')?.addEventListener('click', () => {
       closeStudioDropdown();
-      try {
-        chrome.runtime.sendMessage({ action: 'openUpdaterPage' });
-      } catch (e) {
-        window.open(chrome.runtime.getURL('update/update.html'), '_blank');
+      if (typeof openUpdaterModal === 'function') {
+        openUpdaterModal();
+      } else {
+        try {
+          chrome.runtime.sendMessage({ action: 'openUpdaterPage' });
+        } catch (e) {
+          window.open(chrome.runtime.getURL('update/update.html'), '_blank');
+        }
       }
     });
 
@@ -27039,10 +27053,12 @@ if (activeTab === 'diagnostics') {
         window.open('https://discord.gg/ztXmwMBQ2Y', '_blank', 'noopener,noreferrer');
       });
 
-      // About tab OTA button
+      // About tab OTA button -> opens in-page Update Center modal directly on current screen
       overlay.querySelector('#vest-tvs-open-ota-btn')?.addEventListener('click', () => {
         closeSettingsOverlay();
-        if (isExtensionValid() && chrome.runtime && chrome.runtime.sendMessage) {
+        if (typeof openUpdaterModal === 'function') {
+          openUpdaterModal();
+        } else if (isExtensionValid() && chrome.runtime && chrome.runtime.sendMessage) {
           chrome.runtime.sendMessage({ action: 'openUpdaterPage' });
         }
       });
@@ -27069,6 +27085,817 @@ if (activeTab === 'diagnostics') {
     });
     document.body.appendChild(overlay);
   }
+
+  // === CORTEX IN-PAGE UPDATE CENTER MODAL ===
+  const UPDATER_MODAL_OVERLAY_ID = 'vest-updater-modal-overlay';
+  const UPDATER_MODAL_CARD_ID = 'vest-updater-modal';
+  let updaterModalOverlayEl = null;
+  let updaterModalState = {
+    open: false,
+    channel: 'stable',
+    installedVersion: '',
+    latestVersion: '',
+    shortSha: '',
+    isUpToDate: true,
+    isChecking: false,
+    isDeploying: false,
+    folderStatus: { linked: false, folderName: '', permission: 'none' },
+    autoCheckUpdates: true,
+    lastCheckedAt: null
+  };
+  let updaterModalKeyHandler = null;
+
+  function formatUpdaterModalTimestamp(ts) {
+    if (!ts) return '--';
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return '--';
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+  }
+
+  function sendUpdaterWorkerMessage(payload) {
+    return new Promise((resolve) => {
+      if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.sendMessage !== 'function') {
+        resolve({ ok: false, error: 'Extension background runtime unavailable.' });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage(payload, (resp) => {
+          if (chrome.runtime.lastError) {
+            resolve({ ok: false, error: chrome.runtime.lastError.message || 'Runtime messaging failed.' });
+          } else {
+            resolve(resp || { ok: false });
+          }
+        });
+      } catch (err) {
+        resolve({ ok: false, error: err && err.message ? err.message : String(err) });
+      }
+    });
+  }
+
+  function closeUpdaterModal(force = false) {
+    if (updaterModalState.isDeploying && !force) {
+      if (typeof showToast === 'function') {
+        showToast('Update deployment is in progress — please wait a few seconds...', 2500);
+      }
+      return false;
+    }
+    updaterModalState.open = false;
+    const existing = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (existing && existing.remove) existing.remove();
+    updaterModalOverlayEl = null;
+    if (updaterModalKeyHandler && typeof document !== 'undefined') {
+      document.removeEventListener('keydown', updaterModalKeyHandler, true);
+      updaterModalKeyHandler = null;
+    }
+    return true;
+  }
+
+  function appendUpdaterModalLog(msg, level = '') {
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay) return;
+    const term = overlay.querySelector ? overlay.querySelector('#vest-upd-terminal') : null;
+    if (!term) return;
+    const now = new Date().toTimeString().split(' ')[0];
+    const line = document.createElement('div');
+    line.className = 'vest-upd-term-line';
+    const lvlCls = level ? ` is-${level}` : '';
+    line.innerHTML = `<span class="vest-upd-term-ts">[${now}]</span><span class="vest-upd-term-msg${lvlCls}">${escapeHtml(msg)}</span>`;
+    term.appendChild(line);
+    term.scrollTop = term.scrollHeight;
+  }
+
+  function setUpdaterModalBanners(errMsg = null, okMsg = null) {
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay) return;
+    const errEl = overlay.querySelector('#vest-upd-error');
+    const okEl = overlay.querySelector('#vest-upd-success');
+    if (errEl) {
+      if (errMsg) {
+        errEl.textContent = errMsg;
+        errEl.style.display = 'block';
+      } else {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+    }
+    if (okEl) {
+      if (okMsg) {
+        okEl.textContent = okMsg;
+        okEl.style.display = 'flex';
+      } else {
+        okEl.textContent = '';
+        okEl.style.display = 'none';
+      }
+    }
+  }
+
+  function setUpdaterModalStep(stepNum, state) {
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay) return;
+    const row = overlay.querySelector(`#vest-upd-step-${stepNum}`);
+    const badge = overlay.querySelector(`#vest-upd-step-${stepNum}-badge`);
+    if (!row || !badge) return;
+    row.classList.remove('done', 'active');
+    if (state === 'done') {
+      row.classList.add('done');
+      badge.textContent = '✓';
+    } else if (state === 'active') {
+      row.classList.add('active');
+      badge.textContent = '••';
+    } else {
+      badge.textContent = String(stepNum).padStart(2, '0');
+    }
+  }
+
+  function renderUpdaterModalFolderStatus(folderStatus) {
+    updaterModalState.folderStatus = folderStatus || { linked: false, folderName: '', permission: 'none' };
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay) return;
+    const lbl = overlay.querySelector('#vest-upd-folder-label');
+    const pickBtn = overlay.querySelector('#vest-upd-pick-folder-btn');
+    const forgetBtn = overlay.querySelector('#vest-upd-forget-folder-btn');
+    const fs = updaterModalState.folderStatus;
+
+    if (fs.linked && fs.permission === 'granted') {
+      setUpdaterModalStep(1, 'done');
+      if (lbl) {
+        lbl.textContent = `Linked: ${fs.folderName}`;
+        lbl.className = 'vest-upd-folder-pill is-ready';
+      }
+      if (pickBtn) pickBtn.textContent = 'Change';
+      if (forgetBtn) forgetBtn.style.display = 'inline-flex';
+    } else if (fs.linked) {
+      setUpdaterModalStep(1, 'pending');
+      if (lbl) {
+        lbl.textContent = `Linked: ${fs.folderName} (Confirm access)`;
+        lbl.className = 'vest-upd-folder-pill is-warn';
+      }
+      if (pickBtn) pickBtn.textContent = 'Allow';
+      if (forgetBtn) forgetBtn.style.display = 'inline-flex';
+    } else {
+      setUpdaterModalStep(1, 'pending');
+      if (lbl) {
+        lbl.textContent = 'No local directory linked';
+        lbl.className = 'vest-upd-folder-pill';
+      }
+      if (pickBtn) pickBtn.textContent = 'Link Folder';
+      if (forgetBtn) forgetBtn.style.display = 'none';
+    }
+  }
+
+  function applyUpdaterModalChannelUI(channel) {
+    const ch = channel === 'dev' ? 'dev' : 'stable';
+    updaterModalState.channel = ch;
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay) return;
+    const btnStable = overlay.querySelector('#vest-upd-ch-stable');
+    const btnDev = overlay.querySelector('#vest-upd-ch-dev');
+    const chLabel = overlay.querySelector('#vest-upd-channel-tile-label');
+    const dot = overlay.querySelector('#vest-upd-notes-dot');
+    const notesTitle = overlay.querySelector('#vest-upd-notes-card-title');
+    if (btnStable) btnStable.classList.toggle('active', ch === 'stable');
+    if (btnDev) {
+      btnDev.classList.toggle('active', ch === 'dev');
+      btnDev.classList.toggle('dev-active', ch === 'dev');
+    }
+    if (chLabel) chLabel.textContent = ch === 'dev' ? 'DEV BRANCH CHANNEL' : 'RELEASE CHANNEL';
+    if (dot) dot.classList.toggle('dev-dot', ch === 'dev');
+    if (notesTitle) notesTitle.textContent = ch === 'dev' ? 'Dev Branch Commits' : 'Release Notes';
+  }
+
+  function renderUpdaterModalChannelPayload(res) {
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay || !res) return;
+
+    applyUpdaterModalChannelUI(res.channel || updaterModalState.channel);
+    if (res.folderStatus) renderUpdaterModalFolderStatus(res.folderStatus);
+
+    updaterModalState.installedVersion = res.installedVersion || updaterModalState.installedVersion;
+    updaterModalState.latestVersion = res.latestVersion || updaterModalState.latestVersion;
+    updaterModalState.shortSha = res.shortSha || '';
+    updaterModalState.isUpToDate = Boolean(res.isUpToDate);
+    updaterModalState.lastCheckedAt = res.lastCheckedAt || Date.now();
+
+    const setTxt = (sel, txt) => {
+      const el = overlay.querySelector(sel);
+      if (el) el.textContent = txt;
+    };
+
+    const fmtTs = formatUpdaterModalTimestamp(updaterModalState.lastCheckedAt);
+    setTxt('#vest-upd-last-checked-inline', `Last Checked: ${fmtTs}`);
+    setTxt('#vest-upd-tile-last-checked', fmtTs);
+    setTxt('#vest-upd-installed-ver', updaterModalState.installedVersion || `v${cleanSemver(getSafeExtVersion())}`);
+    setTxt('#vest-upd-latest-ver', updaterModalState.latestVersion || '--');
+    setTxt('#vest-upd-changes-count', String(res.changesCount || 0));
+    setTxt('#vest-upd-zip-name', res.zipName || 'package.zip');
+    setTxt('#vest-upd-repo-slug', res.repo || 'childersc/trading-cortex');
+
+    const ghLink = overlay.querySelector('#vest-upd-github-link');
+    if (ghLink) {
+      if (res.githubUrl) ghLink.href = res.githubUrl;
+      ghLink.textContent = res.githubLinkLabel || (res.channel === 'dev' ? 'Dev Commits' : 'Release Page');
+    }
+    const allLink = overlay.querySelector('#vest-upd-all-releases-link');
+    if (allLink && res.allReleasesUrl) allLink.href = res.allReleasesUrl;
+
+    const isDev = res.channel === 'dev';
+    const shaSuffix = res.shortSha ? ` (${res.shortSha})` : '';
+    setTxt('#vest-upd-notes-version', `${res.latestVersion || ''}${shaSuffix}`);
+    setTxt('#vest-upd-notes-summary', res.summary || '');
+
+    const deployBtn = overlay.querySelector('#vest-upd-deploy-btn');
+    const deployLabel = overlay.querySelector('#vest-upd-deploy-label');
+    if (!res.isUpToDate) {
+      setTxt('#vest-upd-status-chip', isDev ? 'DEV BUILD READY' : 'UPDATE READY');
+      setTxt('#vest-upd-heading', isDev
+        ? `New ${res.latestVersion} build available${shaSuffix}`
+        : `New release ${res.latestVersion} is available on GitHub`);
+      if (deployLabel) deployLabel.textContent = `Deploy ${res.latestVersion}${shaSuffix}`;
+      if (deployBtn) deployBtn.disabled = false;
+      appendUpdaterModalLog(
+        isDev
+          ? `Dev build available: ${res.latestVersion}${shaSuffix}`
+          : `Update available: ${updaterModalState.installedVersion} -> ${res.latestVersion}`,
+        'ok'
+      );
+      if (res.isManual) {
+        setUpdaterModalBanners(null, `⚡ ${res.latestVersion}${shaSuffix} is ready to deploy.`);
+      }
+    } else {
+      setTxt('#vest-upd-status-chip', 'SYNCHRONIZED');
+      setTxt('#vest-upd-heading', `Trading Cortex is up to date with ${res.latestVersion}${shaSuffix}`);
+      if (deployLabel) deployLabel.textContent = `Re-Sync ${res.latestVersion}${shaSuffix}`;
+      if (deployBtn) deployBtn.disabled = false;
+      appendUpdaterModalLog(`Local build matches latest ${isDev ? 'dev' : 'stable'} build ${res.latestVersion}${shaSuffix}.`, 'ok');
+      if (res.isManual) {
+        setUpdaterModalBanners(null, `✓ You are on the latest ${isDev ? 'dev' : 'stable'} build (${res.latestVersion}${shaSuffix})!`);
+      }
+    }
+
+    const notesBody = overlay.querySelector('#vest-upd-notes-body');
+    if (notesBody) {
+      if (isDev && Array.isArray(res.commits) && res.commits.length > 0 && !res.usingRawFallback) {
+        notesBody.innerHTML = `<ul class="vest-upd-notes-list">${res.commits.map(c => {
+          const dStr = c.date ? new Date(c.date).toLocaleDateString() : '';
+          return `<li>
+            <a href="${escapeHtml(c.url || '#')}" target="_blank" rel="noopener noreferrer" class="vest-upd-sha-link">
+              <span class="vest-upd-sha-badge">${escapeHtml(c.sha)}</span>
+            </a>
+            <strong>${escapeHtml(c.message)}</strong>
+            <span class="vest-upd-commit-meta">— ${escapeHtml(c.author || 'dev')}${dStr ? `, ${escapeHtml(dStr)}` : ''}</span>
+          </li>`;
+        }).join('')}</ul>`;
+      } else if (Array.isArray(res.notesItems) && res.notesItems.length > 0) {
+        notesBody.innerHTML = `<ul class="vest-upd-notes-list">${res.notesItems.map(item => {
+          const formatted = escapeHtml(item)
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+            .replace(/`(.+?)`/g, '<code>$1</code>');
+          return `<li>${formatted}</li>`;
+        }).join('')}</ul>`;
+      } else if (res.rawNotesText) {
+        notesBody.innerHTML = `<div class="vest-upd-raw-notes">${escapeHtml(res.rawNotesText)}</div>`;
+      } else {
+        notesBody.innerHTML = `<div class="vest-upd-raw-notes">No release notes attached for this build.</div>`;
+      }
+    }
+  }
+
+  async function runUpdaterModalCheck(channelArg = null, isManual = false) {
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay || updaterModalState.isChecking) return;
+    updaterModalState.isChecking = true;
+    const ch = channelArg || updaterModalState.channel || 'stable';
+    setUpdaterModalBanners(null, null);
+
+    const checkBtn = overlay.querySelector('#vest-upd-check-btn');
+    const checkLbl = overlay.querySelector('#vest-upd-check-label');
+    const chip = overlay.querySelector('#vest-upd-status-chip');
+    const heading = overlay.querySelector('#vest-upd-heading');
+    if (checkBtn) {
+      checkBtn.classList.add('checking');
+      checkBtn.disabled = true;
+    }
+    if (checkLbl) checkLbl.textContent = ch === 'dev' ? 'Checking Dev...' : 'Checking...';
+    if (chip) chip.textContent = ch === 'dev' ? 'POLLING DEV' : 'POLLING';
+    if (heading) heading.textContent = ch === 'dev' ? 'Checking GitHub dev branch commits...' : 'Checking GitHub releases...';
+    appendUpdaterModalLog(`Checking GitHub ${ch} channel...`, 'info');
+
+    try {
+      const res = await sendUpdaterWorkerMessage({ action: 'updaterCheckChannel', channel: ch, manual: isManual });
+      if (res && res.ok) {
+        renderUpdaterModalChannelPayload(res);
+      } else {
+        const msg = (res && res.error) || 'Could not reach GitHub update channel.';
+        if (chip) chip.textContent = 'STANDBY';
+        if (heading) heading.textContent = `Installed Build ${updaterModalState.installedVersion || ''}`;
+        setUpdaterModalBanners(`Update check failed: ${msg}`, null);
+        appendUpdaterModalLog(`ERROR: ${msg}`, 'err');
+      }
+    } finally {
+      updaterModalState.isChecking = false;
+      if (checkBtn) {
+        checkBtn.classList.remove('checking');
+        checkBtn.disabled = false;
+      }
+      if (checkLbl) checkLbl.textContent = 'Check for Update';
+    }
+  }
+
+  async function runUpdaterModalDeploy() {
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay || updaterModalState.isDeploying) return;
+    setUpdaterModalBanners(null, null);
+    updaterModalState.isDeploying = true;
+
+    const deployBtn = overlay.querySelector('#vest-upd-deploy-btn');
+    if (deployBtn) deployBtn.disabled = true;
+
+    const res = await sendUpdaterWorkerMessage({
+      action: 'updaterRunDeploy',
+      channel: updaterModalState.channel
+    });
+
+    if (res && res.needsFolderAuth) {
+      updaterModalState.isDeploying = false;
+      if (deployBtn) deployBtn.disabled = false;
+      setUpdaterModalStep(1, 'active');
+      const authMode = res.needsFolderAuth === 'grant' ? 'grant' : 'pick';
+      appendUpdaterModalLog(
+        authMode === 'grant'
+          ? `Opening quick Chrome folder access prompt for "${res.folderName || 'workspace'}"...`
+          : 'No local extension folder linked yet — opening quick folder picker...',
+        'info'
+      );
+      await sendUpdaterWorkerMessage({
+        action: 'updaterOpenFolderAuth',
+        mode: authMode,
+        autoDeploy: true,
+        channel: updaterModalState.channel
+      });
+      return;
+    }
+
+    if (!res || !res.ok) {
+      updaterModalState.isDeploying = false;
+      if (deployBtn) deployBtn.disabled = false;
+      const errMsg = (res && res.error) || 'Update deployment did not complete.';
+      setUpdaterModalBanners(errMsg, null);
+      appendUpdaterModalLog(`ERROR: ${errMsg}`, 'err');
+    } else {
+      updaterModalState.isDeploying = false;
+      if (deployBtn) deployBtn.disabled = false;
+    }
+  }
+
+  function handleUpdaterModalRuntimeEvent(payload = {}) {
+    if (!payload || typeof payload !== 'object') return;
+    const overlay = updaterModalOverlayEl || (typeof document !== 'undefined' && document.getElementById ? document.getElementById(UPDATER_MODAL_OVERLAY_ID) : null);
+    if (!overlay) return;
+
+    if (payload.event === 'log') {
+      appendUpdaterModalLog(payload.message || '', payload.level || '');
+      return;
+    }
+
+    if (payload.event === 'folderAuthorized') {
+      if (payload.folderStatus) {
+        renderUpdaterModalFolderStatus(payload.folderStatus);
+        appendUpdaterModalLog(`Folder authorized: ${payload.folderStatus.folderName}`, 'ok');
+      }
+      if (payload.autoDeploy) {
+        setTimeout(() => runUpdaterModalDeploy(), 120);
+      }
+      return;
+    }
+
+    if (payload.event === 'progress') {
+      const setTxt = (sel, txt) => {
+        const el = overlay.querySelector(sel);
+        if (el && txt !== undefined && txt !== null) el.textContent = String(txt);
+      };
+      if (payload.eyebrow) setTxt('#vest-upd-status-chip', payload.eyebrow);
+      if (payload.heading) setTxt('#vest-upd-heading', payload.heading);
+      if (payload.labelLeft) setTxt('#vest-upd-progress-left', payload.labelLeft);
+      if (payload.labelRight) setTxt('#vest-upd-progress-right', payload.labelRight);
+      if (payload.step2Label) setTxt('#vest-upd-step-2-desc', payload.step2Label);
+      if (payload.step3Label) setTxt('#vest-upd-step-3-desc', payload.step3Label);
+      if (payload.installedVersion) {
+        updaterModalState.installedVersion = payload.installedVersion;
+        setTxt('#vest-upd-installed-ver', payload.installedVersion);
+      }
+      if (payload.folderName) {
+        renderUpdaterModalFolderStatus({ linked: true, folderName: payload.folderName, permission: 'granted' });
+      }
+      if (typeof payload.pct === 'number' && isFinite(payload.pct)) {
+        const fill = overlay.querySelector('#vest-upd-progress-fill');
+        if (fill) fill.style.width = `${Math.max(0, Math.min(100, payload.pct))}%`;
+      }
+      if (payload.step && payload.stepState) {
+        setUpdaterModalStep(payload.step, payload.stepState);
+      }
+      if (payload.errorMessage) {
+        updaterModalState.isDeploying = false;
+        const deployBtn = overlay.querySelector('#vest-upd-deploy-btn');
+        if (deployBtn) deployBtn.disabled = false;
+        setUpdaterModalBanners(payload.errorMessage, null);
+      }
+      if (payload.successMessage) {
+        setUpdaterModalBanners(null, payload.successMessage);
+      }
+      if (payload.completed) {
+        updaterModalState.isDeploying = false;
+        const deployBtn = overlay.querySelector('#vest-upd-deploy-btn');
+        if (deployBtn) deployBtn.disabled = false;
+      }
+    }
+  }
+
+  async function openUpdaterModal(initialChannelOverride = null) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    if (typeof closeStudioDropdown === 'function') closeStudioDropdown();
+    if (typeof closeMobileDockAccountMenu === 'function') closeMobileDockAccountMenu();
+
+    // If already open, bring focus cleanly without duplicating
+    const existing = document.getElementById(UPDATER_MODAL_OVERLAY_ID);
+    if (existing) {
+      updaterModalOverlayEl = existing;
+      if (initialChannelOverride && initialChannelOverride !== updaterModalState.channel) {
+        await runUpdaterModalCheck(initialChannelOverride, false);
+      }
+      return existing;
+    }
+
+    const isUserscript = Boolean(typeof window !== 'undefined' && window.__TRADING_CORTEX_USERSCRIPT__);
+    const localVer = `v${cleanSemver(typeof getSafeExtVersion === 'function' ? getSafeExtVersion() : '1.1.0')}`;
+    const defaultCh = initialChannelOverride === 'dev'
+      ? 'dev'
+      : (initialChannelOverride === 'stable'
+        ? 'stable'
+        : ((typeof latestUpdateChannel !== 'undefined' && latestUpdateChannel === 'dev') ? 'dev' : 'stable'));
+
+    updaterModalState = {
+      open: true,
+      channel: defaultCh,
+      installedVersion: localVer,
+      latestVersion: localVer,
+      shortSha: '',
+      isUpToDate: true,
+      isChecking: false,
+      isDeploying: false,
+      folderStatus: { linked: false, folderName: '', permission: 'none' },
+      autoCheckUpdates: true,
+      lastCheckedAt: null
+    };
+
+    const overlay = document.createElement('div');
+    overlay.id = UPDATER_MODAL_OVERLAY_ID;
+    overlay.className = 'vest-tvs-overlay vest-upd-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Trading Cortex Update Center');
+
+    overlay.innerHTML = `
+      <div class="vest-upd-modal" id="${UPDATER_MODAL_CARD_ID}">
+        <div class="vest-upd-header" id="vest-upd-drag-handle" title="Drag to move Update Center modal">
+          <div class="vest-upd-identity">
+            <div class="vest-upd-emblem" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                <polyline points="2 17 12 22 22 17"></polyline>
+                <polyline points="2 12 12 17 22 12"></polyline>
+              </svg>
+            </div>
+            <div class="vest-upd-title-col">
+              <div class="vest-upd-badge-row">
+                <span class="vest-upd-tag">TRADING CORTEX</span>
+                <span class="vest-upd-div">/</span>
+                <span class="vest-upd-subtag">UPDATE CENTER</span>
+                <span class="vest-upd-div">·</span>
+                <span class="vest-upd-last-checked" id="vest-upd-last-checked-inline">Last Checked: --</span>
+              </div>
+              <h2 class="vest-upd-heading" id="vest-upd-heading">Checking GitHub release channel...</h2>
+            </div>
+          </div>
+          <div class="vest-upd-header-actions">
+            <button type="button" class="vest-upd-btn-ghost" id="vest-upd-check-btn" title="Check GitHub for a new Trading Cortex update">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                <path d="M3 3v5h5"></path>
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+                <path d="M16 16h5v5"></path>
+              </svg>
+              <span id="vest-upd-check-label">Check for Update</span>
+            </button>
+            <button type="button" class="vest-upd-btn-deploy" id="vest-upd-deploy-btn" ${isUserscript ? 'disabled' : ''}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
+              </svg>
+              <span id="vest-upd-deploy-label">Sync Latest Build</span>
+            </button>
+            ${!isUserscript ? `<button type="button" class="vest-upd-icon-btn" id="vest-upd-standalone-btn" title="Open full Update Center in a separate tab" aria-label="Open full tab">↗</button>` : ''}
+            <button type="button" class="vest-upd-icon-btn vest-upd-close-btn" id="vest-upd-close-btn" title="Close Update Center (Esc)" aria-label="Close">×</button>
+          </div>
+        </div>
+
+        <div class="vest-upd-body">
+          ${isUserscript ? `<div class="vest-upd-banner is-info">Safari Mobile Userscript updates directly via your Userscripts manager URL — Chrome local folder sync is only used by the desktop Chrome extension.</div>` : ''}
+          <div class="vest-upd-banner is-error" id="vest-upd-error" style="display: none;"></div>
+          <div class="vest-upd-banner is-success" id="vest-upd-success" style="display: none;"></div>
+
+          <section class="vest-upd-telemetry">
+            <div class="vest-upd-tile">
+              <div class="vest-upd-tile-top">
+                <span class="vest-upd-tile-label">INSTALLED BUILD</span>
+                <span class="vest-upd-status-chip" id="vest-upd-status-chip">CHECKING</span>
+              </div>
+              <div class="vest-upd-metric" id="vest-upd-installed-ver">${escapeHtml(localVer)}</div>
+              <div class="vest-upd-tile-foot">
+                <span class="vest-upd-folder-pill" id="vest-upd-folder-label">No local directory linked</span>
+                <div class="vest-upd-folder-btns">
+                  <button type="button" class="vest-upd-link-btn" id="vest-upd-pick-folder-btn" ${isUserscript ? 'disabled' : ''}>Link Folder</button>
+                  <button type="button" class="vest-upd-unlink-btn" id="vest-upd-forget-folder-btn" title="Unlink saved folder" style="display: none;">×</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="vest-upd-tile is-accent">
+              <div class="vest-upd-tile-top">
+                <span class="vest-upd-tile-label" id="vest-upd-channel-tile-label">UPDATE CHANNEL</span>
+                <div class="vest-upd-ch-group" role="tablist" aria-label="Update Channel">
+                  <button type="button" class="vest-upd-ch-btn ${defaultCh === 'stable' ? 'active' : ''}" id="vest-upd-ch-stable" data-channel="stable">Stable</button>
+                  <button type="button" class="vest-upd-ch-btn ${defaultCh === 'dev' ? 'active dev-active' : ''}" id="vest-upd-ch-dev" data-channel="dev">Dev Branch</button>
+                </div>
+              </div>
+              <div class="vest-upd-metric-row">
+                <span class="vest-upd-metric is-highlight" id="vest-upd-latest-ver">${escapeHtml(localVer)}</span>
+                <span class="vest-upd-delta-pill"><strong id="vest-upd-changes-count">0</strong> changelog items</span>
+              </div>
+              <div class="vest-upd-tile-foot">
+                <span class="vest-upd-asset-lbl">Package: <code id="vest-upd-zip-name">trading-cortex.zip</code></span>
+                <div class="vest-upd-ext-links">
+                  <a class="vest-upd-link-btn" id="vest-upd-github-link" href="https://github.com/childersc/trading-cortex/releases" target="_blank" rel="noopener noreferrer">Release Page</a>
+                  <a class="vest-upd-ext-link" id="vest-upd-all-releases-link" href="https://github.com/childersc/trading-cortex/releases" target="_blank" rel="noopener noreferrer">
+                    <code id="vest-upd-repo-slug">childersc/trading-cortex</code> ↗
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            <div class="vest-upd-tile">
+              <div class="vest-upd-tile-top">
+                <span class="vest-upd-tile-label">BACKGROUND HEARTBEAT</span>
+                <label class="vest-upd-switch">
+                  <input type="checkbox" id="vest-upd-auto-check" checked />
+                  <span class="vest-upd-slider"></span>
+                </label>
+              </div>
+              <div class="vest-upd-metric-sm" id="vest-upd-heartbeat-text">Active · 30m Interval</div>
+              <div class="vest-upd-tile-foot">
+                <span class="vest-upd-checked-foot">Last Checked: <strong id="vest-upd-tile-last-checked">--</strong></span>
+              </div>
+            </div>
+          </section>
+
+          <section class="vest-upd-pipeline">
+            <div class="vest-upd-pipe-head">
+              <span class="vest-upd-pipe-title">DEPLOYMENT PIPELINE</span>
+              <div class="vest-upd-pipe-stats">
+                <span id="vest-upd-progress-left">Standby</span>
+                <span class="vest-upd-div">·</span>
+                <span id="vest-upd-progress-right" class="vest-upd-mono">0 / 0 files</span>
+              </div>
+            </div>
+            <div class="vest-upd-pipe-track">
+              <div class="vest-upd-pipe-fill" id="vest-upd-progress-fill" style="width: 0%;"></div>
+            </div>
+            <div class="vest-upd-pipe-nodes">
+              <div class="vest-upd-node" id="vest-upd-step-1">
+                <div class="vest-upd-node-idx" id="vest-upd-step-1-badge">01</div>
+                <div class="vest-upd-node-body">
+                  <div class="vest-upd-node-title">Workspace Link</div>
+                  <div class="vest-upd-node-desc">Read/Write Directory Handle</div>
+                </div>
+              </div>
+              <div class="vest-upd-node" id="vest-upd-step-2">
+                <div class="vest-upd-node-idx" id="vest-upd-step-2-badge">02</div>
+                <div class="vest-upd-node-body">
+                  <div class="vest-upd-node-title">Fetch &amp; Verify</div>
+                  <div class="vest-upd-node-desc" id="vest-upd-step-2-desc">Download ZIP &amp; SHA-256</div>
+                </div>
+              </div>
+              <div class="vest-upd-node" id="vest-upd-step-3">
+                <div class="vest-upd-node-idx" id="vest-upd-step-3-badge">03</div>
+                <div class="vest-upd-node-body">
+                  <div class="vest-upd-node-title">In-Place Sync</div>
+                  <div class="vest-upd-node-desc" id="vest-upd-step-3-desc">Stream files to disk</div>
+                </div>
+              </div>
+              <div class="vest-upd-node" id="vest-upd-step-4">
+                <div class="vest-upd-node-idx" id="vest-upd-step-4-badge">04</div>
+                <div class="vest-upd-node-body">
+                  <div class="vest-upd-node-title">Hot Reload</div>
+                  <div class="vest-upd-node-desc" id="vest-upd-step-4-desc">Refresh extension &amp; chart</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="vest-upd-split">
+            <div class="vest-upd-card">
+              <div class="vest-upd-card-head">
+                <div class="vest-upd-card-title-grp">
+                  <span class="vest-upd-dot" id="vest-upd-notes-dot"></span>
+                  <h3 class="vest-upd-card-title"><span id="vest-upd-notes-card-title">Release Notes</span> <span id="vest-upd-notes-version">${escapeHtml(localVer)}</span></h3>
+                </div>
+              </div>
+              <p class="vest-upd-notes-lead" id="vest-upd-notes-summary">Querying GitHub release feed...</p>
+              <div class="vest-upd-notes-body" id="vest-upd-notes-body">
+                <ul class="vest-upd-notes-list"><li>Querying GitHub release feed...</li></ul>
+              </div>
+            </div>
+            <div class="vest-upd-card vest-upd-term-card">
+              <div class="vest-upd-card-head">
+                <div class="vest-upd-card-title-grp">
+                  <span class="vest-upd-dot is-term"></span>
+                  <h3 class="vest-upd-card-title">Live Sync Console</h3>
+                </div>
+                <button type="button" class="vest-upd-clear-log" id="vest-upd-clear-log-btn">Clear</button>
+              </div>
+              <div class="vest-upd-terminal" id="vest-upd-terminal"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    `;
+
+    updaterModalOverlayEl = overlay;
+    document.body.appendChild(overlay);
+
+    const card = overlay.querySelector(`#${UPDATER_MODAL_CARD_ID}`);
+    const dragHandle = overlay.querySelector('#vest-upd-drag-handle');
+    let justDraggedModal = false;
+
+    if (dragHandle && card) {
+      dragHandle.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0) return;
+        if (ev.target && ev.target.closest && ev.target.closest('button, a, input')) return;
+        const startX = ev.clientX;
+        const startY = ev.clientY;
+        const rect = card.getBoundingClientRect();
+        let moved = false;
+        const onMove = (mv) => {
+          const dx = mv.clientX - startX;
+          const dy = mv.clientY - startY;
+          if (!moved && Math.hypot(dx, dy) < 4) return;
+          if (!moved) {
+            moved = true;
+            justDraggedModal = true;
+            card.style.position = 'fixed';
+            card.style.margin = '0';
+          }
+          const maxLeft = Math.max(8, (window.innerWidth || 1280) - rect.width - 8);
+          const maxTop = Math.max(8, (window.innerHeight || 720) - rect.height - 8);
+          card.style.left = `${Math.min(Math.max(8, Math.round(rect.left + dx)), maxLeft)}px`;
+          card.style.top = `${Math.min(Math.max(8, Math.round(rect.top + dy)), maxTop)}px`;
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove, true);
+          window.removeEventListener('pointerup', onUp, true);
+          window.removeEventListener('pointercancel', onUp, true);
+          if (moved) setTimeout(() => { justDraggedModal = false; }, 120);
+        };
+        window.addEventListener('pointermove', onMove, true);
+        window.addEventListener('pointerup', onUp, true);
+        window.addEventListener('pointercancel', onUp, true);
+      });
+    }
+
+    // Backdrop & close bindings
+    overlay.addEventListener('click', (ev) => {
+      if (justDraggedModal) return;
+      if (ev.target === overlay) closeUpdaterModal(false);
+    });
+    overlay.querySelector('#vest-upd-close-btn')?.addEventListener('click', () => closeUpdaterModal(false));
+
+    updaterModalKeyHandler = (ev) => {
+      if (ev && ev.key === 'Escape' && updaterModalState.open) {
+        if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        closeUpdaterModal(false);
+      }
+    };
+    document.addEventListener('keydown', updaterModalKeyHandler, true);
+
+    // Action bindings
+    overlay.querySelector('#vest-upd-standalone-btn')?.addEventListener('click', () => {
+      closeUpdaterModal(true);
+      sendUpdaterWorkerMessage({ action: 'openUpdaterPage', forceStandalone: true });
+    });
+
+    overlay.querySelector('#vest-upd-check-btn')?.addEventListener('click', () => {
+      runUpdaterModalCheck(updaterModalState.channel, true);
+    });
+
+    overlay.querySelector('#vest-upd-deploy-btn')?.addEventListener('click', () => {
+      runUpdaterModalDeploy();
+    });
+
+    overlay.querySelector('#vest-upd-pick-folder-btn')?.addEventListener('click', async () => {
+      const fs = updaterModalState.folderStatus || {};
+      const mode = (fs.linked && fs.permission !== 'granted') ? 'grant' : 'pick';
+      appendUpdaterModalLog(mode === 'grant' ? 'Opening folder permission prompt...' : 'Opening local extension folder picker...', 'info');
+      await sendUpdaterWorkerMessage({
+        action: 'updaterOpenFolderAuth',
+        mode,
+        autoDeploy: false,
+        channel: updaterModalState.channel
+      });
+    });
+
+    overlay.querySelector('#vest-upd-forget-folder-btn')?.addEventListener('click', async () => {
+      const res = await sendUpdaterWorkerMessage({ action: 'updaterForgetFolder' });
+      renderUpdaterModalFolderStatus((res && res.folderStatus) || { linked: false, folderName: '', permission: 'none' });
+      appendUpdaterModalLog('Unlinked local workspace folder.', 'info');
+    });
+
+    overlay.querySelector('#vest-upd-ch-stable')?.addEventListener('click', async () => {
+      if (updaterModalState.channel === 'stable') return;
+      applyUpdaterModalChannelUI('stable');
+      latestUpdateChannel = 'stable';
+      if (settings) settings.updateChannel = 'stable';
+      if (typeof renderStudioHeaderPill === 'function') renderStudioHeaderPill();
+      appendUpdaterModalLog('Switched to Official Stable Releases channel.', 'info');
+      const res = await sendUpdaterWorkerMessage({ action: 'updaterSetChannel', channel: 'stable' });
+      if (res && res.ok) renderUpdaterModalChannelPayload(res);
+    });
+
+    overlay.querySelector('#vest-upd-ch-dev')?.addEventListener('click', async () => {
+      if (updaterModalState.channel === 'dev') return;
+      applyUpdaterModalChannelUI('dev');
+      latestUpdateChannel = 'dev';
+      if (settings) settings.updateChannel = 'dev';
+      if (typeof renderStudioHeaderPill === 'function') renderStudioHeaderPill();
+      appendUpdaterModalLog('Switched to Bleeding Edge (dev branch) channel.', 'info');
+      const res = await sendUpdaterWorkerMessage({ action: 'updaterSetChannel', channel: 'dev' });
+      if (res && res.ok) renderUpdaterModalChannelPayload(res);
+    });
+
+    overlay.querySelector('#vest-upd-auto-check')?.addEventListener('change', async (ev) => {
+      const enabled = Boolean(ev && ev.target && ev.target.checked);
+      updaterModalState.autoCheckUpdates = enabled;
+      const hb = overlay.querySelector('#vest-upd-heartbeat-text');
+      if (hb) hb.textContent = enabled ? 'Active · 30m Interval' : 'Paused · Manual Only';
+      await sendUpdaterWorkerMessage({ action: 'updaterSetAutoCheck', enabled });
+      appendUpdaterModalLog(`Background heartbeat ${enabled ? 'enabled (30m)' : 'paused'}.`, 'info');
+    });
+
+    overlay.querySelector('#vest-upd-clear-log-btn')?.addEventListener('click', () => {
+      const term = overlay.querySelector('#vest-upd-terminal');
+      if (term) term.innerHTML = '';
+    });
+
+    // Hydrate initial snapshot & run live channel check
+    if (!isUserscript) {
+      const initSnap = await sendUpdaterWorkerMessage({ action: 'updaterGetState' });
+      if (initSnap && initSnap.ok) {
+        const resolvedChannel = initialChannelOverride || initSnap.channel || defaultCh;
+        updaterModalState.installedVersion = initSnap.installedVersion || localVer;
+        updaterModalState.autoCheckUpdates = initSnap.autoCheckUpdates !== false;
+        updaterModalState.lastCheckedAt = initSnap.lastCheckedAt || null;
+        applyUpdaterModalChannelUI(resolvedChannel);
+        renderUpdaterModalFolderStatus(initSnap.folderStatus);
+        const autoChk = overlay.querySelector('#vest-upd-auto-check');
+        if (autoChk) autoChk.checked = updaterModalState.autoCheckUpdates;
+        const hb = overlay.querySelector('#vest-upd-heartbeat-text');
+        if (hb) hb.textContent = updaterModalState.autoCheckUpdates ? 'Active · 30m Interval' : 'Paused · Manual Only';
+        const instEl = overlay.querySelector('#vest-upd-installed-ver');
+        if (instEl) instEl.textContent = updaterModalState.installedVersion;
+        if (updaterModalState.lastCheckedAt) {
+          const fmt = formatUpdaterModalTimestamp(updaterModalState.lastCheckedAt);
+          const inl = overlay.querySelector('#vest-upd-last-checked-inline');
+          const foot = overlay.querySelector('#vest-upd-tile-last-checked');
+          if (inl) inl.textContent = `Last Checked: ${fmt}`;
+          if (foot) foot.textContent = fmt;
+        }
+        appendUpdaterModalLog(`Trading Cortex Update Center initialized (Local ${updaterModalState.installedVersion}, Channel: ${resolvedChannel.toUpperCase()})`);
+        await runUpdaterModalCheck(resolvedChannel, false);
+      } else {
+        appendUpdaterModalLog('Update Center ready. Polling channel...', 'info');
+        await runUpdaterModalCheck(defaultCh, false);
+      }
+    } else {
+      appendUpdaterModalLog(`Userscript ${localVer} active.`, 'info');
+    }
+
+    return overlay;
+  }
+  // === END CORTEX IN-PAGE UPDATE CENTER MODAL ===
 
   // -------------------------------------------------------------
   // Moveable Economic News Box on Chart (Pinned to Chart Viewport)

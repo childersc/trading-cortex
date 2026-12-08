@@ -20,6 +20,7 @@
     'content/content-isolated.js',
     'content/content-main.js',
     'content/cortex-execution.js',
+    'content/pine-runtime.js',
     'content/template-bar.css',
     'icons/icon16.png',
     'icons/icon32.png',
@@ -1489,7 +1490,160 @@
     logTerm(`Background heartbeat ${enabled ? 'enabled (30m)' : 'paused'}.`, 'info');
   });
 
+  async function initFolderAuthHelperMode(authMode, autoDeploy, channel) {
+    const authShell = document.getElementById('folder-auth-shell');
+    const studioShell = document.querySelector('.studio-shell');
+    const authTitle = document.getElementById('auth-title');
+    const authDesc = document.getElementById('auth-desc');
+    const authError = document.getElementById('auth-error');
+    const authPrimaryBtn = document.getElementById('auth-primary-btn');
+    const authPrimaryLabel = document.getElementById('auth-primary-label');
+    const authPickAltBtn = document.getElementById('auth-pick-alt-btn');
+    const authCancelBtn = document.getElementById('auth-cancel-btn');
+
+    document.body.classList.add('auth-mode-compact');
+    if (studioShell) studioShell.style.display = 'none';
+    if (authShell) authShell.style.display = 'flex';
+
+    const showAuthErr = (msg) => {
+      if (!authError) return;
+      if (!msg) {
+        authError.style.display = 'none';
+        authError.textContent = '';
+      } else {
+        authError.textContent = msg;
+        authError.style.display = 'block';
+      }
+    };
+
+    const finishAndClose = async (handle) => {
+      if (!handle) return;
+      savedDirHandle = handle;
+      await saveFolderHandle(handle);
+      try { await syncLocalJsonDatabase(handle); } catch (e) {}
+      const payload = {
+        action: 'updaterFolderAuthorized',
+        folderStatus: {
+          linked: true,
+          folderName: String(handle.name || 'Extension Folder'),
+          permission: 'granted'
+        },
+        autoDeploy: Boolean(autoDeploy),
+        channel: channel === 'dev' ? 'dev' : 'stable'
+      };
+      try {
+        chrome.runtime.sendMessage(payload, () => {
+          if (autoDeploy) {
+            // Keep extension origin active for ~2s while Service Worker streams files to disk
+            // (prevents Chrome from revoking non-persistent "Allow this time" folder grants before write finishes;
+            // service worker closes this popup automatically when deployment completes).
+            if (authTitle) authTitle.textContent = 'Folder Authorized';
+            if (authDesc) {
+              authDesc.innerHTML = `Deploying update into <strong>${escapeHtml(handle.name)}</strong> inside your chart modal. This window will close automatically...`;
+            }
+            if (authPrimaryBtn) authPrimaryBtn.style.display = 'none';
+            if (authPickAltBtn) authPickAltBtn.style.display = 'none';
+            if (authCancelBtn) authCancelBtn.textContent = 'Close';
+          } else {
+            window.close();
+          }
+        });
+      } catch (e) {
+        window.close();
+      }
+    };
+
+    savedDirHandle = await loadSavedFolderHandle();
+
+    // If grant mode and already granted, finish immediately with zero prompt
+    if (authMode === 'grant' && savedDirHandle && typeof savedDirHandle.queryPermission === 'function') {
+      try {
+        const existingPerm = await savedDirHandle.queryPermission({ mode: 'readwrite' });
+        if (existingPerm === 'granted') {
+          await finishAndClose(savedDirHandle);
+          return;
+        }
+      } catch (e) {}
+    }
+
+    const isGrantFlow = Boolean(authMode === 'grant' && savedDirHandle);
+    if (isGrantFlow) {
+      if (authTitle) authTitle.textContent = 'Confirm Folder Write Access';
+      if (authDesc) {
+        authDesc.innerHTML = `Chrome needs a quick confirmation to write updates into <strong>${escapeHtml(savedDirHandle.name)}</strong>.`;
+      }
+      if (authPrimaryLabel) {
+        authPrimaryLabel.textContent = autoDeploy
+          ? `Allow & Deploy Update`
+          : `Allow Access (${savedDirHandle.name})`;
+      }
+      if (authPickAltBtn) authPickAltBtn.style.display = 'inline-flex';
+    } else {
+      if (authTitle) authTitle.textContent = 'Link Extension Folder';
+      if (authDesc) {
+        authDesc.innerHTML = 'Select your local Trading Cortex extension folder (containing <code>manifest.json</code>) so updates deploy right inside your chart modal.';
+      }
+      if (authPrimaryLabel) {
+        authPrimaryLabel.textContent = autoDeploy ? 'Select Folder & Deploy' : 'Select Extension Folder';
+      }
+      if (authPickAltBtn) authPickAltBtn.style.display = 'none';
+    }
+
+    const runPickFolder = async () => {
+      try {
+        showAuthErr(null);
+        const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        if (handle) {
+          await finishAndClose(handle);
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        showAuthErr(err && err.message ? err.message : String(err));
+      }
+    };
+
+    if (authPrimaryBtn) {
+      authPrimaryBtn.addEventListener('click', async () => {
+        if (isGrantFlow && savedDirHandle && typeof savedDirHandle.requestPermission === 'function') {
+          try {
+            showAuthErr(null);
+            const perm = await savedDirHandle.requestPermission({ mode: 'readwrite' });
+            if (perm === 'granted') {
+              await finishAndClose(savedDirHandle);
+            } else {
+              showAuthErr('Write permission was denied. Click Allow or choose a different folder.');
+            }
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            showAuthErr(err && err.message ? err.message : String(err));
+          }
+        } else {
+          await runPickFolder();
+        }
+      });
+    }
+
+    if (authPickAltBtn) {
+      authPickAltBtn.addEventListener('click', runPickFolder);
+    }
+
+    if (authCancelBtn) {
+      authCancelBtn.addEventListener('click', () => window.close());
+    }
+  }
+
   async function init() {
+    try {
+      const qs = new URLSearchParams(window.location.search || '');
+      const authMode = qs.get('authMode');
+      if (authMode === 'pick' || authMode === 'grant') {
+        const autoDeploy = qs.get('autoDeploy') === '1';
+        const authChannel = qs.get('channel') === 'dev' ? 'dev' : 'stable';
+        await initFolderAuthHelperMode(authMode, autoDeploy, authChannel);
+        return;
+      }
+    } catch (e) {}
+
     const data = await chrome.storage.local.get([
       'settings',
       'installedVersionOverride',
