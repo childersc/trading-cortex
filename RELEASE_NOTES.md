@@ -1,3 +1,11 @@
+Trading Cortex v1.1.205 — Cross-Instrument Trade Timer Tracking & Exact-Symbol Auto-Flatten
+
+- **Follows Open Trades Across Instrument Switches (`v1.1.205`)**:
+  - Switching charts (e.g., opening a trade on **`NVDA-PERP`** and switching to **`BTC-PERP`**) now keeps every open timed trade actively tracked, ticking, and updating its **live unrealized PnL** right inside the floating countdown pill (`↗` indicator marks off-chart trades).
+  - Protected against false timer cancellation during chart switches, "Current Market Only" filters, or virtualized off-screen position rows (`Positions (N)` tab-count check).
+- **Safe Cross-Instrument Auto-Flatten (`v1.1.205`)**:
+  - When an armed timer for another instrument hits `00:00`, Cortex automatically activates the Positions tab, clears any current-market filter if needed, refreshes that trade's exact live PnL, locates and Market-Closes **that exact instrument's row** (never touching the active chart's instrument or other open trades), updates your Running Tally, and pops the Profit / Loss Result Modal.
+
 Trading Cortex v1.1.204 — Trade Timer Profit / Loss Result Modal & Running Tally
 
 - **Post-Flatten Profit / Loss Result Modal (`v1.1.204`)**:

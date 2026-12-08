@@ -80,7 +80,8 @@ function createSandbox(overrides = {}) {
     sessionStorage,
     document: undefined, // pure logic tests unless overridden
     window: undefined,
-    currentInstrument: 'BTC-USD',
+    currentInstrument: overrides.currentInstrument || 'BTC-USD',
+    setCurrentInstrument: (next) => { sandbox.currentInstrument = next; },
     settings: {
       tradeTimer: {
         enabled: true,
@@ -109,7 +110,8 @@ function createSandbox(overrides = {}) {
         overrides.onPostToMainWorlds(msg, sandbox);
       }
     },
-    ensureHypernovaPositionsTabActive: async () => {},
+    ensureHypernovaPositionsTabActive: overrides.ensureHypernovaPositionsTabActive || (async () => {}),
+    getMergedVenueOpenPositions: overrides.getMergedVenueOpenPositions || (() => []),
     findHypernovaPositionRowBySymbol: overrides.findHypernovaPositionRowBySymbol || (() => null),
     dispatchHypernovaClick: (el) => { domClicks.push(el); },
     waitForHypernovaCondition: async (fn) => (overrides.waitConditionResult !== undefined ? overrides.waitConditionResult : null),
@@ -149,6 +151,7 @@ function createSandbox(overrides = {}) {
     `  executeTradeTimerFlatten,\n` +
     `  handleTradeTimerNativeCloseResult,\n` +
     `  restorePersistedTradeTimersForKeys,\n` +
+    `  restorePersistedTradeTimersForAccount,\n` +
     `  getTradeTimerTally,\n` +
     `  recordTradeTimerOutcome,\n` +
     `  updateTradeTimerHistoryEntryPnl,\n` +
@@ -552,6 +555,7 @@ async function runTests() {
     const sb = createSandbox({
       localStorage: sharedLocal,
       activeAccount: acct,
+      currentInstrument: 'NVDA-PERP',
       onPostToMainWorlds: (msg, s) => {
         if (msg && msg.type === 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE') {
           s.__tt.handleTradeTimerNativeCloseResult({
@@ -686,6 +690,214 @@ async function runTests() {
     assert.strictEqual(tt.formatTradeTimerUsdSigned(42.8), '+$42.80');
     assert.strictEqual(tt.formatTradeTimerUsdSigned(-18.5), '-$18.50');
     assert.strictEqual(tt.formatTradeTimerUsdSigned(0), '$0.00');
+  });
+
+  await test('13. Switching instruments preserves & tracks off-chart open trades and live PnL across SPA or full reload', () => {
+    const sharedLocal = makeMemoryStorage();
+    const sharedSession = makeMemoryStorage();
+    const acct = { firmId: 'vestmarkets', accountId: 'main', accountLabel: 'Main' };
+
+    // Step 1: On NVDA-PERP, user opens LONG NVDA-PERP and starts a 5m armed timer
+    const sbNvda = createSandbox({
+      localStorage: sharedLocal,
+      sessionStorage: sharedSession,
+      activeAccount: acct,
+      currentInstrument: 'NVDA-PERP'
+    });
+    const t0 = sbNvda.__tt.getBootAt();
+    sbNvda.__tt.evaluateTradeTimerPositionSync([], acct, true, false, t0 + 1500, { currentChartSymbol: 'NVDA-PERP' });
+    const nvdaOpen = sbNvda.__tt.evaluateTradeTimerPositionSync(
+      [{ symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.87, markPrice: 131.10, sizeQty: 20, unrealizedPnl: 4.60 }],
+      acct,
+      true,
+      false,
+      t0 + 2200,
+      { currentChartSymbol: 'NVDA-PERP' }
+    );
+    assert.strictEqual(nvdaOpen.newlyOpened.length, 1);
+    const nvdaTimer = sbNvda.__tt.startTradeTimerForPosition(nvdaOpen.newlyOpened[0], 300, true, { nowMs: t0 + 2300 });
+    assert.strictEqual(nvdaTimer.lastUnrealizedPnl, 4.60);
+
+    // Step 2: User switches chart to BTC-PERP (full page navigation) before Positions table is even mounted!
+    const sbBtc = createSandbox({
+      localStorage: sharedLocal,
+      sessionStorage: sharedSession,
+      activeAccount: acct,
+      currentInstrument: 'BTC-PERP'
+    });
+    const t1 = sbBtc.__tt.getBootAt();
+    // Immediate restore on boot/first sync brings NVDA-PERP timer back even with empty non-authoritative table
+    sbBtc.__tt.evaluateTradeTimerPositionSync([], acct, false, false, t1 + 100, { currentChartSymbol: 'BTC-PERP' });
+    const restoredNvda = sbBtc.__tt.activeTradeTimers.get(nvdaTimer.key);
+    assert.ok(restoredNvda, 'NVDA-PERP timer MUST restore immediately after switching to BTC-PERP');
+    assert.strictEqual(restoredNvda.armed, true);
+    assert.strictEqual(restoredNvda.lastUnrealizedPnl, 4.60);
+
+    // Step 3: Positions table loads showing NVDA-PERP live PnL updated to +$18.40 -> updates NVDA timer in background
+    sbBtc.__tt.evaluateTradeTimerPositionSync(
+      [{ symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.87, markPrice: 131.79, sizeQty: 20, unrealizedPnl: 18.40 }],
+      acct,
+      true,
+      false,
+      t1 + 800,
+      { currentChartSymbol: 'BTC-PERP' }
+    );
+    assert.strictEqual(restoredNvda.lastUnrealizedPnl, 18.40);
+    assert.strictEqual(restoredNvda.lastMarkPrice, 131.79);
+
+    // Step 4: User opens a second trade (SHORT BTC-PERP) while NVDA-PERP is still open -> triggers popup for BTC-PERP only!
+    const btcOpen = sbBtc.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.87, markPrice: 131.90, sizeQty: 20, unrealizedPnl: 20.60 },
+        { symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, markPrice: 64480, sizeQty: 0.05, unrealizedPnl: 1.00 }
+      ],
+      acct,
+      true,
+      false,
+      t1 + 4000,
+      { currentChartSymbol: 'BTC-PERP' }
+    );
+    assert.strictEqual(btcOpen.newlyOpened.length, 1);
+    assert.strictEqual(btcOpen.newlyOpened[0].symbol, 'BTC-PERP');
+    assert.strictEqual(restoredNvda.lastUnrealizedPnl, 20.60);
+  });
+
+  await test('14. Filtered ("Current Market Only") or virtualized Positions table NEVER cancels timers on other instruments', () => {
+    const acct = { firmId: 'vestmarkets', accountId: 'main', accountLabel: 'Main' };
+    const sb = createSandbox({ activeAccount: acct, currentInstrument: 'BTC-PERP' });
+    const t0 = sb.__tt.getBootAt();
+
+    // Seed both NVDA-PERP and BTC-PERP open
+    sb.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.87, sizeQty: 20, unrealizedPnl: 5.00 },
+        { symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, sizeQty: 0.05, unrealizedPnl: 2.00 }
+      ],
+      acct,
+      true,
+      false,
+      t0 + 1500,
+      { currentChartSymbol: 'BTC-PERP' }
+    );
+    const nvdaKey = sb.__tt.makeTradeTimerPosKey('vestmarkets', 'main', 'NVDA-PERP');
+    const btcKey = sb.__tt.makeTradeTimerPosKey('vestmarkets', 'main', 'BTC-PERP');
+    sb.__tt.startTradeTimerForPosition({ key: nvdaKey, firmId: 'vestmarkets', accountId: 'main', symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.87 }, 300, true, { nowMs: t0 + 2000 });
+    sb.__tt.startTradeTimerForPosition({ key: btcKey, firmId: 'vestmarkets', accountId: 'main', symbol: 'BTC-PERP', side: 'short', entryPrice: 64500 }, 300, true, { nowMs: t0 + 2000 });
+
+    // Case A: Table is filtered to "Current Market Only" (only shows BTC-PERP) for 3 ticks -> NVDA-PERP MUST NOT close!
+    for (let i = 0; i < 3; i++) {
+      const r = sb.__tt.evaluateTradeTimerPositionSync(
+        [{ symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, sizeQty: 0.05, unrealizedPnl: 2.00 }],
+        acct,
+        true,
+        false,
+        t0 + 6000 + i * 1000,
+        { currentChartSymbol: 'BTC-PERP', positionsFilteredToCurrentChart: true }
+      );
+      assert.strictEqual(r.closedKeys.length, 0, 'Filtered table must never mark off-chart NVDA-PERP closed');
+    }
+
+    // Case B: Positions (2) tab badge reports 2 open positions while virtualizer only renders BTC-PERP -> MUST NOT close!
+    for (let i = 0; i < 3; i++) {
+      const r = sb.__tt.evaluateTradeTimerPositionSync(
+        [{ symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, sizeQty: 0.05, unrealizedPnl: 2.00 }],
+        acct,
+        true,
+        false,
+        t0 + 10000 + i * 1000,
+        { currentChartSymbol: 'BTC-PERP', positionsFilteredToCurrentChart: false, reportedOpenCount: 2 }
+      );
+      assert.strictEqual(r.closedKeys.length, 0, 'Partial virtualized table must never mark off-screen NVDA-PERP closed');
+    }
+
+    // Case C: Unfiltered authoritative table with reportedOpenCount=1 (NVDA genuinely closed) -> 2 ticks closes NVDA only!
+    const r1 = sb.__tt.evaluateTradeTimerPositionSync(
+      [{ symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, sizeQty: 0.05, unrealizedPnl: 2.00 }],
+      acct,
+      true,
+      false,
+      t0 + 15000,
+      { currentChartSymbol: 'BTC-PERP', positionsFilteredToCurrentChart: false, reportedOpenCount: 1 }
+    );
+    assert.strictEqual(r1.closedKeys.length, 0);
+    const r2 = sb.__tt.evaluateTradeTimerPositionSync(
+      [{ symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, sizeQty: 0.05, unrealizedPnl: 2.00 }],
+      acct,
+      true,
+      false,
+      t0 + 16000,
+      { currentChartSymbol: 'BTC-PERP', positionsFilteredToCurrentChart: false, reportedOpenCount: 1 }
+    );
+    assert.deepStrictEqual(Array.from(r2.closedKeys), [nvdaKey]);
+  });
+
+  await test('15. Off-chart timer at 00:00 flattens ONLY target instrument via Positions table (never wrong chart!) & logs exact PnL', async () => {
+    const nvdaCloseBtn = { id: 'nvda-row-close' };
+    const btcCloseBtn = { id: 'btc-row-close' };
+    const marketItemBtn = { id: 'market-close-item' };
+    let topFlattenCalled = false;
+    let tabActivated = false;
+
+    const acct = { firmId: 'vestmarkets', accountId: 'main', accountLabel: 'Main' };
+    const sb = createSandbox({
+      activeAccount: acct,
+      currentInstrument: 'BTC-PERP', // User is currently viewing BTC-PERP chart!
+      ensureHypernovaPositionsTabActive: async () => { tabActivated = true; },
+      getMergedVenueOpenPositions: () => [
+        { symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.87, markPrice: 132.12, sizeQty: 20, unrealizedPnl: 25.00 },
+        { symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, markPrice: 64550, sizeQty: 0.05, unrealizedPnl: -2.50 }
+      ],
+      findHypernovaPositionRowBySymbol: (sym) => {
+        const up = String(sym || '').toUpperCase();
+        if (up.includes('NVDA')) return { closeTrigger: nvdaCloseBtn };
+        if (up.includes('BTC')) return { closeTrigger: btcCloseBtn };
+        return null;
+      },
+      waitConditionResult: marketItemBtn,
+      executeTopWindowFlatten: () => { topFlattenCalled = true; }
+    });
+
+    const t0 = sb.__tt.getBootAt();
+    sb.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.87, markPrice: 131.00, sizeQty: 20, unrealizedPnl: 2.60 },
+        { symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, markPrice: 64550, sizeQty: 0.05, unrealizedPnl: -2.50 }
+      ],
+      acct,
+      true,
+      false,
+      t0 + 1500,
+      { currentChartSymbol: 'BTC-PERP' }
+    );
+    const nvdaKey = sb.__tt.makeTradeTimerPosKey('vestmarkets', 'main', 'NVDA-PERP');
+    const btcKey = sb.__tt.makeTradeTimerPosKey('vestmarkets', 'main', 'BTC-PERP');
+    const nvdaTimer = sb.__tt.startTradeTimerForPosition(
+      { key: nvdaKey, firmId: 'vestmarkets', accountId: 'main', symbol: 'NVDA-PERP', side: 'long', entryPrice: 130.87, sizeQty: 20, unrealizedPnl: 2.60 },
+      60,
+      true,
+      { nowMs: t0 + 2000 }
+    );
+    const btcTimer = sb.__tt.startTradeTimerForPosition(
+      { key: btcKey, firmId: 'vestmarkets', accountId: 'main', symbol: 'BTC-PERP', side: 'short', entryPrice: 64500, sizeQty: 0.05, unrealizedPnl: -2.50 },
+      300,
+      true,
+      { nowMs: t0 + 2000 }
+    );
+
+    const ok = await sb.__tt.executeTradeTimerFlatten(nvdaTimer);
+    assert.strictEqual(ok, true);
+    assert.strictEqual(tabActivated, true, 'Must activate Positions tab to locate off-chart NVDA-PERP row');
+    assert.strictEqual(sb._postedMain.length, 0, 'Must NOT fire native chart close when viewing a different instrument (BTC-PERP)');
+    assert.strictEqual(topFlattenCalled, false, 'Must NEVER invoke generic top-window flatten for an off-chart symbol');
+    assert.deepStrictEqual(sb._domClicks, [nvdaCloseBtn, marketItemBtn], 'Must click ONLY NVDA-PERP Close -> Market');
+    assert.strictEqual(btcTimer.status, 'running', 'BTC-PERP timer must remain untouched and running');
+
+    // Fresh refreshed PnL (+$25.00, NOT stale +$2.60!) must be logged in Running Tally
+    const tally = sb.__tt.getTradeTimerTally();
+    assert.strictEqual(tally.wins, 1);
+    assert.strictEqual(tally.losses, 0);
+    assert.strictEqual(tally.totalPnlUsd, 25.00);
+    assert.strictEqual(tally.history[0].symbol, 'NVDA-PERP');
   });
 
   console.log(`\nAll ${passed} Trade Timer tests passed!`);

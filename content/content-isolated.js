@@ -8182,6 +8182,9 @@
   let tradeTimerBaselineSeeded = false;
   let tradeTimerBaselineAccountId = null;
   let tradeTimerSuppressUntil = 0;
+  let tradeTimerInstrumentSwitchSuppressUntil = 0;
+  let lastTradeTimerChartSymbol = '';
+  let tradeTimerPersistedAccountRestoredKey = '';
   let tradeTimerEmptyAuthoritativeSince = 0;
   let tradeTimerTickInterval = null;
   let tradeTimerNativeCloseSeq = 0;
@@ -8206,6 +8209,114 @@
       ? normalizeHypernovaBaseSymbol(symbol)
       : String(symbol || '').trim().toUpperCase();
     return `${String(firmId || 'venue')}::${String(accountId || 'default')}::${normSym || 'UNKNOWN'}`;
+  }
+
+  function normalizeTradeTimerSymbolForCompare(symbol) {
+    if (!symbol) return '';
+    return typeof normalizeHypernovaBaseSymbol === 'function'
+      ? normalizeHypernovaBaseSymbol(symbol)
+      : String(symbol).trim().toUpperCase().replace(/[-/](USD|USDT|USDC|PERP)$/i, '');
+  }
+
+  function getActiveTradeTimerChartSymbol() {
+    let raw = (typeof currentInstrument !== 'undefined' && currentInstrument) ? String(currentInstrument).trim() : '';
+    if (!raw && typeof window !== 'undefined' && window.location && window.location.pathname) {
+      const m = window.location.pathname.match(/\/trade\/([^/?#]+)/i);
+      if (m && m[1]) raw = decodeURIComponent(m[1]);
+    }
+    return normalizeTradeTimerSymbolForCompare(raw);
+  }
+
+  function isSameTradeTimerSymbol(symA, symB) {
+    const a = normalizeTradeTimerSymbolForCompare(symA);
+    const b = normalizeTradeTimerSymbolForCompare(symB);
+    return Boolean(a && b && a === b);
+  }
+
+  function getPositionsTabReportedCount() {
+    try {
+      if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+      const posTab = document.querySelector('button[role="tab"][data-testid="account-tab-active-positions"]') ||
+        Array.from(document.querySelectorAll('[role="tablist"] [role="tab"], .trade-tabs-list [role="tab"]'))
+          .find(t => /^(active\s+)?positions\b/i.test((t.innerText || t.textContent || '').trim()));
+      if (!posTab) return null;
+      const txt = (posTab.innerText || posTab.textContent || '').trim();
+      const m = txt.match(/\bpositions\s*\(\s*(\d+)\s*\)/i);
+      if (m) return Number(m[1]);
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function findCurrentMarketPositionsFilterToggle() {
+    try {
+      if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+      const FILTER_RE = /current\s*(market|pair|symbol|instrument|asset)|hide\s*other|this\s*market|only\s*current/i;
+      const candidates = Array.from(document.querySelectorAll('input[type="checkbox"], button[role="checkbox"], button[role="switch"], [role="switch"]'));
+      for (const el of candidates) {
+        if (!el || (typeof isCortexOwnedElement === 'function' && isCortexOwnedElement(el))) continue;
+        const labelEl = el.closest('label') || el.parentElement;
+        const txt = `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''} ${labelEl ? (labelEl.innerText || labelEl.textContent || '') : ''}`.replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 90 || !FILTER_RE.test(txt)) continue;
+        const isChecked = el.tagName === 'INPUT'
+          ? Boolean(el.checked)
+          : (el.getAttribute('aria-checked') === 'true' || el.getAttribute('data-state') === 'checked');
+        if (isChecked) return el;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function isPositionsTableFilteredToCurrentMarket() {
+    return Boolean(findCurrentMarketPositionsFilterToggle());
+  }
+
+  async function uncheckCurrentMarketPositionsFilterIfNeeded(targetSymbol) {
+    try {
+      const curChartSym = getActiveTradeTimerChartSymbol();
+      if (isSameTradeTimerSymbol(targetSymbol, curChartSym)) return false;
+      const filterEl = findCurrentMarketPositionsFilterToggle();
+      if (!filterEl) return false;
+      if (typeof dispatchHypernovaClick === 'function') {
+        dispatchHypernovaClick(filterEl);
+      } else if (typeof filterEl.click === 'function') {
+        filterEl.click();
+      }
+      if (typeof waitForHypernovaCondition === 'function') {
+        await waitForHypernovaCondition(() => findHypernovaPositionRowBySymbol(targetSymbol), 450, 40);
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function findTradeTimerPositionRowWithScroll(symbol) {
+    if (typeof findHypernovaPositionRowBySymbol !== 'function') return null;
+    let rowInfo = findHypernovaPositionRowBySymbol(symbol);
+    if (rowInfo) return rowInfo;
+    try {
+      const found = typeof findHypernovaPositionsTableAndRows === 'function' ? findHypernovaPositionsTableAndRows() : null;
+      const table = found && found.table;
+      if (!table) return null;
+      let scroller = table.parentElement;
+      for (let up = 0; up < 5 && scroller; up++) {
+        if (scroller.scrollHeight > scroller.clientHeight + 24) break;
+        scroller = scroller.parentElement;
+      }
+      if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 24) return null;
+      const origScrollTop = scroller.scrollTop;
+      const step = Math.max(120, Math.floor(scroller.clientHeight * 0.75));
+      for (let pos = 0; pos <= scroller.scrollHeight; pos += step) {
+        scroller.scrollTop = pos;
+        await new Promise(r => setTimeout(r, 45));
+        rowInfo = findHypernovaPositionRowBySymbol(symbol);
+        if (rowInfo) return rowInfo;
+      }
+      scroller.scrollTop = origScrollTop;
+    } catch (e) {}
+    return null;
   }
 
   function readRecentOpenTradeKeys(nowMs = Date.now()) {
@@ -8257,6 +8368,10 @@
           symbol: t.symbol,
           side: t.side,
           entryPrice: t.entryPrice,
+          lastMarkPrice: t.lastMarkPrice ?? null,
+          sizeQty: t.sizeQty ?? null,
+          notionalUsd: t.notionalUsd ?? null,
+          lastUnrealizedPnl: (t.lastUnrealizedPnl !== undefined && t.lastUnrealizedPnl !== null) ? t.lastUnrealizedPnl : null,
           durationSec: t.durationSec,
           startedAt: t.startedAt,
           endsAt: t.endsAt,
@@ -8288,11 +8403,16 @@
     }
   }
 
-  function restorePersistedTradeTimersForKeys(allowedKeysSet, nowMs = Date.now()) {
+  function restorePersistedTradeTimersForKeys(allowedKeysSet, nowMs = Date.now(), { matchFirmAccount = null } = {}) {
     const saved = loadPersistedTradeTimersRaw();
     let restoredAny = false;
     for (const item of saved) {
-      if (!item || !item.key || !allowedKeysSet.has(item.key)) continue;
+      if (!item || !item.key) continue;
+      if (allowedKeysSet && !allowedKeysSet.has(item.key)) continue;
+      if (matchFirmAccount) {
+        if (item.firmId && matchFirmAccount.firmId && item.firmId !== matchFirmAccount.firmId) continue;
+        if (item.accountId && matchFirmAccount.accountId && item.accountId !== matchFirmAccount.accountId) continue;
+      }
       if (activeTradeTimers.has(item.key)) continue;
       if (!Number.isFinite(Number(item.endsAt)) || Number(item.endsAt) <= nowMs - 600000) continue;
       activeTradeTimers.set(item.key, {
@@ -8303,6 +8423,10 @@
         symbol: String(item.symbol || ''),
         side: item.side === 'short' ? 'short' : 'long',
         entryPrice: Number.isFinite(Number(item.entryPrice)) ? Number(item.entryPrice) : null,
+        lastMarkPrice: Number.isFinite(Number(item.lastMarkPrice)) && Number(item.lastMarkPrice) > 0 ? Number(item.lastMarkPrice) : null,
+        sizeQty: Number.isFinite(Number(item.sizeQty)) && Number(item.sizeQty) > 0 ? Number(item.sizeQty) : null,
+        notionalUsd: Number.isFinite(Number(item.notionalUsd)) && Number(item.notionalUsd) > 0 ? Number(item.notionalUsd) : null,
+        lastUnrealizedPnl: (item.lastUnrealizedPnl !== null && item.lastUnrealizedPnl !== undefined && Number.isFinite(Number(item.lastUnrealizedPnl))) ? Number(item.lastUnrealizedPnl) : null,
         durationSec: Math.max(5, Math.round(Number(item.durationSec) || 300)),
         startedAt: Number(item.startedAt) || nowMs,
         endsAt: Number(item.endsAt),
@@ -8322,6 +8446,12 @@
       renderTradeTimerHud();
     }
     return restoredAny;
+  }
+
+  function restorePersistedTradeTimersForAccount(firmId, accountId, nowMs = Date.now()) {
+    return restorePersistedTradeTimersForKeys(null, nowMs, {
+      matchFirmAccount: { firmId: String(firmId || 'venue'), accountId: String(accountId || 'default') }
+    });
   }
 
   function playTradeTimerChime(kind) {
@@ -8698,13 +8828,33 @@
     return saveTradeTimerTally(JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER_TALLY)));
   }
 
-  function evaluateTradeTimerPositionSync(positions = [], activeAccount = {}, positionsAuthoritative = false, accountChanged = false, nowMs = Date.now()) {
+  function evaluateTradeTimerPositionSync(positions = [], activeAccount = {}, positionsAuthoritative = false, accountChanged = false, nowMs = Date.now(), meta = {}) {
     const firmId = String((activeAccount && activeAccount.firmId) || (typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : '') || 'venue');
     const accountId = String((activeAccount && activeAccount.accountId) || 'default');
     const accountLabel = String((activeAccount && activeAccount.accountLabel) || (accountId === 'default' ? 'Default Account' : accountId));
+    const currentChartSym = normalizeTradeTimerSymbolForCompare(meta && meta.currentChartSymbol !== undefined ? meta.currentChartSymbol : getActiveTradeTimerChartSymbol());
+    const positionsFilteredToCurrentChart = Boolean(meta && meta.positionsFilteredToCurrentChart);
+    const reportedOpenCount = (meta && meta.reportedOpenCount !== null && meta.reportedOpenCount !== undefined && Number.isFinite(Number(meta.reportedOpenCount)))
+      ? Number(meta.reportedOpenCount)
+      : null;
 
     tradeTimerLastAuthoritative = Boolean(positionsAuthoritative);
     tradeTimerLastActiveAccount = { firmId, accountId, accountLabel };
+
+    // Detect chart instrument switch so transient DOM transitions never cancel off-chart timers!
+    if (currentChartSym && lastTradeTimerChartSymbol && currentChartSym !== lastTradeTimerChartSymbol) {
+      tradeTimerInstrumentSwitchSuppressUntil = nowMs + 2500;
+    }
+    if (currentChartSym) {
+      lastTradeTimerChartSymbol = currentChartSym;
+    }
+
+    // Immediately restore all persisted active timers for this firm+account so timers survive switching instruments even if Positions tab isn't visible yet!
+    const acctRestoreKey = `${firmId}::${accountId}`;
+    if (tradeTimerPersistedAccountRestoredKey !== acctRestoreKey) {
+      tradeTimerPersistedAccountRestoredKey = acctRestoreKey;
+      restorePersistedTradeTimersForAccount(firmId, accountId, nowMs);
+    }
 
     if (accountChanged || (tradeTimerBaselineAccountId && tradeTimerBaselineAccountId !== accountId)) {
       tradeTimerBaselineSeeded = false;
@@ -8760,6 +8910,16 @@
     if (!tradeTimerBaselineSeeded) {
       for (const [k, pos] of currentMap.entries()) {
         tradeTimerKnownOpenPositions.set(k, pos);
+        const existingTimer = activeTradeTimers.get(k);
+        if (existingTimer && !existingTimer.isPreview && existingTimer.side === pos.side) {
+          if (pos.entryPrice) existingTimer.entryPrice = pos.entryPrice;
+          if (pos.markPrice) existingTimer.lastMarkPrice = pos.markPrice;
+          if (pos.sizeQty) existingTimer.sizeQty = pos.sizeQty;
+          if (pos.notionalUsd) existingTimer.notionalUsd = pos.notionalUsd;
+          if (pos.unrealizedPnl !== null && pos.unrealizedPnl !== undefined && Number.isFinite(Number(pos.unrealizedPnl))) {
+            existingTimer.lastUnrealizedPnl = Number(pos.unrealizedPnl);
+          }
+        }
       }
       if (currentMap.size > 0) {
         restorePersistedTradeTimersForKeys(new Set(currentMap.keys()), nowMs);
@@ -8800,7 +8960,7 @@
           (!preRefreshInfo.side || preRefreshInfo.side === pos.side)
         );
         tradeTimerKnownOpenPositions.set(key, pos);
-        if (isSlowRefreshHydration) {
+        if (isSlowRefreshHydration || activeTradeTimers.has(key)) {
           restorePersistedTradeTimersForKeys(new Set([key]), nowMs);
         } else {
           newlyOpened.push(pos);
@@ -8824,15 +8984,50 @@
       }
     }
 
-    for (const [key, prev] of Array.from(tradeTimerKnownOpenPositions.entries())) {
-      if (prev.accountId !== accountId) continue;
-      if (!currentMap.has(key)) {
-        if (positionsAuthoritative) {
+    // Also update live PnL/mark for any persisted timer whose position wasn't in tradeTimerKnownOpenPositions yet
+    for (const [key, pos] of currentMap.entries()) {
+      const existingTimer = activeTradeTimers.get(key);
+      if (existingTimer && !existingTimer.isPreview && existingTimer.side === pos.side) {
+        if (pos.entryPrice) existingTimer.entryPrice = pos.entryPrice;
+        if (pos.markPrice) existingTimer.lastMarkPrice = pos.markPrice;
+        if (pos.sizeQty) existingTimer.sizeQty = pos.sizeQty;
+        if (pos.notionalUsd) existingTimer.notionalUsd = pos.notionalUsd;
+        if (pos.unrealizedPnl !== null && pos.unrealizedPnl !== undefined && Number.isFinite(Number(pos.unrealizedPnl))) {
+          existingTimer.lastUnrealizedPnl = Number(pos.unrealizedPnl);
+        }
+      }
+    }
+
+    // Closure detection: guard against filtered tables, virtualized partial tables, and chart-switch DOM transitions!
+    const tableMissingRowsByTabBadge = reportedOpenCount !== null && reportedOpenCount > currentMap.size;
+    const inInstrumentSwitchWindow = nowMs < tradeTimerInstrumentSwitchSuppressUntil;
+    const canConfirmClosures = Boolean(positionsAuthoritative && !tableMissingRowsByTabBadge && !inInstrumentSwitchWindow);
+
+    if (canConfirmClosures) {
+      for (const [key, prev] of Array.from(tradeTimerKnownOpenPositions.entries())) {
+        if (prev.accountId !== accountId) continue;
+        if (!currentMap.has(key)) {
+          // If the table is filtered to "Current Market Only", NEVER cancel positions on OTHER instruments!
+          if (positionsFilteredToCurrentChart && currentChartSym && !isSameTradeTimerSymbol(prev.symbol, currentChartSym)) {
+            continue;
+          }
           prev.missingTicks = (prev.missingTicks || 0) + 1;
           if (prev.missingTicks >= 2) {
             tradeTimerKnownOpenPositions.delete(key);
             closedKeys.push(key);
           }
+        }
+      }
+      // Also check persisted active timers that weren't in knownOpenPositions (e.g. restored after instrument switch)
+      for (const [key, t] of Array.from(activeTradeTimers.entries())) {
+        if (!t || t.isPreview || t.accountId !== accountId || t.status === 'flattened' || t.status === 'flattening') continue;
+        if (currentMap.has(key) || tradeTimerKnownOpenPositions.has(key)) continue;
+        if (positionsFilteredToCurrentChart && currentChartSym && !isSameTradeTimerSymbol(t.symbol, currentChartSym)) {
+          continue;
+        }
+        t._missingTicks = (t._missingTicks || 0) + 1;
+        if (t._missingTicks >= 2) {
+          closedKeys.push(key);
         }
       }
     }
@@ -8868,7 +9063,14 @@
 
   function syncTradeTimerPositions(positions, activeAccount, positionsAuthoritative, accountChanged) {
     const nowMs = Date.now();
-    const res = evaluateTradeTimerPositionSync(positions, activeAccount, positionsAuthoritative, accountChanged, nowMs);
+    const currentChartSymbol = getActiveTradeTimerChartSymbol();
+    const positionsFilteredToCurrentChart = isPositionsTableFilteredToCurrentMarket();
+    const reportedOpenCount = getPositionsTabReportedCount();
+    const res = evaluateTradeTimerPositionSync(positions, activeAccount, positionsAuthoritative, accountChanged, nowMs, {
+      currentChartSymbol,
+      positionsFilteredToCurrentChart,
+      reportedOpenCount
+    });
     const cfg = normalizeTradeTimerConfig(settings && settings.tradeTimer);
 
     for (const revKey of res.reversedKeys) {
@@ -9124,7 +9326,15 @@
     }
 
     // Verify position is still open before firing flatten (unless user manually clicked Flatten Now)
-    if (!manualForce && tradeTimerLastAuthoritative && !tradeTimerKnownOpenPositions.has(timer.key)) {
+    const isFilteredToCurrentOnly = isPositionsTableFilteredToCurrentMarket();
+    const currentChartSym = getActiveTradeTimerChartSymbol();
+    const isTimerOnCurrentChart = !currentChartSym || isSameTradeTimerSymbol(symbol, currentChartSym);
+    const canTrustMissingFromKnown = Boolean(
+      tradeTimerLastAuthoritative &&
+      (!isFilteredToCurrentOnly || isTimerOnCurrentChart) &&
+      (getPositionsTabReportedCount() === null || getPositionsTabReportedCount() <= tradeTimerKnownOpenPositions.size)
+    );
+    if (!manualForce && canTrustMissingFromKnown && !tradeTimerKnownOpenPositions.has(timer.key)) {
       cancelTradeTimer(timer.key, { silent: true, reason: 'already_closed' });
       if (typeof showToast === 'function') {
         showToast(`⏱ Trade Timer: ${symbol} is already closed — skipped flatten`, 3000);
@@ -9133,7 +9343,7 @@
     }
 
     // Capture fresh live PnL / mark-price snapshot right before executing Market Close
-    const preFlattenSnapshot = captureTradeTimerPositionSnapshot(timer);
+    let preFlattenSnapshot = captureTradeTimerPositionSnapshot(timer);
 
     timer.status = 'flattening';
     renderTradeTimerHud();
@@ -9148,23 +9358,44 @@
     let nativeSnap = null;
 
     try {
-      // 1. Try fast native TradingView chart close bridge first (Vest / Hypernova / MFP)
-      const nativeRes = await requestMainWorldNativeClose(symbol, timer.side, 240);
-      const closedNative = Boolean(nativeRes && nativeRes.closedViaNative);
-      nativeSnap = (nativeRes && nativeRes.snapshot) || null;
-      if (closedNative) {
-        triggered = true;
-        if (typeof autoConfirmAnyExchangeCloseDialog === 'function') {
-          await autoConfirmAnyExchangeCloseDialog(750);
+      // 1. Only try Main World native TradingView chart close bridge when viewing THIS exact instrument's chart!
+      if (isTimerOnCurrentChart) {
+        const nativeRes = await requestMainWorldNativeClose(symbol, timer.side, 240);
+        const closedNative = Boolean(nativeRes && nativeRes.closedViaNative);
+        nativeSnap = (nativeRes && nativeRes.snapshot) || null;
+        if (closedNative) {
+          triggered = true;
+          if (typeof autoConfirmAnyExchangeCloseDialog === 'function') {
+            await autoConfirmAnyExchangeCloseDialog(750);
+          }
         }
-      } else {
-        // 2. Proven multi-venue DOM Positions-table Market Close fallback
+      }
+
+      if (!triggered) {
+        // 2. Proven multi-venue DOM Positions-table Market Close (works cross-instrument without switching charts!)
         if (typeof ensureHypernovaPositionsTabActive === 'function') {
           await ensureHypernovaPositionsTabActive();
         }
-        let rowInfo = typeof findHypernovaPositionRowBySymbol === 'function'
-          ? findHypernovaPositionRowBySymbol(symbol)
-          : null;
+        // If user filtered Positions table to "Current Market Only", temporarily uncheck it so off-chart row appears
+        if (!isTimerOnCurrentChart) {
+          await uncheckCurrentMarketPositionsFilterIfNeeded(symbol);
+        }
+        // Re-capture fresh live PnL now that the Positions table is active & showing the target symbol!
+        const refreshedSnap = captureTradeTimerPositionSnapshot(timer);
+        if (refreshedSnap) {
+          preFlattenSnapshot = {
+            ...preFlattenSnapshot,
+            entryPrice: refreshedSnap.entryPrice ?? preFlattenSnapshot.entryPrice,
+            exitPrice: refreshedSnap.exitPrice ?? preFlattenSnapshot.exitPrice,
+            sizeQty: refreshedSnap.sizeQty ?? preFlattenSnapshot.sizeQty,
+            notionalUsd: refreshedSnap.notionalUsd ?? preFlattenSnapshot.notionalUsd,
+            unrealizedPnl: (refreshedSnap.unrealizedPnl !== null && refreshedSnap.unrealizedPnl !== undefined)
+              ? refreshedSnap.unrealizedPnl
+              : preFlattenSnapshot.unrealizedPnl
+          };
+        }
+
+        let rowInfo = await findTradeTimerPositionRowWithScroll(symbol);
         if (rowInfo && rowInfo.isMobileCard && !rowInfo.closeTrigger && rowInfo.mobileExpandBtn && typeof dispatchHypernovaClick === 'function') {
           didAutoExpandMobileCard = true;
           dispatchHypernovaClick(rowInfo.mobileExpandBtn);
@@ -9201,7 +9432,8 @@
               await autoConfirmAnyExchangeCloseDialog(950);
             }
             triggered = true;
-          } else if (typeof executeTopWindowFlatten === 'function') {
+          } else if (isTimerOnCurrentChart && tradeTimerKnownOpenPositions.size <= 1 && typeof executeTopWindowFlatten === 'function') {
+            // Only use generic top-window flatten when viewing this exact instrument with a single open position (never flatten wrong instrument!)
             executeTopWindowFlatten({ symbol });
             if (typeof autoConfirmAnyExchangeCloseDialog === 'function') {
               await autoConfirmAnyExchangeCloseDialog(950);
@@ -9666,6 +9898,7 @@
     }
 
     const nowMs = Date.now();
+    const curChartSym = getActiveTradeTimerChartSymbol();
     const htmlParts = [];
     for (const t of activeTradeTimers.values()) {
       const remMs = Math.max(0, t.endsAt - nowMs);
@@ -9674,6 +9907,7 @@
       const isExp = t.status === 'expired';
       const isFlattening = t.status === 'flattening';
       const isFlattened = t.status === 'flattened';
+      const isOffChart = Boolean(!t.isPreview && curChartSym && !isSameTradeTimerSymbol(t.symbol, curChartSym));
       const stateCls = isFlattened
         ? 'is-flattened'
         : (isFlattening ? 'is-flattening' : (isExp ? 'is-expired' : (isWarn ? 'is-warning' : (t.armed ? 'is-armed' : 'is-unarmed'))));
@@ -9681,13 +9915,20 @@
         ? '✓ FLAT'
         : (isFlattening ? 'CLOSING...' : formatTradeTimerCountdown(remMs));
       const safeKey = escapeHtml(t.key);
+      const hasLivePnl = t.lastUnrealizedPnl !== null && t.lastUnrealizedPnl !== undefined && Number.isFinite(Number(t.lastUnrealizedPnl));
+      const livePnlStr = hasLivePnl ? formatTradeTimerUsdSigned(t.lastUnrealizedPnl) : '';
+      const livePnlCls = hasLivePnl ? (Number(t.lastUnrealizedPnl) > 0.004 ? 'is-pos' : (Number(t.lastUnrealizedPnl) < -0.004 ? 'is-neg' : 'is-flat')) : '';
+      const symTitle = isOffChart
+        ? `${t.side.toUpperCase()} ${t.symbol} — tracking live in background while viewing another chart (will auto-flatten from Positions table)`
+        : `${t.side.toUpperCase()} ${t.symbol}`;
 
       htmlParts.push(`
-        <div class="vest-tt-pill ${stateCls}" data-tt-key="${safeKey}">
+        <div class="vest-tt-pill ${stateCls} ${isOffChart ? 'is-other-instrument' : ''}" data-tt-key="${safeKey}">
           <div class="vest-tt-pill-row">
             <span class="vest-tt-pill-grip" title="Drag timer">⋮⋮</span>
             <span class="vest-tt-pill-dot ${t.side === 'short' ? 'is-short' : 'is-long'}"></span>
-            <span class="vest-tt-pill-sym" title="${escapeHtml(`${t.side.toUpperCase()} ${t.symbol}`)}">${escapeHtml(t.symbol)}${t.isPreview ? ' <em style="opacity:0.7;font-style:normal;">(DEMO)</em>' : ''}</span>
+            <span class="vest-tt-pill-sym" title="${escapeHtml(symTitle)}">${escapeHtml(t.symbol)}${isOffChart ? '<span class="vest-tt-offchart-tag" title="Other instrument — tracked in background">↗</span>' : ''}${t.isPreview ? ' <em style="opacity:0.7;font-style:normal;">(DEMO)</em>' : ''}</span>
+            <span class="vest-tt-pill-pnl ${livePnlCls}" data-tt-pnl="${safeKey}" style="${hasLivePnl ? '' : 'display:none;'}">${escapeHtml(livePnlStr)}</span>
             <span class="vest-tt-pill-clock" data-tt-clock="${safeKey}">${clockText}</span>
             <div class="vest-tt-pill-btns">
               ${isExp
@@ -9741,10 +9982,16 @@
     if (pills.length !== activeTradeTimers.size) {
       needsFullRender = true;
     } else {
+      const curChartSym = getActiveTradeTimerChartSymbol();
       for (const pill of pills) {
         const key = pill.getAttribute('data-tt-key');
         const t = activeTradeTimers.get(key);
         if (!t) {
+          needsFullRender = true;
+          break;
+        }
+        const isOffChart = Boolean(!t.isPreview && curChartSym && !isSameTradeTimerSymbol(t.symbol, curChartSym));
+        if (isOffChart !== pill.classList.contains('is-other-instrument')) {
           needsFullRender = true;
           break;
         }
@@ -9757,6 +10004,19 @@
           break;
         }
         pill.classList.toggle('is-warning', isWarn);
+        const pnlEl = pill.querySelector('.vest-tt-pill-pnl');
+        if (pnlEl) {
+          const hasLivePnl = t.lastUnrealizedPnl !== null && t.lastUnrealizedPnl !== undefined && Number.isFinite(Number(t.lastUnrealizedPnl));
+          if (hasLivePnl) {
+            pnlEl.style.display = '';
+            pnlEl.textContent = formatTradeTimerUsdSigned(t.lastUnrealizedPnl);
+            pnlEl.classList.toggle('is-pos', Number(t.lastUnrealizedPnl) > 0.004);
+            pnlEl.classList.toggle('is-neg', Number(t.lastUnrealizedPnl) < -0.004);
+            pnlEl.classList.toggle('is-flat', Math.abs(Number(t.lastUnrealizedPnl)) <= 0.004);
+          } else {
+            pnlEl.style.display = 'none';
+          }
+        }
         const clockEl = pill.querySelector('.vest-tt-pill-clock');
         if (clockEl && t.status === 'running') {
           clockEl.textContent = formatTradeTimerCountdown(remMs);
@@ -34075,6 +34335,11 @@ if (activeTab === 'diagnostics') {
         }
         if (typeof installOrderTicketTpSlPreviewListeners === 'function') {
           installOrderTicketTpSlPreviewListeners();
+        }
+        if (isAutoTrailSupportedHost() && typeof restorePersistedTradeTimersForAccount === 'function' && typeof getActiveTradingAccountIdentity === 'function') {
+          const bootAcct = getActiveTradingAccountIdentity();
+          restorePersistedTradeTimersForAccount(bootAcct.firmId, bootAcct.accountId);
+          if (typeof renderTradeTimerTallyPill === 'function') renderTradeTimerTallyPill();
         }
         // Run background update check on page refresh / load, then poll every 5 seconds while tab is visible
         triggerQuickUpdateCheck(false);

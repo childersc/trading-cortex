@@ -5327,10 +5327,13 @@
       case 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE': {
         const reqId = payload && payload.reqId;
         const targetSym = normalizeHypernovaMainSymbol((payload && payload.symbol) || latestHypernovaSymbolKey || '');
+        const activeChartSym = normalizeHypernovaMainSymbol(latestHypernovaSymbolKey || '');
         let closedViaNative = false;
         let snapshot = null;
         try {
-          const rec = (targetSym && latestNativeClosePosBySymbol.get(targetSym)) || null;
+          // Strict cross-instrument guard: only invoke native chart close when the active chart matches targetSym!
+          const chartMatchesTarget = Boolean(targetSym && (!activeChartSym || activeChartSym === targetSym));
+          const rec = (chartMatchesTarget && latestNativeClosePosBySymbol.get(targetSym)) || null;
           if (rec && (Date.now() - rec.updatedAt) <= 15000) {
             const liveExitPx = (Number.isFinite(latestChartMarketPrice) && latestChartMarketPrice > 0)
               ? latestChartMarketPrice
@@ -18162,6 +18165,10 @@
   function recordNativePositionForTradeTimer(pos, symbolKey) {
     const sym = normalizeHypernovaMainSymbol((pos && pos.symbol) || symbolKey || '');
     if (!sym) return;
+    // Clear stale entries from other instruments so nativeCloseFn always belongs strictly to the active chart!
+    for (const k of Array.from(latestNativeClosePosBySymbol.keys())) {
+      if (k !== sym) latestNativeClosePosBySymbol.delete(k);
+    }
     if (pos && ((Number.isFinite(Number(pos.entryPrice)) && Number(pos.entryPrice) > 0) || (Number.isFinite(Number(pos.sizeQty || pos.size)) && Number(pos.sizeQty || pos.size) !== 0))) {
       const sizeQtyNum = Number(pos.sizeQty !== undefined ? pos.sizeQty : pos.size);
       const notionalNum = Number(pos.notionalUsd);

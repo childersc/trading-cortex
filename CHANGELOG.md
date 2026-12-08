@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.204`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.205`) are documented in this file.
+
+---
+
+## [v1.1.205] — 2026-12-07
+
+### 🧭 Cross-Instrument Trade Timer Tracking, Live Pill PnL & Exact-Symbol Auto-Flatten
+- **Persistent Multi-Instrument Tracking Across Chart Switches (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Added account-wide boot & switch restoration (`restorePersistedTradeTimersForAccount`) so active Trade Timers (along with their latest unrealized PnL, entry price, and mark price) stay immediately visible and ticking in `#vest-trade-timer-hud` even when you switch to a different instrument chart via SPA navigation or full page load (e.g., opening `NVDA-PERP` and switching to `BTC-PERP`).
+  - Added a live unrealized PnL pill badge (e.g., `+$18.40` / `-$6.40`) and subtle `↗` off-chart indicator on each floating countdown pill so you can monitor every open timed trade across all instruments in real time from any chart.
+  - Added `isPositionsTableFilteredToCurrentMarket()`, `getPositionsTabReportedCount()`, and a 2.5s chart-transition grace window (`tradeTimerInstrumentSwitchSuppressUntil`) so switching charts, checking "Current Market Only", or having virtualized off-screen rows in `Positions (N)` never falsely cancels timers on other instruments.
+- **Zero-Mistake Cross-Instrument Auto-Flatten (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Enforced strict symbol matching in both Isolated World and Main World (`VEST_TV_TRADE_TIMER_NATIVE_CLOSE` verifies active chart symbol matches target and clears stale off-chart `nativeCloseFn` entries on switch).
+  - When an off-chart timer hits `00:00`, Cortex skips the active chart's native close bridge, activates the Positions tab (`ensureHypernovaPositionsTabActive`), temporarily clears any "Current Market Only" filter (`uncheckCurrentMarketPositionsFilterIfNeeded`), re-captures the freshest live PnL right before closing, scrolls virtualized position tables if needed (`findTradeTimerPositionRowWithScroll`), clicks Close → Market on **that exact instrument's row**, logs its PnL into the Running Tally, and pops the Profit / Loss modal without ever touching other open trades or switching charts.
+- **Expanded Regression Suite (`tests/trade-timer-flatten.test.js`)**:
+  - Added 3 cross-instrument tests (15/15 passing) covering SPA/full-reload persistence across charts, filtered/virtualized table non-cancellation, and exact-symbol off-chart auto-flatten with fresh PnL capture.
 
 ---
 
