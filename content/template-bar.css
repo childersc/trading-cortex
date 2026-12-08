@@ -7222,6 +7222,55 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #vest-hn-order-drawe
   font-variant-numeric: tabular-nums;
 }
 
+.vest-tt-pos-switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: -3px;
+}
+
+.vest-tt-pos-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.vest-tt-pos-chip:hover {
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #f8fafc;
+}
+
+.vest-tt-pos-chip.is-active {
+  border-color: rgba(56, 189, 248, 0.9);
+  background: rgba(14, 165, 233, 0.22);
+  color: #f0f9ff;
+}
+
+.vest-tt-pos-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.vest-tt-pos-chip-dot.is-long {
+  background: #34d399;
+}
+
+.vest-tt-pos-chip-dot.is-short {
+  background: #f87171;
+}
+
 .vest-tt-question {
   font-size: 12.5px;
   font-weight: 600;

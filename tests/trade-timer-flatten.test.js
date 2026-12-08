@@ -22,6 +22,18 @@ const configBlock = extractBetween(
   'const DEFAULT_ORDER_BLOCKS = {'
 ).replace('const DEFAULT_ORDER_BLOCKS = {', '');
 
+const mathSideBlock = extractBetween(
+  isoSrc,
+  'function inferPositionSideFromMath(',
+  'function scrapeHypernovaMobilePositions()'
+).replace('function scrapeHypernovaMobilePositions()', '');
+
+const apiExtractBlock = extractBetween(
+  mainSrc,
+  'function extractOpenPositionsFromApiPayload(',
+  'function scanReactFiberForOpenPositions()'
+).replace('function scanReactFiberForOpenPositions()', '');
+
 const engineBlock = extractBetween(
   isoSrc,
   '// === CORTEX TRADE TIMER AUTO-FLATTEN ENGINE ===',
@@ -95,6 +107,7 @@ function createSandbox(overrides = {}) {
       }
     },
     normalizeHypernovaBaseSymbol: (s) => String(s || '').trim().toUpperCase().replace(/-USD.*$/, ''),
+    normalizeHypernovaMainSymbol: (s) => String(s || '').trim().toUpperCase().replace(/[-/](USD|USDT|USDC|PERP).*$/, ''),
     getChartVisualsHostFirmId: () => activeAccount.firmId,
     getChartVisualsHostDisplayName: () => 'Hypernova',
     getActiveTradingAccountIdentity: () => activeAccount,
@@ -129,7 +142,7 @@ function createSandbox(overrides = {}) {
 
   vm.createContext(sandbox);
   vm.runInContext(
-    `${configBlock}\n${engineBlock}\n` +
+    `${configBlock}\n${mathSideBlock}\n${apiExtractBlock}\n${engineBlock}\n` +
     `this.__tt = {\n` +
     `  DEFAULT_TRADE_TIMER,\n` +
     `  DEFAULT_TRADE_TIMER_TALLY,\n` +
@@ -140,6 +153,8 @@ function createSandbox(overrides = {}) {
     `  formatTradeTimerCountdown,\n` +
     `  formatTradeTimerBadge,\n` +
     `  formatTradeTimerSummary,\n` +
+    `  inferPositionSideFromMath,\n` +
+    `  extractOpenPositionsFromApiPayload,\n` +
     `  makeTradeTimerPosKey,\n` +
     `  evaluateTradeTimerPositionSync,\n` +
     `  syncTradeTimerPositions,\n` +
@@ -164,7 +179,8 @@ function createSandbox(overrides = {}) {
     `  tradeTimerKnownOpenPositions,\n` +
     `  getBootAt: () => tradeTimerBootAt,\n` +
     `  setBootAt: (v) => { tradeTimerBootAt = v; },\n` +
-    `  isBaselineSeeded: () => tradeTimerBaselineSeeded\n` +
+    `  isBaselineSeeded: () => tradeTimerBaselineSeeded,\n` +
+    `  hasSeenAuthoritativeTable: () => tradeTimerEverSawAuthoritativeTable\n` +
     `};`,
     sandbox
   );
@@ -898,6 +914,173 @@ async function runTests() {
     assert.strictEqual(tally.losses, 0);
     assert.strictEqual(tally.totalPnlUsd, 25.00);
     assert.strictEqual(tally.history[0].symbol, 'NVDA-PERP');
+  });
+
+  await test('16. Delayed first authoritative Positions table (loaded on Open Orders tab for 12s) NEVER false-pops pre-existing ANT/NVDA', () => {
+    const acct = { firmId: 'hypernova', accountId: 'A23', accountLabel: 'A23' };
+    const sb = createSandbox({ activeAccount: acct, currentInstrument: 'STRK/USD' });
+    const t0 = sb.__tt.getBootAt();
+
+    // User loads page on Open Orders tab -> positionsAuthoritative is false for >2.8s so baseline times out non-authoritatively
+    const rWait = sb.__tt.evaluateTradeTimerPositionSync([], acct, false, false, t0 + 4000, { currentChartSymbol: 'STRK' });
+    assert.strictEqual(rWait.newlyOpened.length, 0);
+    assert.strictEqual(sb.__tt.isBaselineSeeded(), true);
+    assert.strictEqual(sb.__tt.hasSeenAuthoritativeTable(), false);
+
+    // 8 seconds later, user clicks Positions (3) revealing pre-existing ANT short & NVDA long -> MUST seed silently (0 popups!)
+    const rFirstAuth = sb.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'ANT', side: 'short', entryPrice: 115.07, markPrice: 115.49, sizeQty: 2.36, unrealizedPnl: -0.99 },
+        { symbol: 'NVDA', side: 'long', entryPrice: 133.26, markPrice: 133.01, sizeQty: 14.616, unrealizedPnl: -3.66 }
+      ],
+      acct,
+      true,
+      false,
+      t0 + 12000,
+      { currentChartSymbol: 'STRK' }
+    );
+    assert.strictEqual(rFirstAuth.newlyOpened.length, 0, 'First authoritative table mount MUST NEVER pop pre-existing ANT or NVDA');
+    assert.strictEqual(rFirstAuth.baselineJustSeeded, true);
+    assert.strictEqual(sb.__tt.hasSeenAuthoritativeTable(), true);
+
+    // Immediately after, user opens a genuinely NEW LONG STRK -> ONLY STRK pops!
+    const rStrkOpen = sb.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'STRK', side: 'long', entryPrice: 0.06230, markPrice: 0.06089, sizeQty: 453.7, unrealizedPnl: -0.64 },
+        { symbol: 'ANT', side: 'short', entryPrice: 115.07, markPrice: 115.49, sizeQty: 2.36, unrealizedPnl: -0.99 },
+        { symbol: 'NVDA', side: 'long', entryPrice: 133.26, markPrice: 133.01, sizeQty: 14.616, unrealizedPnl: -3.66 }
+      ],
+      acct,
+      true,
+      false,
+      t0 + 14000,
+      { currentChartSymbol: 'STRK' }
+    );
+    assert.strictEqual(rStrkOpen.newlyOpened.length, 1);
+    assert.strictEqual(rStrkOpen.newlyOpened[0].symbol, 'STRK');
+    assert.strictEqual(rStrkOpen.newlyOpened[0].side, 'long');
+  });
+
+  await test('17. Non-authoritative API side blip & unchanged-entry side correction NEVER pop phantom ANT reversal timers', () => {
+    const acct = { firmId: 'hypernova', accountId: 'A23', accountLabel: 'A23' };
+    const sb = createSandbox({ activeAccount: acct, currentInstrument: 'STRK/USD' });
+    const t0 = sb.__tt.getBootAt();
+
+    // Authoritative baseline with ANT SHORT @ $115.07 and NVDA LONG @ $133.26
+    sb.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'ANT', side: 'short', entryPrice: 115.07, markPrice: 115.49, sizeQty: 2.36, unrealizedPnl: -0.99 },
+        { symbol: 'NVDA', side: 'long', entryPrice: 133.26, markPrice: 133.01, sizeQty: 14.616, unrealizedPnl: -3.66 }
+      ],
+      acct,
+      true,
+      false,
+      t0 + 1500,
+      { currentChartSymbol: 'STRK' }
+    );
+
+    // Case A: Non-authoritative API fallback reports ANT with bogus side='long' (same entryPrice $115.07) -> MUST NOT reverse or pop!
+    const rApiBlip = sb.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'ANT', side: 'long', entryPrice: 115.07, markPrice: 115.49, sizeQty: 2.36, unrealizedPnl: -0.99 },
+        { symbol: 'NVDA', side: 'long', entryPrice: 133.26, markPrice: 133.01, sizeQty: 14.616, unrealizedPnl: -3.66 }
+      ],
+      acct,
+      false,
+      false,
+      t0 + 3000,
+      { currentChartSymbol: 'STRK' }
+    );
+    assert.strictEqual(rApiBlip.newlyOpened.length, 0, 'Non-authoritative API side mismatch must NEVER trigger Trade Timer popup');
+    assert.strictEqual(rApiBlip.reversedKeys.length, 0);
+    const antKey = sb.__tt.makeTradeTimerPosKey('hypernova', 'A23', 'ANT');
+    assert.strictEqual(sb.__tt.tradeTimerKnownOpenPositions.get(antKey).side, 'short', 'Known authoritative short side must survive API blip');
+
+    // Case B: Authoritative side-scrape correction with IDENTICAL entryPrice ($115.07) must NOT pop a bogus reversal,
+    // and must quietly fix an existing timer's side if it had been mis-tagged!
+    const antTimer = sb.__tt.startTradeTimerForPosition(
+      { key: antKey, firmId: 'hypernova', accountId: 'A23', symbol: 'ANT', side: 'long', entryPrice: 115.07 },
+      300,
+      true,
+      { nowMs: t0 + 3200 }
+    );
+    const rSameEntryFix = sb.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'ANT', side: 'short', entryPrice: 115.07, markPrice: 115.51, sizeQty: 2.36, unrealizedPnl: -1.04 }
+      ],
+      acct,
+      true,
+      false,
+      t0 + 4000,
+      { currentChartSymbol: 'STRK' }
+    );
+    assert.strictEqual(rSameEntryFix.newlyOpened.length, 0);
+    assert.strictEqual(rSameEntryFix.reversedKeys.length, 0);
+    assert.strictEqual(antTimer.side, 'short', 'Authoritative same-entry correction must fix HUD timer side from long -> short');
+    assert.strictEqual(antTimer.lastUnrealizedPnl, -1.04);
+  });
+
+  await test('18. Mathematical side inference & protobuf API extraction accurately classify ANT SHORT, STRK LONG, NVDA LONG', () => {
+    const sb = createSandbox();
+    const tt = sb.__tt;
+
+    // Exact Hypernova screenshot figures for ANT SHORT: Entry $115.07, Mark $115.49, PnL -$0.99, Breach $128.54, SL $117.12
+    assert.strictEqual(tt.inferPositionSideFromMath({ entryPrice: 115.07, markPrice: 115.49, breachPrice: 128.54, slPrice: 117.12, unrealizedPnl: -0.99 }), 'short');
+    assert.strictEqual(tt.inferPositionSideFromMath({ entryPrice: 115.07, markPrice: 115.49, unrealizedPnl: -0.99 }), 'short');
+    assert.strictEqual(tt.inferPositionSideFromMath({ entryPrice: 115.07, markPrice: 115.49, slPrice: 117.12 }), 'short');
+
+    // Exact Hypernova screenshot figures for STRK LONG: Entry $0.06230, Mark $0.06089, PnL -$0.64, SL $0.05664
+    assert.strictEqual(tt.inferPositionSideFromMath({ entryPrice: 0.06230, markPrice: 0.06089, slPrice: 0.05664, unrealizedPnl: -0.64 }), 'long');
+
+    // Exact Hypernova screenshot figures for NVDA LONG: Entry $133.26, Mark $133.01, PnL -$3.66, Breach $130.94, SL $132.38
+    assert.strictEqual(tt.inferPositionSideFromMath({ entryPrice: 133.26, markPrice: 133.01, breachPrice: 130.94, slPrice: 132.38, unrealizedPnl: -3.66 }), 'long');
+
+    // Main World API extractor with numeric protobuf side enums (e.g. side: 2) must infer 'short' from breach/PnL/SL, NOT default to 'long'!
+    const apiPositions = tt.extractOpenPositionsFromApiPayload({
+      positions: [
+        { symbol: 'ANT', side: 2, quantity: '2.36', entryPrice: '115.07', markPrice: '115.49', unrealizedPnl: '-0.99', breachPrice: '128.54' },
+        { symbol: 'STRK', side: 1, quantity: '453.7', entryPrice: '0.06230', markPrice: '0.06089', unrealizedPnl: '-0.64', stopLossPrice: '0.05664' },
+        { symbol: 'UNKNOWN', side: 2, quantity: '1', entryPrice: '100' } // no math -> must emit null, NOT bogus 'long'!
+      ]
+    }, '/api/positions');
+    const antApi = apiPositions.find(p => p.symbol === 'ANT');
+    const strkApi = apiPositions.find(p => p.symbol === 'STRK');
+    const unkApi = apiPositions.find(p => p.symbol === 'UNKNOWN');
+    assert.ok(antApi && antApi.side === 'short', `Expected ANT API side=short, got ${antApi && antApi.side}`);
+    assert.ok(strkApi && strkApi.side === 'long', `Expected STRK API side=long, got ${strkApi && strkApi.side}`);
+    assert.ok(unkApi && unkApi.side === null, `Expected ambiguous numeric-enum API side=null (not blind 'long'), got ${unkApi && unkApi.side}`);
+  });
+
+  await test('19. Active-chart prioritization & modal anti-hijack safety guards (boundPos, symbol on button, 450ms Enter grace, switcher chips)', () => {
+    const acct = { firmId: 'hypernova', accountId: 'A23', accountLabel: 'A23' };
+    const sb = createSandbox({ activeAccount: acct, currentInstrument: 'STRK/USD' });
+    const t0 = sb.__tt.getBootAt();
+
+    // Seed flat authoritative baseline
+    sb.__tt.evaluateTradeTimerPositionSync([], acct, true, false, t0 + 1500, { currentChartSymbol: 'STRK' });
+
+    // Even if ANT appears BEFORE STRK in positions array on the same tick, active chart STRK MUST be sorted FIRST!
+    const multiOpen = sb.__tt.evaluateTradeTimerPositionSync(
+      [
+        { symbol: 'ANT', side: 'short', entryPrice: 115.07, sizeQty: 2.36 },
+        { symbol: 'STRK', side: 'long', entryPrice: 0.06230, sizeQty: 453.7 }
+      ],
+      acct,
+      true,
+      false,
+      t0 + 3000,
+      { currentChartSymbol: 'STRK' }
+    );
+    assert.strictEqual(multiOpen.newlyOpened.length, 2);
+    assert.strictEqual(multiOpen.newlyOpened[0].symbol, 'STRK', 'Active chart symbol STRK MUST be prioritized first');
+    assert.strictEqual(multiOpen.newlyOpened[1].symbol, 'ANT');
+
+    // Structural guards in content-isolated.js & template-bar.css
+    assert.ok(isoSrc.includes('const boundPos = {'), 'Modal must closure-pin boundPos');
+    assert.ok(isoSrc.includes('⚡ Start & Arm ${symLabel}'), 'Start button must explicitly display target symbol');
+    assert.ok(isoSrc.includes('elapsedMs >= 450 && active && tradeTimerModalEl.contains(active)'), 'Enter key must enforce 450ms grace and inside-modal focus');
+    assert.ok(isoSrc.includes('vest-tt-pos-switcher'), 'Manual multi-position modal switcher chips missing');
+    assert.ok(cssSrc.includes('.vest-tt-pos-switcher'), 'Modal switcher chips CSS missing');
   });
 
   console.log(`\nAll ${passed} Trade Timer tests passed!`);

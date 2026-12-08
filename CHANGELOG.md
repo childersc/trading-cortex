@@ -1,6 +1,22 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.205`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.206`) are documented in this file.
+
+---
+
+## [v1.1.206] — 2026-12-08
+
+### 🛡️ Fixed Phantom Off-Chart Trade Timers & Short/Long Side Detection (Hypernova / Multi-Position Guard)
+- **Eliminated Phantom Timers on Pre-Existing Positions (`content/content-isolated.js`)**:
+  - Added a strict first-authoritative-table baseline guard (`tradeTimerEverSawAuthoritativeTable`, reset on account switches) so loading a venue on a non-Positions tab (e.g., `Open Orders` or minimized panel) and switching to `Positions (N)` later seeds all pre-existing trades silently instead of bulk-popping old positions like `ANT` or `NVDA`.
+  - Blocked non-authoritative API/cache snapshots from emitting `newlyOpened` or `reversedKeys` events, and hardened reversal detection so a side-scrape correction with an unchanged `entryPrice` quietly corrects the position/HUD side (dot color) instead of triggering a fake Trade Timer popup.
+  - Prioritized the active chart symbol first whenever multiple trades open simultaneously, and upgraded `getActiveTradeTimerChartSymbol()` + `openTradeTimerForCurrentOpenTrade()` to read live exchange DOM market headers (`[data-testid="symbol-toolbar-trigger-label"]`, `[data-chart-market]`) before falling back to `currentInstrument` or URL path.
+- **Bulletproof Mathematical SHORT / LONG Detection (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Added `inferPositionSideFromMath()` (using Breach/Liquidation vs Entry, Mark-vs-Entry PnL sign, and Stop Loss vs Mark) across desktop table scraping, mobile card scraping, API ingestion, and Main World API/React Fiber extraction (`extractOpenPositionsFromApiPayload`) so Hypernova numeric protobuf enums (e.g., `side: 2`) no longer fall back to bogus `'long'` and cause false side-flip popups or wrong green dots on SHORT positions.
+- **Modal Target Pinning, Explicit Symbol on Start Button & Anti-Accidental-`Enter` Guard (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Closure-pinned `boundPos` / `boundKey` inside `openTradeTimerPromptModal()`, printed the target symbol directly on the Start button (`⚡ Start & Arm STRK (5m)`), added clickable multi-position switcher chips (`.vest-tt-pos-switcher`) when manually opened with multiple open trades, prevented stealing focus from exchange order-ticket inputs, and required deliberate `Enter` inside the modal after a 450ms grace period so stray `Enter` keys can never silently arm a timer on another symbol.
+- **Expanded Regression Suite (`tests/trade-timer-flatten.test.js`)**:
+  - Added 4 targeted regression tests (19/19 passing) covering delayed first-authoritative table seeding, non-authoritative API side blips, unchanged-entry side correction, exact Hypernova `ANT`/`STRK`/`NVDA` math & protobuf API side extraction, active-chart prioritization, and modal safety guards.
 
 ---
 

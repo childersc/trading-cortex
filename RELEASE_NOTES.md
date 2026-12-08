@@ -1,3 +1,12 @@
+Trading Cortex v1.1.206 — Fixed Wrong-Symbol Phantom Trade Timers & Short/Long Detection
+
+- **No More Phantom Timers on Other Open Positions (`v1.1.206`)**:
+  - Fixed a bug on **Hypernova** and multi-position accounts where opening a new trade (e.g., **`STRK`**) could trigger or accidentally arm a timer on a different pre-existing open position (e.g., **`ANT`**) when the Positions table mounted late or an API snapshot mismatched a SHORT position's side.
+  - Pre-existing positions now always seed silently on the first authoritative Positions table load, non-authoritative API snapshots can no longer fire false reversal popups, and the active chart's symbol is always prioritized first using the live exchange market header.
+- **Accurate SHORT / LONG Detection & Modal Target Safeguards (`v1.1.206`)**:
+  - Added mathematical side verification (Breach price vs Entry, Mark-vs-Entry PnL sign, and Stop Loss vs Mark) across DOM scraping and API/React state capture so SHORT positions (like **`ANT` SHORT**) are never misclassified as LONG or shown with a green dot.
+  - The Trade Timer modal now prints the exact instrument right on the action button (e.g., **`⚡ Start & Arm STRK (5m)`**), includes 1-click position switcher chips when opened manually with multiple open trades, avoids stealing focus while typing in an order ticket, and ignores stray `Enter` presses outside the modal or within 450ms of opening.
+
 Trading Cortex v1.1.205 — Cross-Instrument Trade Timer Tracking & Exact-Symbol Auto-Flatten
 
 - **Follows Open Trades Across Instrument Switches (`v1.1.205`)**:

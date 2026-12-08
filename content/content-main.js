@@ -27771,15 +27771,6 @@
         if (!hasClosedMarker && Number.isFinite(entryPrice) && entryPrice > 0 && hasOpenSize) {
           const sym = normalizeHypernovaMainSymbol(rawSym);
           if (sym && /^[A-Z0-9]{2,14}(?:\/[A-Z0-9]{2,14})?$/.test(sym) && !seenSym.has(sym)) {
-            let side = null;
-            const rawSide = String(node.side || node.direction || node.positionSide || '').toLowerCase();
-            if (/short|sell|no/.test(rawSide)) side = 'short';
-            else if (/long|buy|yes/.test(rawSide)) side = 'long';
-            else if (typeof node.isLong === 'boolean') side = node.isLong ? 'long' : 'short';
-            else if (typeof node.isShort === 'boolean') side = node.isShort ? 'short' : 'long';
-            else if (Number.isFinite(rawSize) && rawSize < 0) side = 'short';
-            else side = 'long';
-
             const sizeQty = Number.isFinite(rawSize) && Math.abs(rawSize) > 0
               ? Math.abs(rawSize)
               : (Number.isFinite(rawNotional) ? rawNotional / entryPrice : null);
@@ -27787,9 +27778,34 @@
               ? rawNotional
               : (sizeQty ? sizeQty * entryPrice : null);
             const markPrice = Math.abs(readNum(node, ['markPrice', 'markPx', 'indexPrice', 'lastPrice', 'currentPrice', 'mark_price']));
+            const breachPrice = Math.abs(readNum(node, ['breachPrice', 'breach_price', 'liquidationPrice', 'liquidationPx', 'liqPrice', 'liqPx', 'liquidation_price']));
             const unrealizedPnl = readNum(node, ['unrealizedPnl', 'unrealized_pnl', 'uPnl', 'upnl', 'pnl', 'totalPnl', 'unrealizedProfit']);
             const tpPrice = Math.abs(readNum(node, ['takeProfitPrice', 'takeProfit', 'tpPrice', 'tp', 'take_profit_price']));
             const slPrice = Math.abs(readNum(node, ['stopLossPrice', 'stopLoss', 'slPrice', 'sl', 'stop_loss_price']));
+
+            let side = null;
+            const rawSide = String(node.side || node.direction || node.positionSide || '').toLowerCase();
+            if (/short|sell|ask|\bno\b/.test(rawSide)) side = 'short';
+            else if (/long|buy|bid|\byes\b/.test(rawSide)) side = 'long';
+            else if (typeof node.isLong === 'boolean') side = node.isLong ? 'long' : 'short';
+            else if (typeof node.isShort === 'boolean') side = node.isShort ? 'short' : 'long';
+            else if (Number.isFinite(rawSize) && rawSize < 0) side = 'short';
+
+            // Infer side mathematically when API uses numeric protobuf enums (e.g. Hypernova side: 2) instead of blindly defaulting to 'long'
+            if (!side && Number.isFinite(breachPrice) && breachPrice > 0 && entryPrice > 0) {
+              if (breachPrice > entryPrice * 1.001) side = 'short';
+              else if (breachPrice < entryPrice * 0.999) side = 'long';
+            }
+            if (!side && Number.isFinite(markPrice) && markPrice > 0 && Number.isFinite(unrealizedPnl) && Math.abs(unrealizedPnl) > 0.02) {
+              const delta = markPrice - entryPrice;
+              if (Math.abs(delta) / entryPrice > 0.0005) {
+                side = (delta * unrealizedPnl) < 0 ? 'short' : 'long';
+              }
+            }
+            if (!side && Number.isFinite(slPrice) && slPrice > 0 && Number.isFinite(markPrice) && markPrice > 0) {
+              if (slPrice > markPrice * 1.0005 && (!Number.isFinite(tpPrice) || tpPrice <= 0 || tpPrice < markPrice)) side = 'short';
+              else if (slPrice < markPrice * 0.9995 && (!Number.isFinite(tpPrice) || tpPrice <= 0 || tpPrice > markPrice)) side = 'long';
+            }
 
             seenSym.add(sym);
             found.push({
@@ -27797,6 +27813,7 @@
               side,
               entryPrice,
               markPrice: Number.isFinite(markPrice) && markPrice > 0 ? markPrice : null,
+              breachPrice: Number.isFinite(breachPrice) && breachPrice > 0 ? breachPrice : null,
               sizeQty: Number.isFinite(sizeQty) && sizeQty > 0 ? sizeQty : null,
               notionalUsd: Number.isFinite(notionalUsd) && notionalUsd > 0 ? notionalUsd : null,
               unrealizedPnl: Number.isFinite(unrealizedPnl) ? unrealizedPnl : null,
