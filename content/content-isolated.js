@@ -1060,6 +1060,85 @@
     return `${modeStr} · Warns before execution when ${triggers.length ? triggers.join(', OR ') : 'any rapid-breach rule is configured'}.`;
   }
 
+  const DEFAULT_TRADE_TIMER = {
+    enabled: false,
+    defaultMinutes: 5,
+    defaultSeconds: 0,
+    armByDefault: true,
+    warningSeconds: 30,
+    soundAlert: true,
+    voiceAlert: true,
+    autoCloseModalOnTradeClose: true
+  };
+
+  function normalizeTradeTimerConfig(rawCfg) {
+    const src = rawCfg && typeof rawCfg === 'object' ? rawCfg : {};
+    const clamp = (v, min, max, fallback) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+    const defaultMinutes = Math.round(clamp(src.defaultMinutes, 0, 720, DEFAULT_TRADE_TIMER.defaultMinutes));
+    let defaultSeconds = Math.round(clamp(src.defaultSeconds, 0, 59, DEFAULT_TRADE_TIMER.defaultSeconds));
+    if (defaultMinutes === 0 && defaultSeconds < 5) {
+      defaultSeconds = 5;
+    }
+    return {
+      enabled: Boolean(src.enabled),
+      defaultMinutes,
+      defaultSeconds,
+      armByDefault: src.armByDefault !== false,
+      warningSeconds: Math.round(clamp(src.warningSeconds, 0, 300, DEFAULT_TRADE_TIMER.warningSeconds)),
+      soundAlert: src.soundAlert !== false,
+      voiceAlert: src.voiceAlert !== false,
+      autoCloseModalOnTradeClose: src.autoCloseModalOnTradeClose !== false
+    };
+  }
+
+  function formatTradeTimerDurationShort(totalSeconds) {
+    const sec = Math.max(0, Math.round(Number(totalSeconds) || 0));
+    const hrs = Math.floor(sec / 3600);
+    const mins = Math.floor((sec % 3600) / 60);
+    const remSec = sec % 60;
+    if (hrs > 0) {
+      if (mins > 0) return `${hrs}h ${mins}m`;
+      return `${hrs}h`;
+    }
+    if (mins > 0) {
+      if (remSec > 0) return `${mins}m ${remSec}s`;
+      return `${mins}m`;
+    }
+    return `${remSec}s`;
+  }
+
+  function formatTradeTimerCountdown(remainingMs) {
+    const totalSec = Math.max(0, Math.ceil((Number(remainingMs) || 0) / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad2 = (n) => String(n).padStart(2, '0');
+    if (hrs > 0) {
+      return `${hrs}:${pad2(mins)}:${pad2(secs)}`;
+    }
+    return `${pad2(mins)}:${pad2(secs)}`;
+  }
+
+  function formatTradeTimerBadge(rawCfg) {
+    const cfg = normalizeTradeTimerConfig(rawCfg);
+    if (!cfg.enabled) return 'OFF';
+    const durStr = formatTradeTimerDurationShort(cfg.defaultMinutes * 60 + cfg.defaultSeconds);
+    return cfg.armByDefault ? `${durStr} · ARM` : durStr;
+  }
+
+  function formatTradeTimerSummary(rawCfg) {
+    const cfg = normalizeTradeTimerConfig(rawCfg);
+    const durStr = formatTradeTimerDurationShort(cfg.defaultMinutes * 60 + cfg.defaultSeconds);
+    const armStr = cfg.armByDefault
+      ? 'Auto-Flatten armed by default (immediate Market Close at 00:00, no confirm prompt)'
+      : 'Alert-only by default (you can arm Auto-Flatten in 1 click on the popup or countdown pill)';
+    const warnStr = cfg.warningSeconds > 0 ? ` · ${cfg.warningSeconds}s pre-expiry warning` : '';
+    return `Pops up immediately whenever a new trade opens (default ${durStr}) · ${armStr}${warnStr}.`;
+  }
+
   const DEFAULT_ORDER_BLOCKS = {
     enabled: false,
     swingLookback: 5,
@@ -2637,6 +2716,7 @@
     autoTrailRecords: {},
     spikeGuard: JSON.parse(JSON.stringify(DEFAULT_SPIKE_GUARD)),
     floorGuard: JSON.parse(JSON.stringify(DEFAULT_FLOOR_GUARD)),
+    tradeTimer: JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER)),
     orderTicketTpSlPreview: JSON.parse(JSON.stringify(DEFAULT_ORDER_TICKET_TPSL_PREVIEW)),
     pineScripts: JSON.parse(JSON.stringify(DEFAULT_PINE_SCRIPTS)),
     chartPriceAlerts: [],
@@ -4876,6 +4956,19 @@
     } else if (type === 'VEST_TV_SPIKE_GUARD_STATUS') {
       if (isTopWindow && typeof handleSpikeGuardStatusUpdate === 'function') {
         handleSpikeGuardStatusUpdate(event.data.payload || {});
+      }
+    } else if (type === 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE_RESULT') {
+      if (isTopWindow && typeof handleTradeTimerNativeCloseResult === 'function') {
+        handleTradeTimerNativeCloseResult(event.data.payload || {});
+      }
+    } else if (type === 'VEST_TV_TRADE_TIMER_NATIVE_POS_DETECTED') {
+      if (isTopWindow && isAutoTrailSupportedHost()) {
+        if (typeof handleTradeTimerNativePosDetected === 'function') {
+          handleTradeTimerNativePosDetected(event.data.payload || {});
+        }
+        if (typeof syncHypernovaPositionsToMainWorld === 'function') {
+          syncHypernovaPositionsToMainWorld(true);
+        }
       }
     } else if (type === 'VEST_TV_REQUEST_STATE_RESYNC') {
       if (isTopWindow) {
@@ -7244,6 +7337,9 @@
     if (isChartVisualsHost()) {
       trackHypernovaTradeOutcomes(positions, activeAccount, lastPositionsDomAuthoritative, accountChanged);
     }
+    if (isAutoTrailSupportedHost() && typeof syncTradeTimerPositions === 'function') {
+      syncTradeTimerPositions(positions, activeAccount, lastPositionsDomAuthoritative, accountChanged);
+    }
     const orderTicketBreach = scrapeHypernovaOrderTicketBreachPrice();
     const sig = JSON.stringify({ positions, orderTicketBreach, activeAccount, positionsAuthoritative: lastPositionsDomAuthoritative });
     // Periodically rebroadcast every 4th tick (~3.2s) so newly recreated TradingView iframes always stay in sync (including flat!)
@@ -7955,6 +8051,1275 @@
     latestSpikeGuardStatus = payload && payload.active ? { ...payload, active: true } : { active: false };
     syncMobileDockSpikeGuardChip();
   }
+
+  // === CORTEX TRADE TIMER AUTO-FLATTEN ENGINE ===
+  const TRADE_TIMER_STORAGE_KEY = '__trading_cortex_trade_timers_v1__';
+  const TRADE_TIMER_LAST_OPEN_KEY = '__trading_cortex_tt_last_open_v1__';
+  const TRADE_TIMER_HUD_POS_KEY = '__trading_cortex_tt_hud_pos_v1__';
+  const TRADE_TIMER_PRESET_MINUTES = [1, 2, 3, 5, 10, 15, 30, 60];
+
+  let tradeTimerBootAt = Date.now();
+  let tradeTimerPreRefreshOpenKeys = null;
+  let tradeTimerBaselineSeeded = false;
+  let tradeTimerBaselineAccountId = null;
+  let tradeTimerSuppressUntil = 0;
+  let tradeTimerEmptyAuthoritativeSince = 0;
+  let tradeTimerTickInterval = null;
+  let tradeTimerNativeCloseSeq = 0;
+  let tradeTimerModalEl = null;
+  let tradeTimerModalState = null;
+  let tradeTimerModalKeyHandler = null;
+  let tradeTimerHudEl = null;
+  let tradeTimerLastAuthoritative = false;
+  let tradeTimerLastActiveAccount = { firmId: 'venue', accountId: 'default', accountLabel: 'Default Account' };
+
+  const tradeTimerKnownOpenPositions = new Map();
+  const activeTradeTimers = new Map();
+  const tradeTimerPromptQueue = [];
+  const pendingTradeTimerNativeCloses = new Map();
+
+  function makeTradeTimerPosKey(firmId, accountId, symbol) {
+    const normSym = typeof normalizeHypernovaBaseSymbol === 'function'
+      ? normalizeHypernovaBaseSymbol(symbol)
+      : String(symbol || '').trim().toUpperCase();
+    return `${String(firmId || 'venue')}::${String(accountId || 'default')}::${normSym || 'UNKNOWN'}`;
+  }
+
+  function readRecentOpenTradeKeys(nowMs = Date.now()) {
+    try {
+      if (typeof sessionStorage === 'undefined') return {};
+      const raw = sessionStorage.getItem(TRADE_TIMER_LAST_OPEN_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return {};
+      const out = {};
+      for (const [k, info] of Object.entries(parsed)) {
+        if (!info || typeof info !== 'object') continue;
+        if (nowMs - Number(info.seenAt || 0) <= 180000) {
+          out[k] = info;
+        }
+      }
+      return out;
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function persistRecentOpenTradeKeys(nowMs = Date.now()) {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      const out = {};
+      for (const [k, pos] of tradeTimerKnownOpenPositions.entries()) {
+        out[k] = {
+          side: pos.side || '',
+          symbol: pos.symbol || '',
+          seenAt: nowMs
+        };
+      }
+      sessionStorage.setItem(TRADE_TIMER_LAST_OPEN_KEY, JSON.stringify(out));
+    } catch (e) {}
+  }
+
+  function persistActiveTradeTimers() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const list = [];
+      for (const t of activeTradeTimers.values()) {
+        if (!t || t.isPreview || t.status === 'flattened' || t.status === 'cancelled') continue;
+        list.push({
+          key: t.key,
+          firmId: t.firmId,
+          accountId: t.accountId,
+          accountLabel: t.accountLabel,
+          symbol: t.symbol,
+          side: t.side,
+          entryPrice: t.entryPrice,
+          durationSec: t.durationSec,
+          startedAt: t.startedAt,
+          endsAt: t.endsAt,
+          armed: Boolean(t.armed),
+          warningSeconds: t.warningSeconds,
+          warningFired: Boolean(t.warningFired),
+          status: t.status,
+          flattenTriggered: Boolean(t.flattenTriggered),
+          expiredNotified: Boolean(t.expiredNotified)
+        });
+      }
+      if (list.length === 0) {
+        localStorage.removeItem(TRADE_TIMER_STORAGE_KEY);
+      } else {
+        localStorage.setItem(TRADE_TIMER_STORAGE_KEY, JSON.stringify(list));
+      }
+    } catch (e) {}
+  }
+
+  function loadPersistedTradeTimersRaw() {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const raw = localStorage.getItem(TRADE_TIMER_STORAGE_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function restorePersistedTradeTimersForKeys(allowedKeysSet, nowMs = Date.now()) {
+    const saved = loadPersistedTradeTimersRaw();
+    let restoredAny = false;
+    for (const item of saved) {
+      if (!item || !item.key || !allowedKeysSet.has(item.key)) continue;
+      if (activeTradeTimers.has(item.key)) continue;
+      if (!Number.isFinite(Number(item.endsAt)) || Number(item.endsAt) <= nowMs - 600000) continue;
+      activeTradeTimers.set(item.key, {
+        key: String(item.key),
+        firmId: String(item.firmId || 'venue'),
+        accountId: String(item.accountId || 'default'),
+        accountLabel: String(item.accountLabel || 'Default Account'),
+        symbol: String(item.symbol || ''),
+        side: item.side === 'short' ? 'short' : 'long',
+        entryPrice: Number.isFinite(Number(item.entryPrice)) ? Number(item.entryPrice) : null,
+        durationSec: Math.max(5, Math.round(Number(item.durationSec) || 300)),
+        startedAt: Number(item.startedAt) || nowMs,
+        endsAt: Number(item.endsAt),
+        armed: Boolean(item.armed),
+        warningSeconds: Math.max(0, Math.round(Number(item.warningSeconds) || 0)),
+        warningFired: Boolean(item.warningFired),
+        status: item.status === 'expired' ? 'expired' : 'running',
+        flattenTriggered: Boolean(item.flattenTriggered),
+        expiredNotified: Boolean(item.expiredNotified),
+        flattenCompletedAt: 0,
+        isPreview: false
+      });
+      restoredAny = true;
+    }
+    if (restoredAny) {
+      ensureTradeTimerTickLoop();
+      renderTradeTimerHud();
+    }
+    return restoredAny;
+  }
+
+  function playTradeTimerChime(kind) {
+    try {
+      const cfg = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+      if (!cfg.soundAlert) return;
+      if (typeof playWithAudioContext !== 'function') return;
+      playWithAudioContext((ctx) => {
+        const now = ctx.currentTime;
+        const tone = (freq, offset, dur, type = 'sine', vol = 0.18) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now + offset);
+          gain.gain.setValueAtTime(0.001, now + offset);
+          gain.gain.linearRampToValueAtTime(vol, now + offset + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + dur + 0.02);
+        };
+        if (kind === 'flatten') {
+          tone(880.0, 0.00, 0.18, 'triangle', 0.22);
+          tone(659.25, 0.13, 0.18, 'triangle', 0.22);
+          tone(523.25, 0.26, 0.30, 'sine', 0.24);
+        } else if (kind === 'warning') {
+          tone(659.25, 0.00, 0.12, 'sine', 0.15);
+          tone(880.0, 0.14, 0.16, 'sine', 0.16);
+        } else {
+          // expired (unarmed alert)
+          tone(783.99, 0.00, 0.20, 'sine', 0.19);
+          tone(1046.5, 0.15, 0.28, 'sine', 0.21);
+        }
+      });
+    } catch (e) {}
+  }
+
+  function speakTradeTimerPhrase(phrase) {
+    try {
+      const cfg = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+      if (!cfg.voiceAlert) return;
+      if (typeof speakCortexVoicePhrase === 'function') {
+        speakCortexVoicePhrase(phrase);
+      }
+    } catch (e) {}
+  }
+
+  function handleTradeTimerNativeCloseResult(payload = {}) {
+    const reqId = payload && payload.reqId;
+    if (!reqId) return;
+    const resolver = pendingTradeTimerNativeCloses.get(reqId);
+    if (resolver) {
+      pendingTradeTimerNativeCloses.delete(reqId);
+      try { resolver(Boolean(payload.closedViaNative)); } catch (e) {}
+    }
+  }
+
+  function requestMainWorldNativeClose(symbol, side, timeoutMs = 240) {
+    return new Promise((resolve) => {
+      if (typeof postToMainWorlds !== 'function') {
+        resolve(false);
+        return;
+      }
+      const reqId = `tt_nc_${Date.now()}_${++tradeTimerNativeCloseSeq}`;
+      let done = false;
+      const finish = (val) => {
+        if (done) return;
+        done = true;
+        pendingTradeTimerNativeCloses.delete(reqId);
+        resolve(Boolean(val));
+      };
+      pendingTradeTimerNativeCloses.set(reqId, finish);
+      setTimeout(() => finish(false), Math.max(80, Number(timeoutMs) || 240));
+      try {
+        postToMainWorlds({
+          type: 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE',
+          payload: { reqId, symbol, side }
+        });
+      } catch (e) {
+        finish(false);
+      }
+    });
+  }
+
+  function evaluateTradeTimerPositionSync(positions = [], activeAccount = {}, positionsAuthoritative = false, accountChanged = false, nowMs = Date.now()) {
+    const firmId = String((activeAccount && activeAccount.firmId) || (typeof getChartVisualsHostFirmId === 'function' ? getChartVisualsHostFirmId() : '') || 'venue');
+    const accountId = String((activeAccount && activeAccount.accountId) || 'default');
+    const accountLabel = String((activeAccount && activeAccount.accountLabel) || (accountId === 'default' ? 'Default Account' : accountId));
+
+    tradeTimerLastAuthoritative = Boolean(positionsAuthoritative);
+    tradeTimerLastActiveAccount = { firmId, accountId, accountLabel };
+
+    if (accountChanged || (tradeTimerBaselineAccountId && tradeTimerBaselineAccountId !== accountId)) {
+      tradeTimerBaselineSeeded = false;
+      tradeTimerBaselineAccountId = accountId;
+      tradeTimerSuppressUntil = nowMs + 3500;
+      tradeTimerEmptyAuthoritativeSince = 0;
+      for (const [k, known] of Array.from(tradeTimerKnownOpenPositions.entries())) {
+        if (known && known.accountId !== accountId) {
+          tradeTimerKnownOpenPositions.delete(k);
+        }
+      }
+    } else if (!tradeTimerBaselineAccountId) {
+      tradeTimerBaselineAccountId = accountId;
+    }
+
+    const currentMap = new Map();
+    if (Array.isArray(positions)) {
+      for (const raw of positions) {
+        if (!raw || !raw.symbol) continue;
+        const entryNum = Number(raw.entryPrice);
+        const sizeNum = Number(raw.size);
+        if (!(Number.isFinite(entryNum) && entryNum > 0) && !(Number.isFinite(sizeNum) && sizeNum !== 0)) continue;
+        const side = raw.side === 'short' ? 'short' : 'long';
+        const symClean = String(raw.symbol).trim();
+        const key = makeTradeTimerPosKey(firmId, accountId, symClean);
+        currentMap.set(key, {
+          key,
+          firmId,
+          accountId,
+          accountLabel,
+          symbol: symClean,
+          side,
+          entryPrice: Number.isFinite(entryNum) && entryNum > 0 ? entryNum : null,
+          size: Number.isFinite(sizeNum) ? Math.abs(sizeNum) : null,
+          missingTicks: 0,
+          lastSeenAt: nowMs
+        });
+      }
+    }
+
+    if (tradeTimerPreRefreshOpenKeys === null) {
+      tradeTimerPreRefreshOpenKeys = readRecentOpenTradeKeys(nowMs);
+    }
+    const recentPreRefresh = tradeTimerPreRefreshOpenKeys;
+
+    if (!tradeTimerBaselineSeeded) {
+      for (const [k, pos] of currentMap.entries()) {
+        tradeTimerKnownOpenPositions.set(k, pos);
+      }
+      if (currentMap.size > 0) {
+        restorePersistedTradeTimersForKeys(new Set(currentMap.keys()), nowMs);
+      }
+      if (nowMs >= tradeTimerSuppressUntil) {
+        if (positionsAuthoritative) {
+          if (currentMap.size > 0) {
+            tradeTimerBaselineSeeded = true;
+          } else {
+            if (!tradeTimerEmptyAuthoritativeSince) {
+              tradeTimerEmptyAuthoritativeSince = nowMs;
+            }
+            if ((nowMs - tradeTimerBootAt) >= 1200 || (nowMs - tradeTimerEmptyAuthoritativeSince) >= 700) {
+              tradeTimerBaselineSeeded = true;
+            }
+          }
+        } else if (currentMap.size > 0 || (nowMs - tradeTimerBootAt) >= 2800) {
+          tradeTimerBaselineSeeded = true;
+        }
+      }
+      if (currentMap.size > 0) {
+        persistRecentOpenTradeKeys(nowMs);
+      }
+      return { newlyOpened: [], closedKeys: [], reversedKeys: [], baselineJustSeeded: tradeTimerBaselineSeeded };
+    }
+
+    const newlyOpened = [];
+    const reversedKeys = [];
+    const closedKeys = [];
+
+    for (const [key, pos] of currentMap.entries()) {
+      const prev = tradeTimerKnownOpenPositions.get(key);
+      if (!prev) {
+        const preRefreshInfo = recentPreRefresh[key];
+        const isSlowRefreshHydration = Boolean(
+          preRefreshInfo &&
+          (nowMs - tradeTimerBootAt) <= 6000 &&
+          (!preRefreshInfo.side || preRefreshInfo.side === pos.side)
+        );
+        tradeTimerKnownOpenPositions.set(key, pos);
+        if (isSlowRefreshHydration) {
+          restorePersistedTradeTimersForKeys(new Set([key]), nowMs);
+        } else {
+          newlyOpened.push(pos);
+        }
+      } else {
+        if (prev.side && pos.side && prev.side !== pos.side) {
+          reversedKeys.push(key);
+          newlyOpened.push(pos);
+        }
+        tradeTimerKnownOpenPositions.set(key, { ...pos, missingTicks: 0, lastSeenAt: nowMs });
+        const existingTimer = activeTradeTimers.get(key);
+        if (existingTimer && !existingTimer.isPreview && existingTimer.side === pos.side && pos.entryPrice) {
+          existingTimer.entryPrice = pos.entryPrice;
+        }
+      }
+    }
+
+    for (const [key, prev] of Array.from(tradeTimerKnownOpenPositions.entries())) {
+      if (prev.accountId !== accountId) continue;
+      if (!currentMap.has(key)) {
+        if (positionsAuthoritative) {
+          prev.missingTicks = (prev.missingTicks || 0) + 1;
+          if (prev.missingTicks >= 2) {
+            tradeTimerKnownOpenPositions.delete(key);
+            closedKeys.push(key);
+          }
+        }
+      }
+    }
+
+    if (tradeTimerKnownOpenPositions.size > 0 || (nowMs - tradeTimerBootAt) >= 6000) {
+      persistRecentOpenTradeKeys(nowMs);
+    }
+    return { newlyOpened, closedKeys, reversedKeys, baselineJustSeeded: false };
+  }
+
+  function handleTradeTimerNativePosDetected(payload = {}) {
+    if (!payload || !payload.symbol) return;
+    if (!tradeTimerBaselineSeeded) return;
+    if (tradeTimerLastAuthoritative) return;
+    const cfg = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+    if (!cfg.enabled) return;
+    const activeAcct = typeof getActiveTradingAccountIdentity === 'function'
+      ? getActiveTradingAccountIdentity()
+      : tradeTimerLastActiveAccount;
+    const syntheticPos = {
+      symbol: String(payload.symbol).trim(),
+      side: payload.side === 'short' ? 'short' : 'long',
+      entryPrice: Number.isFinite(Number(payload.entryPrice)) ? Number(payload.entryPrice) : null,
+      size: Number.isFinite(Number(payload.size)) ? Number(payload.size) : 1
+    };
+    const key = makeTradeTimerPosKey(activeAcct.firmId, activeAcct.accountId, syntheticPos.symbol);
+    if (tradeTimerKnownOpenPositions.has(key)) return;
+    syncTradeTimerPositions([syntheticPos], activeAcct, false, false);
+  }
+
+  function syncTradeTimerPositions(positions, activeAccount, positionsAuthoritative, accountChanged) {
+    const nowMs = Date.now();
+    const res = evaluateTradeTimerPositionSync(positions, activeAccount, positionsAuthoritative, accountChanged, nowMs);
+    const cfg = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+
+    for (const revKey of res.reversedKeys) {
+      cancelTradeTimer(revKey, { silent: true, reason: 'reversed' });
+    }
+
+    for (const closedKey of res.closedKeys) {
+      if (activeTradeTimers.has(closedKey)) {
+        const t = activeTradeTimers.get(closedKey);
+        if (t && !t.isPreview && t.status !== 'flattened') {
+          cancelTradeTimer(closedKey, { silent: true, reason: 'position_closed' });
+        }
+      }
+      if (cfg.autoCloseModalOnTradeClose !== false) {
+        const qIdx = tradeTimerPromptQueue.findIndex(p => p && p.key === closedKey);
+        if (qIdx >= 0) tradeTimerPromptQueue.splice(qIdx, 1);
+        if (tradeTimerModalState && !tradeTimerModalState.isPreview && tradeTimerModalState.key === closedKey) {
+          closeTradeTimerPromptModal({ advanceQueue: true });
+        }
+      }
+    }
+
+    if (cfg.enabled && res.newlyOpened.length > 0) {
+      for (const pos of res.newlyOpened) {
+        const existing = activeTradeTimers.get(pos.key);
+        if (existing && !existing.isPreview && existing.status === 'running') continue;
+        enqueueTradeTimerPrompt(pos);
+      }
+    }
+
+    return res;
+  }
+
+  function enqueueTradeTimerPrompt(pos) {
+    if (!pos || !pos.key) return;
+    if (tradeTimerModalState && tradeTimerModalState.key === pos.key && !tradeTimerModalState.isPreview) {
+      return;
+    }
+    if (!tradeTimerModalState) {
+      openTradeTimerPromptModal(pos, { isPreview: false, isEdit: false });
+      return;
+    }
+    if (!tradeTimerPromptQueue.some(item => item && item.key === pos.key)) {
+      tradeTimerPromptQueue.push(pos);
+      updateTradeTimerModalQueueBadge();
+    }
+  }
+
+  function updateTradeTimerModalQueueBadge() {
+    if (!tradeTimerModalEl) return;
+    const qEl = tradeTimerModalEl.querySelector('#vest-tt-queue-badge');
+    if (!qEl) return;
+    if (tradeTimerPromptQueue.length > 0) {
+      qEl.textContent = `+${tradeTimerPromptQueue.length} queued`;
+      qEl.style.display = 'inline-flex';
+    } else {
+      qEl.style.display = 'none';
+    }
+  }
+
+  function closeTradeTimerPromptModal({ advanceQueue = true } = {}) {
+    if (tradeTimerModalKeyHandler && typeof window !== 'undefined') {
+      window.removeEventListener('keydown', tradeTimerModalKeyHandler, true);
+      tradeTimerModalKeyHandler = null;
+    }
+    if (tradeTimerModalEl && tradeTimerModalEl.remove) {
+      tradeTimerModalEl.remove();
+    }
+    tradeTimerModalEl = null;
+    tradeTimerModalState = null;
+
+    if (advanceQueue && tradeTimerPromptQueue.length > 0) {
+      const nextPos = tradeTimerPromptQueue.shift();
+      if (nextPos) {
+        openTradeTimerPromptModal(nextPos, { isPreview: false, isEdit: false });
+      }
+    }
+  }
+
+  function startTradeTimerForPosition(pos, durationSec, armed, { isPreview = false, nowMs = Date.now() } = {}) {
+    if (!pos || !pos.symbol) return null;
+    const cfg = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+    const cleanDuration = Math.max(5, Math.min(43200, Math.round(Number(durationSec) || (cfg.defaultMinutes * 60 + cfg.defaultSeconds) || 300)));
+    const firmId = pos.firmId || tradeTimerLastActiveAccount.firmId || 'venue';
+    const accountId = pos.accountId || tradeTimerLastActiveAccount.accountId || 'default';
+    const accountLabel = pos.accountLabel || tradeTimerLastActiveAccount.accountLabel || 'Default Account';
+    const key = pos.key || (isPreview ? `preview::${pos.symbol}` : makeTradeTimerPosKey(firmId, accountId, pos.symbol));
+
+    const timer = {
+      key,
+      firmId,
+      accountId,
+      accountLabel,
+      symbol: String(pos.symbol).trim(),
+      side: pos.side === 'short' ? 'short' : 'long',
+      entryPrice: Number.isFinite(Number(pos.entryPrice)) ? Number(pos.entryPrice) : null,
+      durationSec: cleanDuration,
+      startedAt: nowMs,
+      endsAt: nowMs + cleanDuration * 1000,
+      armed: Boolean(armed),
+      warningSeconds: cfg.warningSeconds,
+      warningFired: cleanDuration <= cfg.warningSeconds,
+      status: 'running',
+      flattenTriggered: false,
+      expiredNotified: false,
+      flattenCompletedAt: 0,
+      isPreview: Boolean(isPreview)
+    };
+
+    activeTradeTimers.set(key, timer);
+    persistActiveTradeTimers();
+    ensureTradeTimerTickLoop();
+    renderTradeTimerHud();
+
+    if (typeof showToast === 'function') {
+      const durText = formatTradeTimerDurationShort(cleanDuration);
+      const sideText = timer.side === 'short' ? 'SHORT' : 'LONG';
+      showToast(
+        timer.armed
+          ? `⏱ Trade Timer ARMED: ${sideText} ${timer.symbol} — auto-flatten in ${durText}${isPreview ? ' (Preview)' : ''}`
+          : `⏱ Trade Timer started: ${sideText} ${timer.symbol} — alert in ${durText}${isPreview ? ' (Preview)' : ''}`,
+        3400
+      );
+    }
+    return timer;
+  }
+
+  function toggleTradeTimerArmed(key) {
+    const t = activeTradeTimers.get(key);
+    if (!t || t.status === 'flattening' || t.status === 'flattened') return false;
+    t.armed = !t.armed;
+    persistActiveTradeTimers();
+    renderTradeTimerHud();
+    if (typeof showToast === 'function') {
+      showToast(
+        t.armed
+          ? `⚡ Trade Timer ARMED for ${t.symbol} — will auto-flatten at 00:00`
+          : `🔔 Trade Timer DISARMED for ${t.symbol} — alert only at 00:00`,
+        2600
+      );
+    }
+    return t.armed;
+  }
+
+  function extendTradeTimer(key, addSeconds = 60, nowMs = Date.now()) {
+    const t = activeTradeTimers.get(key);
+    if (!t || t.status === 'flattening' || t.status === 'flattened') return null;
+    const addMs = Math.max(5, Math.round(Number(addSeconds) || 60)) * 1000;
+    const baseEnd = Math.max(nowMs, t.endsAt);
+    t.endsAt = baseEnd + addMs;
+    t.durationSec = Math.max(t.durationSec, Math.ceil((t.endsAt - t.startedAt) / 1000));
+    if (t.status === 'expired') {
+      t.status = 'running';
+      t.expiredNotified = false;
+      t.flattenTriggered = false;
+    }
+    if ((t.endsAt - nowMs) / 1000 > t.warningSeconds) {
+      t.warningFired = false;
+    }
+    persistActiveTradeTimers();
+    ensureTradeTimerTickLoop();
+    renderTradeTimerHud();
+    return t;
+  }
+
+  function cancelTradeTimer(key, { silent = false, reason = 'user' } = {}) {
+    const t = activeTradeTimers.get(key);
+    if (!t) return false;
+    activeTradeTimers.delete(key);
+    persistActiveTradeTimers();
+    renderTradeTimerHud();
+    stopTradeTimerTickLoopIfIdle();
+    if (!silent && typeof showToast === 'function') {
+      showToast(`Trade Timer cancelled for ${t.symbol}`, 2200);
+    }
+    return true;
+  }
+
+  async function executeTradeTimerFlatten(timer, { manualForce = false } = {}) {
+    if (!timer) return false;
+    const symbol = String(timer.symbol || (typeof currentInstrument !== 'undefined' ? currentInstrument : '') || 'POSITION').trim();
+    const sideLabel = timer.side === 'short' ? 'SHORT' : 'LONG';
+    const durLabel = formatTradeTimerDurationShort(timer.durationSec);
+
+    if (timer.isPreview) {
+      timer.status = 'flattened';
+      timer.flattenCompletedAt = Date.now();
+      playTradeTimerChime('flatten');
+      speakTradeTimerPhrase(`Trade timer preview complete for ${symbol}.`);
+      if (typeof showToast === 'function') {
+        showToast(`⏱ [Preview] Auto-Flatten fired for ${sideLabel} ${symbol} (${durLabel}) — no live order sent`, 4200);
+      }
+      renderTradeTimerHud();
+      setTimeout(() => {
+        if (activeTradeTimers.get(timer.key) === timer) {
+          cancelTradeTimer(timer.key, { silent: true, reason: 'preview_done' });
+        }
+      }, 3200);
+      return true;
+    }
+
+    // Account safety check: never accidentally flatten a different account if user switched mid-trade!
+    const currentAcct = typeof getActiveTradingAccountIdentity === 'function'
+      ? getActiveTradingAccountIdentity()
+      : tradeTimerLastActiveAccount;
+    if (
+      timer.accountId &&
+      timer.accountId !== 'default' &&
+      currentAcct &&
+      currentAcct.accountId &&
+      currentAcct.accountId !== 'default' &&
+      currentAcct.accountId !== timer.accountId
+    ) {
+      timer.status = 'expired';
+      timer.armed = false;
+      persistActiveTradeTimers();
+      renderTradeTimerHud();
+      playTradeTimerChime('expired');
+      speakTradeTimerPhrase(`Trade timer expired for ${symbol} on another account. Switch accounts to flatten.`);
+      if (typeof showToast === 'function') {
+        showToast(
+          `⚠️ Trade Timer expired for ${symbol} (${timer.accountLabel}), but active account is ${currentAcct.accountLabel} — did NOT auto-flatten`,
+          6000
+        );
+      }
+      return false;
+    }
+
+    // Verify position is still open before firing flatten (unless user manually clicked Flatten Now)
+    if (!manualForce && tradeTimerLastAuthoritative && !tradeTimerKnownOpenPositions.has(timer.key)) {
+      cancelTradeTimer(timer.key, { silent: true, reason: 'already_closed' });
+      if (typeof showToast === 'function') {
+        showToast(`⏱ Trade Timer: ${symbol} is already closed — skipped flatten`, 3000);
+      }
+      return false;
+    }
+
+    timer.status = 'flattening';
+    renderTradeTimerHud();
+
+    if (typeof markHypernovaManualCloseRequested === 'function') {
+      markHypernovaManualCloseRequested(symbol);
+    }
+
+    let didAutoExpandMobileCard = false;
+    const savedScrollY = (typeof window !== 'undefined' && Number.isFinite(window.scrollY)) ? window.scrollY : null;
+    let triggered = false;
+
+    try {
+      // 1. Try fast native TradingView chart close bridge first (Vest / Hypernova / MFP)
+      const closedNative = await requestMainWorldNativeClose(symbol, timer.side, 240);
+      if (closedNative) {
+        triggered = true;
+        if (typeof autoConfirmAnyExchangeCloseDialog === 'function') {
+          await autoConfirmAnyExchangeCloseDialog(750);
+        }
+      } else {
+        // 2. Proven multi-venue DOM Positions-table Market Close fallback
+        if (typeof ensureHypernovaPositionsTabActive === 'function') {
+          await ensureHypernovaPositionsTabActive();
+        }
+        let rowInfo = typeof findHypernovaPositionRowBySymbol === 'function'
+          ? findHypernovaPositionRowBySymbol(symbol)
+          : null;
+        if (rowInfo && rowInfo.isMobileCard && !rowInfo.closeTrigger && rowInfo.mobileExpandBtn && typeof dispatchHypernovaClick === 'function') {
+          didAutoExpandMobileCard = true;
+          dispatchHypernovaClick(rowInfo.mobileExpandBtn);
+          if (typeof waitForHypernovaCondition === 'function') {
+            rowInfo = await waitForHypernovaCondition(() => {
+              const next = findHypernovaPositionRowBySymbol(symbol);
+              return next && next.closeTrigger ? next : null;
+            }, 650, 40) || rowInfo;
+          }
+        }
+
+        if (rowInfo && rowInfo.closeTrigger && typeof dispatchHypernovaClick === 'function') {
+          dispatchHypernovaClick(rowInfo.closeTrigger);
+          const marketItem = typeof waitForHypernovaCondition === 'function'
+            ? await waitForHypernovaCondition(() => {
+                const items = Array.from(document.querySelectorAll('[role="menuitem"], [data-slot="dropdown-menu-item"]'));
+                return items.find(it => /market/i.test((it.innerText || it.textContent || '').trim())) || null;
+              }, 500, 35)
+            : null;
+          if (marketItem) {
+            dispatchHypernovaClick(marketItem);
+          }
+          if (typeof autoConfirmAnyExchangeCloseDialog === 'function') {
+            await autoConfirmAnyExchangeCloseDialog(950);
+          }
+          triggered = true;
+        } else {
+          const companionClose = typeof findThirdPartyCompanionCloseButton === 'function'
+            ? findThirdPartyCompanionCloseButton(symbol)
+            : null;
+          if (companionClose && typeof dispatchHypernovaClick === 'function') {
+            dispatchHypernovaClick(companionClose);
+            if (typeof autoConfirmAnyExchangeCloseDialog === 'function') {
+              await autoConfirmAnyExchangeCloseDialog(950);
+            }
+            triggered = true;
+          } else if (typeof executeTopWindowFlatten === 'function') {
+            executeTopWindowFlatten({ symbol });
+            if (typeof autoConfirmAnyExchangeCloseDialog === 'function') {
+              await autoConfirmAnyExchangeCloseDialog(950);
+            }
+            triggered = true;
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[TradingCortex:TradeTimerFlatten]', e);
+    } finally {
+      if (didAutoExpandMobileCard && typeof collapseAutoExpandedMobilePositionCard === 'function') {
+        setTimeout(() => collapseAutoExpandedMobilePositionCard(symbol, savedScrollY), 250);
+      }
+    }
+
+    timer.status = 'flattened';
+    timer.flattenCompletedAt = Date.now();
+    persistActiveTradeTimers();
+    renderTradeTimerHud();
+
+    playTradeTimerChime('flatten');
+    speakTradeTimerPhrase(`Trade timer reached zero. Flattening ${sideLabel.toLowerCase()} ${symbol}.`);
+
+    const venueLabel = typeof getChartVisualsHostDisplayName === 'function' ? getChartVisualsHostDisplayName() : 'Exchange';
+    if (typeof showToast === 'function') {
+      showToast(
+        triggered
+          ? `⏱ Trade Timer FLATTENED ${sideLabel} ${symbol} on ${venueLabel} (${durLabel} elapsed)`
+          : `⚠️ Trade Timer reached 00:00 for ${sideLabel} ${symbol} — could not locate Close button, please verify`,
+        5200
+      );
+    }
+
+    if (typeof syncHypernovaPositionsToMainWorld === 'function') {
+      setTimeout(() => syncHypernovaPositionsToMainWorld(true), 350);
+      setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1000);
+      setTimeout(() => syncHypernovaPositionsToMainWorld(true), 2200);
+    }
+
+    setTimeout(() => {
+      if (activeTradeTimers.get(timer.key) === timer) {
+        cancelTradeTimer(timer.key, { silent: true, reason: 'flattened_cleanup' });
+      }
+    }, 3600);
+
+    return triggered;
+  }
+
+  function evaluateTradeTimersTick(nowMs = Date.now()) {
+    const actions = [];
+    for (const timer of Array.from(activeTradeTimers.values())) {
+      if (!timer || timer.status === 'flattening' || timer.status === 'flattened') continue;
+      const remainingMs = timer.endsAt - nowMs;
+      const remainingSec = remainingMs / 1000;
+
+      if (remainingMs <= 0) {
+        if (timer.armed && !timer.flattenTriggered) {
+          timer.flattenTriggered = true;
+          actions.push({ type: 'flatten', timer });
+        } else if (!timer.armed && !timer.expiredNotified) {
+          timer.expiredNotified = true;
+          timer.status = 'expired';
+          actions.push({ type: 'expired', timer });
+        }
+      } else if (
+        timer.warningSeconds > 0 &&
+        !timer.warningFired &&
+        remainingSec <= timer.warningSeconds &&
+        timer.durationSec > timer.warningSeconds
+      ) {
+        timer.warningFired = true;
+        actions.push({ type: 'warning', timer, remainingSec: Math.ceil(remainingSec) });
+      }
+    }
+    return actions;
+  }
+
+  function tickActiveTradeTimers() {
+    if (activeTradeTimers.size === 0) {
+      stopTradeTimerTickLoopIfIdle();
+      return;
+    }
+    const nowMs = Date.now();
+    const actions = evaluateTradeTimersTick(nowMs);
+    for (const act of actions) {
+      if (act.type === 'warning') {
+        playTradeTimerChime('warning');
+        speakTradeTimerPhrase(`${act.remainingSec} seconds left on ${act.timer.symbol} trade timer.`);
+        if (typeof showToast === 'function') {
+          showToast(
+            `⏱ ${act.remainingSec}s remaining on ${act.timer.symbol}${act.timer.armed ? ' (Auto-Flatten ARMED)' : ''}`,
+            3200
+          );
+        }
+        persistActiveTradeTimers();
+      } else if (act.type === 'flatten') {
+        executeTradeTimerFlatten(act.timer);
+      } else if (act.type === 'expired') {
+        persistActiveTradeTimers();
+        playTradeTimerChime('expired');
+        speakTradeTimerPhrase(`Trade timer finished for ${act.timer.symbol}. Auto flatten is not armed.`);
+        if (typeof showToast === 'function') {
+          showToast(`🔔 Trade Timer finished for ${act.timer.symbol} (unarmed — click Flatten on timer pill to close)`, 5000);
+        }
+      }
+    }
+    updateTradeTimerHudInPlace(nowMs);
+  }
+
+  function ensureTradeTimerTickLoop() {
+    if (tradeTimerTickInterval) return;
+    tradeTimerTickInterval = setInterval(tickActiveTradeTimers, 250);
+  }
+
+  function stopTradeTimerTickLoopIfIdle() {
+    if (activeTradeTimers.size === 0 && tradeTimerTickInterval) {
+      clearInterval(tradeTimerTickInterval);
+      tradeTimerTickInterval = null;
+    }
+  }
+
+  function openTradeTimerPromptModal(pos, { isPreview = false, isEdit = false } = {}) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    closeTradeTimerPromptModal({ advanceQueue: false });
+
+    const cfg = normalizeTradeTimerConfig(settings && settings.tradeTimer);
+    const existing = pos && pos.key ? activeTradeTimers.get(pos.key) : null;
+    const initTotalSec = (isEdit && existing)
+      ? Math.max(5, Math.ceil(Math.max(5000, existing.endsAt - Date.now()) / 1000))
+      : (cfg.defaultMinutes * 60 + cfg.defaultSeconds);
+    const initMin = Math.floor(initTotalSec / 60);
+    const initSec = initTotalSec % 60;
+    const initArmed = (isEdit && existing) ? Boolean(existing.armed) : Boolean(cfg.armByDefault);
+
+    const side = pos && pos.side === 'short' ? 'short' : 'long';
+    const sideLabel = side === 'short' ? 'SHORT' : 'LONG';
+    const symLabel = String((pos && pos.symbol) || 'BTC-USD').trim();
+    const entryVal = pos && Number.isFinite(Number(pos.entryPrice)) && Number(pos.entryPrice) > 0
+      ? Number(pos.entryPrice)
+      : null;
+    const entryStr = entryVal !== null
+      ? `@ $${entryVal >= 1000 ? entryVal.toLocaleString(undefined, { maximumFractionDigits: 2 }) : entryVal.toLocaleString(undefined, { maximumFractionDigits: 5 })}`
+      : '';
+
+    tradeTimerModalState = {
+      key: (pos && pos.key) || (isPreview ? `preview::${symLabel}` : makeTradeTimerPosKey(tradeTimerLastActiveAccount.firmId, tradeTimerLastActiveAccount.accountId, symLabel)),
+      pos: {
+        ...pos,
+        symbol: symLabel,
+        side,
+        entryPrice: entryVal
+      },
+      isPreview: Boolean(isPreview),
+      isEdit: Boolean(isEdit)
+    };
+
+    const modal = document.createElement('div');
+    modal.id = 'vest-trade-timer-modal';
+    modal.className = 'vest-tt-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-label', 'Trade Timer');
+
+    const presetsHtml = TRADE_TIMER_PRESET_MINUTES.map((m) => {
+      const label = m >= 60 ? `${m / 60}h` : `${m}m`;
+      const activeCls = (initMin === m && initSec === 0) ? 'is-selected' : '';
+      return `<button type="button" class="vest-tt-preset-btn ${activeCls}" data-min="${m}">${label}</button>`;
+    }).join('');
+
+    modal.innerHTML = `
+      <div class="vest-tt-modal-head" id="vest-tt-modal-drag">
+        <div class="vest-tt-modal-title-wrap">
+          <span class="vest-tt-modal-icon">⏱</span>
+          <span class="vest-tt-modal-title">${isEdit ? 'EDIT TRADE TIMER' : 'TRADE TIMER'}</span>
+          ${isPreview ? '<span class="vest-tt-tag-preview">PREVIEW</span>' : ''}
+          <span class="vest-tt-tag-queue" id="vest-tt-queue-badge" style="display:none;"></span>
+        </div>
+        <button type="button" class="vest-tt-icon-close" id="vest-tt-close-btn" title="Skip (Esc)">×</button>
+      </div>
+      <div class="vest-tt-modal-body">
+        <div class="vest-tt-pos-banner">
+          <span class="vest-tt-side-pill ${side === 'short' ? 'is-short' : 'is-long'}">${sideLabel}</span>
+          <span class="vest-tt-pos-sym">${escapeHtml(symLabel)}</span>
+          ${entryStr ? `<span class="vest-tt-pos-entry">${escapeHtml(entryStr)}</span>` : ''}
+        </div>
+        <div class="vest-tt-question">How long do you want to stay in this trade?</div>
+        <div class="vest-tt-presets" id="vest-tt-presets">${presetsHtml}</div>
+        <div class="vest-tt-inputs-row">
+          <label class="vest-tt-input-group">
+            <span>Minutes</span>
+            <input type="number" id="vest-tt-min-input" min="0" max="720" step="1" value="${initMin}" inputmode="numeric" />
+          </label>
+          <span class="vest-tt-colon">:</span>
+          <label class="vest-tt-input-group">
+            <span>Seconds</span>
+            <input type="number" id="vest-tt-sec-input" min="0" max="59" step="1" value="${initSec}" inputmode="numeric" />
+          </label>
+        </div>
+        <div class="vest-tt-arm-card ${initArmed ? 'is-armed' : ''}" id="vest-tt-arm-card">
+          <div class="vest-tt-arm-copy">
+            <div class="vest-tt-arm-title">Arm Auto-Flatten at 00:00</div>
+            <div class="vest-tt-arm-sub" id="vest-tt-arm-sub">${initArmed ? '⚡ ARMED — Immediately Market-Closes position at 00:00 (no confirm prompt)' : '🔔 ALERT ONLY — Chimes & notifies at 00:00 without closing'}</div>
+          </div>
+          <label class="vest-tvs-switch">
+            <input type="checkbox" id="vest-tt-arm-toggle" ${initArmed ? 'checked' : ''} />
+            <span class="vest-tvs-switch-slider"></span>
+          </label>
+        </div>
+        <div class="vest-tt-actions">
+          <button type="button" class="vest-tt-btn-skip" id="vest-tt-skip-btn">Skip</button>
+          <button type="button" class="vest-tt-btn-start ${initArmed ? 'is-armed' : ''}" id="vest-tt-start-btn"></button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(modal);
+    tradeTimerModalEl = modal;
+    updateTradeTimerModalQueueBadge();
+
+    const minInput = modal.querySelector('#vest-tt-min-input');
+    const secInput = modal.querySelector('#vest-tt-sec-input');
+    const armToggle = modal.querySelector('#vest-tt-arm-toggle');
+    const armCard = modal.querySelector('#vest-tt-arm-card');
+    const armSub = modal.querySelector('#vest-tt-arm-sub');
+    const startBtn = modal.querySelector('#vest-tt-start-btn');
+
+    const getEnteredSeconds = () => {
+      const m = Math.max(0, Math.min(720, Math.floor(Number(minInput && minInput.value) || 0)));
+      const s = Math.max(0, Math.min(59, Math.floor(Number(secInput && secInput.value) || 0)));
+      return Math.max(5, m * 60 + s);
+    };
+
+    const syncModalControls = () => {
+      const totalSec = getEnteredSeconds();
+      const armed = Boolean(armToggle && armToggle.checked);
+      const durText = formatTradeTimerDurationShort(totalSec);
+      if (armCard) armCard.classList.toggle('is-armed', armed);
+      if (armSub) {
+        armSub.textContent = armed
+          ? '⚡ ARMED — Immediately Market-Closes position at 00:00 (no confirm prompt)'
+          : '🔔 ALERT ONLY — Chimes & notifies at 00:00 without closing';
+      }
+      if (startBtn) {
+        startBtn.classList.toggle('is-armed', armed);
+        startBtn.textContent = armed ? `⚡ Start & Arm (${durText})` : `⏱ Start Timer (${durText})`;
+      }
+      const mVal = Math.floor(Number(minInput && minInput.value) || 0);
+      const sVal = Math.floor(Number(secInput && secInput.value) || 0);
+      modal.querySelectorAll('.vest-tt-preset-btn').forEach((btn) => {
+        const pm = Number(btn.getAttribute('data-min'));
+        btn.classList.toggle('is-selected', pm === mVal && sVal === 0);
+      });
+    };
+
+    syncModalControls();
+
+    const commitStart = () => {
+      const totalSec = getEnteredSeconds();
+      const armed = Boolean(armToggle && armToggle.checked);
+      const st = tradeTimerModalState;
+      closeTradeTimerPromptModal({ advanceQueue: true });
+      if (st && st.pos) {
+        startTradeTimerForPosition(
+          { ...st.pos, key: st.key },
+          totalSec,
+          armed,
+          { isPreview: st.isPreview }
+        );
+      }
+    };
+
+    modal.querySelectorAll('.vest-tt-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pm = Number(btn.getAttribute('data-min')) || 5;
+        if (minInput) minInput.value = String(pm);
+        if (secInput) secInput.value = '0';
+        syncModalControls();
+      });
+    });
+
+    if (minInput) minInput.addEventListener('input', syncModalControls);
+    if (secInput) secInput.addEventListener('input', syncModalControls);
+    if (armToggle) armToggle.addEventListener('change', syncModalControls);
+    if (startBtn) startBtn.addEventListener('click', commitStart);
+    modal.querySelector('#vest-tt-skip-btn')?.addEventListener('click', () => closeTradeTimerPromptModal({ advanceQueue: true }));
+    modal.querySelector('#vest-tt-close-btn')?.addEventListener('click', () => closeTradeTimerPromptModal({ advanceQueue: true }));
+
+    // Drag modal by header
+    const dragHead = modal.querySelector('#vest-tt-modal-drag');
+    if (dragHead) {
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let origLeft = 0;
+      let origTop = 0;
+      const onMove = (ev) => {
+        if (!dragging || !modal.isConnected) return;
+        const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+        const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+        const nextL = Math.max(8, Math.min(window.innerWidth - modal.offsetWidth - 8, origLeft + (cx - startX)));
+        const nextT = Math.max(8, Math.min(window.innerHeight - modal.offsetHeight - 8, origTop + (cy - startY)));
+        modal.style.left = `${Math.round(nextL)}px`;
+        modal.style.top = `${Math.round(nextT)}px`;
+        modal.style.transform = 'none';
+      };
+      const onUp = () => {
+        dragging = false;
+        window.removeEventListener('mousemove', onMove, true);
+        window.removeEventListener('mouseup', onUp, true);
+        window.removeEventListener('touchmove', onMove, true);
+        window.removeEventListener('touchend', onUp, true);
+      };
+      const onDown = (ev) => {
+        if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+        const rect = modal.getBoundingClientRect();
+        dragging = true;
+        startX = ev.touches ? ev.touches[0].clientX : ev.clientX;
+        startY = ev.touches ? ev.touches[0].clientY : ev.clientY;
+        origLeft = rect.left;
+        origTop = rect.top;
+        window.addEventListener('mousemove', onMove, true);
+        window.addEventListener('mouseup', onUp, true);
+        window.addEventListener('touchmove', onMove, true);
+        window.addEventListener('touchend', onUp, true);
+      };
+      dragHead.addEventListener('mousedown', onDown);
+      dragHead.addEventListener('touchstart', onDown, { passive: true });
+    }
+
+    tradeTimerModalKeyHandler = (ev) => {
+      if (!tradeTimerModalEl || !tradeTimerModalEl.isConnected) return;
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeTradeTimerPromptModal({ advanceQueue: true });
+      } else if (ev.key === 'Enter') {
+        const active = document.activeElement;
+        if (!active || tradeTimerModalEl.contains(active) || active === document.body) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          commitStart();
+        }
+      }
+    };
+    window.addEventListener('keydown', tradeTimerModalKeyHandler, true);
+
+    setTimeout(() => {
+      try {
+        if (minInput && modal.isConnected) {
+          minInput.focus();
+          minInput.select();
+        }
+      } catch (e) {}
+    }, 30);
+
+    return modal;
+  }
+
+  function applySavedTradeTimerHudPos(hud) {
+    try {
+      if (!hud || typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(TRADE_TIMER_HUD_POS_KEY);
+      if (!raw) return;
+      const pos = JSON.parse(raw);
+      if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+        const clampedL = Math.max(8, Math.min((window.innerWidth || 1280) - 220, pos.left));
+        const clampedT = Math.max(8, Math.min((window.innerHeight || 720) - 56, pos.top));
+        hud.style.left = `${Math.round(clampedL)}px`;
+        hud.style.top = `${Math.round(clampedT)}px`;
+        hud.style.right = 'auto';
+        hud.style.transform = 'none';
+      }
+    } catch (e) {}
+  }
+
+  function renderTradeTimerHud() {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (activeTradeTimers.size === 0) {
+      if (tradeTimerHudEl && tradeTimerHudEl.remove) tradeTimerHudEl.remove();
+      tradeTimerHudEl = null;
+      return;
+    }
+
+    if (!tradeTimerHudEl || !tradeTimerHudEl.isConnected) {
+      const hud = document.createElement('div');
+      hud.id = 'vest-trade-timer-hud';
+      hud.className = 'vest-tt-hud';
+      document.body.appendChild(hud);
+      tradeTimerHudEl = hud;
+      applySavedTradeTimerHudPos(hud);
+
+      // Drag HUD by grip
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let origLeft = 0;
+      let origTop = 0;
+      const onMove = (ev) => {
+        if (!dragging || !hud.isConnected) return;
+        const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+        const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+        const nextL = Math.max(8, Math.min(window.innerWidth - hud.offsetWidth - 8, origLeft + (cx - startX)));
+        const nextT = Math.max(8, Math.min(window.innerHeight - hud.offsetHeight - 8, origTop + (cy - startY)));
+        hud.style.left = `${Math.round(nextL)}px`;
+        hud.style.top = `${Math.round(nextT)}px`;
+        hud.style.right = 'auto';
+        hud.style.transform = 'none';
+      };
+      const onUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        window.removeEventListener('mousemove', onMove, true);
+        window.removeEventListener('mouseup', onUp, true);
+        window.removeEventListener('touchmove', onMove, true);
+        window.removeEventListener('touchend', onUp, true);
+        try {
+          const r = hud.getBoundingClientRect();
+          localStorage.setItem(TRADE_TIMER_HUD_POS_KEY, JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) }));
+        } catch (e) {}
+      };
+      const onDown = (ev) => {
+        if (!ev.target || !ev.target.closest || !ev.target.closest('.vest-tt-pill-grip')) return;
+        const rect = hud.getBoundingClientRect();
+        dragging = true;
+        startX = ev.touches ? ev.touches[0].clientX : ev.clientX;
+        startY = ev.touches ? ev.touches[0].clientY : ev.clientY;
+        origLeft = rect.left;
+        origTop = rect.top;
+        window.addEventListener('mousemove', onMove, true);
+        window.addEventListener('mouseup', onUp, true);
+        window.addEventListener('touchmove', onMove, true);
+        window.addEventListener('touchend', onUp, true);
+      };
+      hud.addEventListener('mousedown', onDown);
+      hud.addEventListener('touchstart', onDown, { passive: true });
+    }
+
+    const nowMs = Date.now();
+    const htmlParts = [];
+    for (const t of activeTradeTimers.values()) {
+      const remMs = Math.max(0, t.endsAt - nowMs);
+      const pct = Math.max(0, Math.min(100, (remMs / Math.max(1000, t.durationSec * 1000)) * 100));
+      const isWarn = t.status === 'running' && t.warningSeconds > 0 && (remMs / 1000) <= t.warningSeconds;
+      const isExp = t.status === 'expired';
+      const isFlattening = t.status === 'flattening';
+      const isFlattened = t.status === 'flattened';
+      const stateCls = isFlattened
+        ? 'is-flattened'
+        : (isFlattening ? 'is-flattening' : (isExp ? 'is-expired' : (isWarn ? 'is-warning' : (t.armed ? 'is-armed' : 'is-unarmed'))));
+      const clockText = isFlattened
+        ? '✓ FLAT'
+        : (isFlattening ? 'CLOSING...' : formatTradeTimerCountdown(remMs));
+      const safeKey = escapeHtml(t.key);
+
+      htmlParts.push(`
+        <div class="vest-tt-pill ${stateCls}" data-tt-key="${safeKey}">
+          <div class="vest-tt-pill-row">
+            <span class="vest-tt-pill-grip" title="Drag timer">⋮⋮</span>
+            <span class="vest-tt-pill-dot ${t.side === 'short' ? 'is-short' : 'is-long'}"></span>
+            <span class="vest-tt-pill-sym" title="${escapeHtml(`${t.side.toUpperCase()} ${t.symbol}`)}">${escapeHtml(t.symbol)}${t.isPreview ? ' <em style="opacity:0.7;font-style:normal;">(DEMO)</em>' : ''}</span>
+            <span class="vest-tt-pill-clock" data-tt-clock="${safeKey}">${clockText}</span>
+            <div class="vest-tt-pill-btns">
+              ${isExp
+                ? `<button type="button" class="vest-tt-mini-btn is-flatten-now" data-tt-act="flatten" data-tt-key="${safeKey}" title="Flatten position now">⚡ Flatten</button>`
+                : (!isFlattened && !isFlattening
+                  ? `<button type="button" class="vest-tt-mini-btn ${t.armed ? 'is-arm-on' : 'is-arm-off'}" data-tt-act="toggle-arm" data-tt-key="${safeKey}" title="${t.armed ? 'Armed to auto-flatten at 00:00 — click to disarm' : 'Alert only — click to arm auto-flatten'}">${t.armed ? '⚡ ARM' : '🔔 OFF'}</button>`
+                  : '')}
+              ${!isFlattened && !isFlattening ? `<button type="button" class="vest-tt-mini-btn" data-tt-act="extend" data-tt-key="${safeKey}" title="Add +1 minute">+1m</button>` : ''}
+              ${!isFlattened && !isFlattening ? `<button type="button" class="vest-tt-mini-btn" data-tt-act="edit" data-tt-key="${safeKey}" title="Edit timer">✎</button>` : ''}
+              <button type="button" class="vest-tt-mini-btn is-cancel" data-tt-act="cancel" data-tt-key="${safeKey}" title="Cancel timer">×</button>
+            </div>
+          </div>
+          <div class="vest-tt-progress-track">
+            <div class="vest-tt-progress-fill" data-tt-prog="${safeKey}" style="width:${pct.toFixed(1)}%;"></div>
+          </div>
+        </div>
+      `);
+    }
+
+    tradeTimerHudEl.innerHTML = htmlParts.join('');
+
+    tradeTimerHudEl.querySelectorAll('[data-tt-act]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const act = btn.getAttribute('data-tt-act');
+        const key = btn.getAttribute('data-tt-key');
+        const t = activeTradeTimers.get(key);
+        if (!t) return;
+        if (act === 'toggle-arm') {
+          toggleTradeTimerArmed(key);
+        } else if (act === 'extend') {
+          extendTradeTimer(key, 60);
+        } else if (act === 'edit') {
+          openTradeTimerPromptModal(t, { isPreview: t.isPreview, isEdit: true });
+        } else if (act === 'flatten') {
+          executeTradeTimerFlatten(t, { manualForce: true });
+        } else if (act === 'cancel') {
+          cancelTradeTimer(key);
+        }
+      });
+    });
+  }
+
+  function updateTradeTimerHudInPlace(nowMs = Date.now()) {
+    if (!tradeTimerHudEl || !tradeTimerHudEl.isConnected) {
+      if (activeTradeTimers.size > 0) renderTradeTimerHud();
+      return;
+    }
+    let needsFullRender = false;
+    const pills = tradeTimerHudEl.querySelectorAll('.vest-tt-pill');
+    if (pills.length !== activeTradeTimers.size) {
+      needsFullRender = true;
+    } else {
+      for (const pill of pills) {
+        const key = pill.getAttribute('data-tt-key');
+        const t = activeTradeTimers.get(key);
+        if (!t) {
+          needsFullRender = true;
+          break;
+        }
+        const remMs = Math.max(0, t.endsAt - nowMs);
+        const pct = Math.max(0, Math.min(100, (remMs / Math.max(1000, t.durationSec * 1000)) * 100));
+        const isWarn = t.status === 'running' && t.warningSeconds > 0 && (remMs / 1000) <= t.warningSeconds;
+        const expectedExpired = t.status === 'expired';
+        if (expectedExpired !== pill.classList.contains('is-expired')) {
+          needsFullRender = true;
+          break;
+        }
+        pill.classList.toggle('is-warning', isWarn);
+        const clockEl = pill.querySelector('.vest-tt-pill-clock');
+        if (clockEl && t.status === 'running') {
+          clockEl.textContent = formatTradeTimerCountdown(remMs);
+        }
+        const progEl = pill.querySelector('.vest-tt-progress-fill');
+        if (progEl) {
+          progEl.style.width = `${pct.toFixed(1)}%`;
+        }
+      }
+    }
+    if (needsFullRender) {
+      renderTradeTimerHud();
+    }
+  }
+
+  function openTradeTimerForCurrentOpenTrade() {
+    const positions = typeof getMergedVenueOpenPositions === 'function' ? getMergedVenueOpenPositions() : [];
+    const activeAcct = typeof getActiveTradingAccountIdentity === 'function'
+      ? getActiveTradingAccountIdentity()
+      : tradeTimerLastActiveAccount;
+    if (!positions || positions.length === 0) {
+      if (typeof showToast === 'function') {
+        showToast('No open position detected right now — opening Trade Timer Preview', 2600);
+      }
+      openTradeTimerPromptModal(
+        {
+          symbol: (typeof currentInstrument !== 'undefined' && currentInstrument) ? currentInstrument : 'BTC-USD',
+          side: 'long',
+          entryPrice: null
+        },
+        { isPreview: true, isEdit: false }
+      );
+      return;
+    }
+    const curNorm = typeof normalizeHypernovaBaseSymbol === 'function'
+      ? normalizeHypernovaBaseSymbol(typeof currentInstrument !== 'undefined' ? currentInstrument : '')
+      : '';
+    const picked = positions.find(p => p && curNorm && normalizeHypernovaBaseSymbol(p.symbol) === curNorm) || positions[0];
+    const key = makeTradeTimerPosKey(activeAcct.firmId, activeAcct.accountId, picked.symbol);
+    openTradeTimerPromptModal(
+      {
+        ...picked,
+        key,
+        firmId: activeAcct.firmId,
+        accountId: activeAcct.accountId,
+        accountLabel: activeAcct.accountLabel
+      },
+      { isPreview: false, isEdit: activeTradeTimers.has(key) }
+    );
+  }
+  // === END CORTEX TRADE TIMER AUTO-FLATTEN ENGINE ===
 
   // === CORTEX MOBILE TOP BAR QUICK ACCOUNT SELECTOR ===
   const CORTEX_MOBILE_ACCT_BTN_ID = 'vest-mobile-dock-acct-btn';
@@ -15424,6 +16789,18 @@
           </div>
           <span class="vest-sdm-badge-pill ${normalizeFloorGuardConfig(settings.floorGuard).enabled ? 'on' : ''}">${escapeHtml(formatFloorGuardBadge(settings.floorGuard))}</span>
         </div>
+        <div class="vest-sdm-menu-item" id="vest-sdm-open-tradetimer-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(14,165,233,0.16), rgba(245,158,11,0.12)); border: 1px solid rgba(56,189,248,0.42);">
+          <div class="vest-sdm-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#38bdf8;">
+              <circle cx="12" cy="13" r="8"></circle>
+              <polyline points="12 9 12 13 15 15"></polyline>
+              <line x1="9" y1="2" x2="15" y2="2"></line>
+              <line x1="12" y1="2" x2="12" y2="5"></line>
+            </svg>
+            <span style="font-weight:700; color:#e0f2fe;">Trade Timer (Auto-Flatten)...</span>
+          </div>
+          <span class="vest-sdm-badge-pill ${normalizeTradeTimerConfig(settings.tradeTimer).enabled ? 'on' : ''}">${escapeHtml(formatTradeTimerBadge(settings.tradeTimer))}</span>
+        </div>
         ` : ''}
         ${isChartVisualsHost() ? `
         <div class="vest-sdm-menu-item" id="vest-sdm-open-hypernova-visuals-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(14,165,233,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(56,189,248,0.35);">
@@ -15755,6 +17132,12 @@
       openStudioSettingsModal('floorguard');
     });
 
+    // Trade Timer Button -> opens Settings Dialog directly on Trade Timer tab
+    menuEl.querySelector('#vest-sdm-open-tradetimer-btn')?.addEventListener('click', () => {
+      closeStudioDropdown();
+      openStudioSettingsModal('tradetimer');
+    });
+
     // Pine Script Editor Button -> opens Settings Dialog directly on Pine Script Editor tab
     menuEl.querySelector('#vest-sdm-open-pinescript-btn')?.addEventListener('click', () => {
       closeStudioDropdown();
@@ -15948,7 +17331,7 @@
       initialTab = 'chartingindicators';
     }
 
-    let activeTab = ['about', 'chartingindicators', 'pinescript', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'spikeguard', 'floorguard', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
+    let activeTab = ['about', 'chartingindicators', 'pinescript', 'memory', 'alertsvoice', 'perpfirms', 'autotrail', 'spikeguard', 'floorguard', 'tradetimer', 'diagnostics'].includes(initialTab) ? initialTab : 'about';
     let voicesChangedHandler = null;
 
     // Working draft so "Cancel" discards or "Save Settings" commits
@@ -15978,6 +17361,7 @@
     draftSettings.autoTrail = normalizeAutoTrailConfig(draftSettings.autoTrail);
     draftSettings.spikeGuard = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
     draftSettings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
+    draftSettings.tradeTimer = normalizeTradeTimerConfig(draftSettings.tradeTimer);
     draftSettings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
     draftSettings.pineScripts = normalizePineScriptsConfig(draftSettings.pineScripts);
     let selectedPineScriptId = draftSettings.pineScripts.scripts[0]?.id || null;
@@ -16112,6 +17496,11 @@
         icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`
       },
       {
+        id: 'tradetimer',
+        label: 'Trade Timer',
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 15 15"/><line x1="9" y1="2" x2="15" y2="2"/><line x1="12" y1="2" x2="12" y2="5"/></svg>`
+      },
+      {
         id: 'diagnostics',
         label: 'Diagnostics & Debug',
         icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`
@@ -16174,6 +17563,9 @@
       if (draftSettings.floorGuard) {
         settings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
       }
+      if (draftSettings.tradeTimer) {
+        settings.tradeTimer = normalizeTradeTimerConfig(draftSettings.tradeTimer);
+      }
       if (draftSettings.orderTicketTpSlPreview) {
         settings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
       }
@@ -16195,6 +17587,7 @@
         autoTrail: settings.autoTrail,
         spikeGuard: settings.spikeGuard,
         floorGuard: settings.floorGuard,
+        tradeTimer: settings.tradeTimer,
         orderTicketTpSlPreview: settings.orderTicketTpSlPreview,
         pineScripts: settings.pineScripts,
         diagnosticsBox: settings.diagnosticsBox,
@@ -17896,6 +19289,127 @@
               ${escapeHtml(formatSpikeGuardSummary(sg))}
             </div>
             <button type="button" class="vest-tvs-action-btn" id="vest-sg-reset-btn" style="height:28px; padding:0 10px; font-size:11px; flex-shrink:0;">Reset Defaults</button>
+          </div>
+        `;
+      }
+
+      if (activeTab === 'tradetimer') {
+        const tt = normalizeTradeTimerConfig(draftSettings.tradeTimer);
+        draftSettings.tradeTimer = tt;
+        const dimStyle = tt.enabled ? '' : 'opacity:0.45; pointer-events:none;';
+
+        return `
+          <div class="vest-tvs-section-title">TRADE TIMER (AUTO-FLATTEN COUNTDOWN)</div>
+          <p style="font-size:12px;color:#a1a1aa;line-height:1.55;margin:0 0 14px;">
+            Pops up a compact, non-blocking modal <strong style="color:#e2e8f0;">as soon as you open a new trade</strong> asking how long you want to stay in it. Starts a live floating countdown pill on screen and, when <strong style="color:#fbbf24;">Armed</strong>, <strong style="color:#38bdf8;">immediately Market-Closes your trade at 00:00</strong> with zero confirmation prompt.
+          </p>
+
+          <!-- Master Enable & Default Arm -->
+          <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(56,189,248,0.42); border-radius:10px; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+              <div>
+                <div style="font-size:13px; font-weight:700; color:#f8fafc;">Enable Trade Timer Popup on New Trades</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Works on Vest Markets, Hypernova, My Funded Perps, and Kalshi Pro (Desktop &amp; Mobile). Never false-pops on page refresh for already-open trades.</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-tt-enabled" ${tt.enabled ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07); ${dimStyle}" id="vest-tt-armdefault-row">
+              <div>
+                <div style="font-size:12px; font-weight:600; color:#f1f5f9;">Arm Auto-Flatten by Default in Popup</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">When ON, the popup pre-arms Auto-Flatten at 00:00. You can still 1-tap arm or disarm directly on the popup or live countdown pill at any time.</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-tt-arm-default" ${tt.armByDefault ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <div id="vest-tt-config-body" style="${dimStyle}">
+            <!-- Section 1: Default Timer Duration -->
+            <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:10px; margin-bottom:12px;">
+              <div style="font-size:11px; font-weight:700; color:#38bdf8; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
+                1. Default Trade Duration
+              </div>
+              <div class="vest-ed-grid-2">
+                <div class="vest-ed-field">
+                  <label class="vest-ed-label">Default Minutes</label>
+                  <input type="number" class="vest-ed-input" id="vest-tt-default-min" min="0" max="720" step="1" value="${tt.defaultMinutes}" />
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Pre-filled when the popup appears (quick chips: 1m, 2m, 3m, 5m, 10m, 15m, 30m, 1h).</div>
+                </div>
+                <div class="vest-ed-field">
+                  <label class="vest-ed-label">Default Seconds</label>
+                  <input type="number" class="vest-ed-input" id="vest-tt-default-sec" min="0" max="59" step="1" value="${tt.defaultSeconds}" />
+                  <div style="font-size:10px; color:#94a3b8; margin-top:3px;">Minimum total duration is 5 seconds. Press <code style="color:#cbd5e1;">Enter</code> in popup to start instantly.</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Section 2: Pre-Expiry Warnings & Alerts -->
+            <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:10px; margin-bottom:12px;">
+              <div style="font-size:11px; font-weight:700; color:#fbbf24; text-transform:uppercase; letter-spacing:0.6px; margin-bottom:10px;">
+                2. Warnings, Alerts &amp; Cleanup
+              </div>
+
+              <div class="vest-ed-field" style="margin-bottom:10px;">
+                <label class="vest-ed-label">Pre-Expiry Warning Threshold (Seconds — 0 = Off)</label>
+                <input type="number" class="vest-ed-input" id="vest-tt-warning-sec" min="0" max="300" step="5" value="${tt.warningSeconds}" />
+                <div style="font-size:10.5px; color:#94a3b8; margin-top:3px;">Pulses the countdown pill and alerts you when this many seconds remain (e.g. <strong style="color:#fde68a;">30s</strong> gives time to extend <code style="color:#cbd5e1;">+1m</code> or disarm).</div>
+              </div>
+
+              <div style="display:flex; flex-direction:column; gap:10px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                  <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Audio Chime on Warning, Expiry &amp; Auto-Flatten</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Plays distinct chimes for pre-expiry warning, unarmed expiry, and armed flatten.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-tt-sound-alert" ${tt.soundAlert ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                  <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Spoken Voice Alert via Cortex Voice</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Announces the pre-expiry countdown warning and automatic flatten.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-tt-voice-alert" ${tt.voiceAlert ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.06);">
+                  <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Auto-Close Popup If Position Closes Early</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Automatically dismisses the popup and cancels any active timer if your trade closes before 00:00.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-tt-autoclose-modal" ${tt.autoCloseModalOnTradeClose ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Plain-English Rule Summary & Quick Test Actions -->
+          <div style="padding:10px 12px; border-radius:8px; background:rgba(14,165,233,0.12); border:1px solid rgba(56,189,248,0.36); display:flex; flex-direction:column; gap:10px;">
+            <div id="vest-tt-summary-text" style="font-size:11.5px; color:#bae6fd; line-height:1.45;">
+              ${escapeHtml(formatTradeTimerSummary(tt))}
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="vest-tvs-action-btn" id="vest-tt-preview-btn" style="height:28px; padding:0 11px; font-size:11px; border-color:rgba(56,189,248,0.55); color:#7dd3fc;">⏱ Preview Popup</button>
+                <button type="button" class="vest-tvs-action-btn" id="vest-tt-open-now-btn" style="height:28px; padding:0 11px; font-size:11px; border-color:rgba(251,191,36,0.55); color:#fde68a;">⚡ Set Timer for Open Trade</button>
+              </div>
+              <button type="button" class="vest-tvs-action-btn" id="vest-tt-reset-btn" style="height:28px; padding:0 10px; font-size:11px; flex-shrink:0;">Reset Defaults</button>
+            </div>
           </div>
         `;
       }
@@ -21512,6 +23026,31 @@
         if (q('#vest-fg-voice-alert')) fg.voiceAlert = Boolean(q('#vest-fg-voice-alert').checked);
         draftSettings.floorGuard = normalizeFloorGuardConfig(fg);
       }
+
+      // Sync Trade Timer (Auto-Flatten Countdown)
+      const ttEnabledEl = overlay.querySelector('#vest-tt-enabled');
+      if (ttEnabledEl || overlay.querySelector('#vest-tt-default-min')) {
+        const tt = normalizeTradeTimerConfig(draftSettings.tradeTimer);
+        const q = (sel) => overlay.querySelector(sel);
+        if (ttEnabledEl) tt.enabled = Boolean(ttEnabledEl.checked);
+        if (q('#vest-tt-arm-default')) tt.armByDefault = Boolean(q('#vest-tt-arm-default').checked);
+        if (q('#vest-tt-default-min')) {
+          const v = q('#vest-tt-default-min').value;
+          tt.defaultMinutes = v === '' ? 0 : Number(v);
+        }
+        if (q('#vest-tt-default-sec')) {
+          const v = q('#vest-tt-default-sec').value;
+          tt.defaultSeconds = v === '' ? 0 : Number(v);
+        }
+        if (q('#vest-tt-warning-sec')) {
+          const v = q('#vest-tt-warning-sec').value;
+          tt.warningSeconds = v === '' ? 0 : Number(v);
+        }
+        if (q('#vest-tt-sound-alert')) tt.soundAlert = Boolean(q('#vest-tt-sound-alert').checked);
+        if (q('#vest-tt-voice-alert')) tt.voiceAlert = Boolean(q('#vest-tt-voice-alert').checked);
+        if (q('#vest-tt-autoclose-modal')) tt.autoCloseModalOnTradeClose = Boolean(q('#vest-tt-autoclose-modal').checked);
+        draftSettings.tradeTimer = normalizeTradeTimerConfig(tt);
+      }
       if (activeTab === 'pinescript') {
         const ps = normalizePineScriptsConfig(draftSettings.pineScripts);
         const masterEn = overlay.querySelector('#vest-pine-master-enabled');
@@ -23367,6 +24906,63 @@
           renderDialog();
           broadcastLiveSessionDraft();
           showToast('Reset Spike Flatten Guard settings to defaults');
+        });
+      }
+      if (activeTab === 'tradetimer') {
+        const updateTtSummary = () => {
+          syncCurrentPaneToDraft();
+          const summaryEl = overlay.querySelector('#vest-tt-summary-text');
+          if (summaryEl) summaryEl.textContent = formatTradeTimerSummary(draftSettings.tradeTimer);
+          broadcastLiveSessionDraft();
+        };
+
+        const syncTtDimState = () => {
+          const on = Boolean(overlay.querySelector('#vest-tt-enabled')?.checked);
+          const ttBody = overlay.querySelector('#vest-tt-config-body');
+          const ttArmRow = overlay.querySelector('#vest-tt-armdefault-row');
+          if (ttBody) {
+            ttBody.style.opacity = on ? '1' : '0.45';
+            ttBody.style.pointerEvents = on ? 'auto' : 'none';
+          }
+          if (ttArmRow) {
+            ttArmRow.style.opacity = on ? '1' : '0.45';
+            ttArmRow.style.pointerEvents = on ? 'auto' : 'none';
+          }
+          updateTtSummary();
+        };
+
+        overlay.querySelector('#vest-tt-enabled')?.addEventListener('change', syncTtDimState);
+
+        overlay.querySelectorAll('[id^="vest-tt-"]').forEach(el => {
+          if (['vest-tt-enabled', 'vest-tt-reset-btn', 'vest-tt-preview-btn', 'vest-tt-open-now-btn'].includes(el.id)) return;
+          const evtName = (el.tagName === 'INPUT' && (el.type === 'number' || el.type === 'range' || el.type === 'text')) ? 'input' : 'change';
+          el.addEventListener(evtName, updateTtSummary);
+          if (evtName === 'input') el.addEventListener('change', updateTtSummary);
+        });
+
+        overlay.querySelector('#vest-tt-preview-btn')?.addEventListener('click', () => {
+          updateTtSummary();
+          openTradeTimerPromptModal(
+            {
+              symbol: (typeof currentInstrument !== 'undefined' && currentInstrument) ? currentInstrument : 'BTC-USD',
+              side: 'long',
+              entryPrice: null
+            },
+            { isPreview: true, isEdit: false }
+          );
+        });
+
+        overlay.querySelector('#vest-tt-open-now-btn')?.addEventListener('click', () => {
+          updateTtSummary();
+          openTradeTimerForCurrentOpenTrade();
+        });
+
+        overlay.querySelector('#vest-tt-reset-btn')?.addEventListener('click', () => {
+          const keepEnabled = Boolean(draftSettings.tradeTimer && draftSettings.tradeTimer.enabled);
+          draftSettings.tradeTimer = { ...JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER)), enabled: keepEnabled };
+          renderDialog();
+          broadcastLiveSessionDraft();
+          showToast('Reset Trade Timer settings to defaults');
         });
       }
       if (activeTab === 'pinescript') {
@@ -31421,6 +33017,7 @@ if (activeTab === 'diagnostics') {
           autoTrailRecords: normalizeAutoTrailRecords(data.settings.autoTrailRecords),
           spikeGuard: normalizeSpikeGuardConfig(data.settings.spikeGuard),
           floorGuard: normalizeFloorGuardConfig(data.settings.floorGuard),
+          tradeTimer: normalizeTradeTimerConfig(data.settings.tradeTimer),
           orderTicketTpSlPreview: normalizeOrderTicketTpSlPreviewConfig(data.settings.orderTicketTpSlPreview),
           pineScripts: normalizePineScriptsConfig(data.settings.pineScripts),
           chartPriceAlerts: normalizeChartPriceAlerts(data.settings.chartPriceAlerts),
@@ -31454,6 +33051,7 @@ if (activeTab === 'diagnostics') {
         settings.autoTrailRecords = normalizeAutoTrailRecords(settings.autoTrailRecords);
         settings.spikeGuard = normalizeSpikeGuardConfig(settings.spikeGuard);
         settings.floorGuard = normalizeFloorGuardConfig(settings.floorGuard);
+        settings.tradeTimer = normalizeTradeTimerConfig(settings.tradeTimer);
         settings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(settings.orderTicketTpSlPreview);
         settings.pineScripts = normalizePineScriptsConfig(settings.pineScripts);
         settings.chartPriceAlerts = normalizeChartPriceAlerts(settings.chartPriceAlerts);

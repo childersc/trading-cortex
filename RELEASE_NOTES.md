@@ -1,3 +1,11 @@
+Trading Cortex v1.1.203 — Trade Timer (Auto-Flatten Countdown Modal & Floating HUD)
+
+- **Trade Timer Popup Modal & Auto-Flatten Countdown (`v1.1.203`)**:
+  - Added an optional **Trade Timer** feature (**Cortex Menu → Trade Timer (Auto-Flatten)...** or **Settings → Trade Timer**) across **Vest Markets**, **Hypernova**, **My Funded Perps**, and **Kalshi Pro** (Desktop & Safari Mobile).
+  - As soon as you open a new trade (when enabled), a compact non-blocking popup modal asks how long you want to stay in the trade with 1-tap presets (`1m`–`1h`), custom `Minutes` & `Seconds` fields (`Enter` to start, `Esc` to skip), and an **Arm Auto-Flatten at 00:00** switch.
+  - Starts a draggable live countdown HUD pill with `MM:SS` timer, progress bar, pre-expiry warning alert (default `30s`), 1-tap **`⚡ ARM` / `🔔 OFF`** toggle, **`+1m`** extend, edit, and cancel — persisting across page refreshes without false-popping on pre-existing trades or account switches.
+  - When **armed** and the timer hits `00:00`, Cortex verifies the trade is still open on the matching account and immediately executes a zero-prompt Market Close (native chart close bridge + DOM Positions-table fallback). When **unarmed**, it chimes/notifies and surfaces a 1-click **`⚡ Flatten`** button instead.
+
 Trading Cortex v1.1.202 — Fixed Inflated Tick Counts on BTC & High-Price Perps
 
 - **Accurate Live Tick Size Detection (`v1.1.202`)**:

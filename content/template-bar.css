@@ -7062,6 +7062,578 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #vest-hn-order-drawe
   padding-right: 2px;
 }
 
+/* ============================================================================
+   TRADE TIMER (AUTO-FLATTEN COUNTDOWN) — COMPACT MODAL & FLOATING HUD PILL
+   ============================================================================ */
+#vest-trade-timer-modal.vest-tt-modal {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 342px;
+  max-width: calc(100vw - 20px);
+  z-index: 2147483645 !important;
+  background: rgba(10, 15, 28, 0.96) !important;
+  border: 1px solid rgba(56, 189, 248, 0.52) !important;
+  border-radius: 13px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(15, 23, 42, 0.8), 0 0 24px rgba(56, 189, 248, 0.16);
+  color: #f1f5f9;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  overflow: hidden;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: vestTtPopIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes vestTtPopIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+#vest-trade-timer-modal * {
+  box-sizing: border-box;
+}
+
+.vest-tt-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.18), rgba(15, 23, 42, 0.92));
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  cursor: move;
+  user-select: none;
+}
+
+.vest-tt-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vest-tt-modal-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.vest-tt-modal-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  color: #e0f2fe;
+}
+
+.vest-tt-tag-preview,
+.vest-tt-tag-queue {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.vest-tt-tag-preview {
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.vest-tt-tag-queue {
+  background: rgba(251, 191, 36, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.vest-tt-icon-close {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+
+.vest-tt-icon-close:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
+}
+
+.vest-tt-modal-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.vest-tt-pos-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.vest-tt-side-pill {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.vest-tt-side-pill.is-long {
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: #6ee7b7;
+}
+
+.vest-tt-side-pill.is-short {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fca5a5;
+}
+
+.vest-tt-pos-sym {
+  font-size: 14px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.vest-tt-pos-entry {
+  font-size: 12px;
+  font-weight: 600;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.vest-tt-question {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #cbd5e1;
+  margin-top: -2px;
+}
+
+.vest-tt-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.vest-tt-preset-btn {
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.vest-tt-preset-btn:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+  background: rgba(14, 165, 233, 0.15);
+}
+
+.vest-tt-preset-btn.is-selected {
+  border-color: rgba(56, 189, 248, 0.9);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(2, 132, 199, 0.22));
+  color: #f0f9ff;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+}
+
+.vest-tt-inputs-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px;
+}
+
+.vest-tt-input-group {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vest-tt-input-group span {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #94a3b8;
+}
+
+.vest-tt-input-group input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  font-size: 16px;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  transition: border-color 0.14s;
+}
+
+.vest-tt-input-group input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
+}
+
+.vest-tt-colon {
+  font-size: 20px;
+  font-weight: 800;
+  color: #64748b;
+  padding-bottom: 6px;
+  user-select: none;
+}
+
+.vest-tt-arm-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  transition: border-color 0.16s, background 0.16s;
+}
+
+.vest-tt-arm-card.is-armed {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(239, 68, 68, 0.12));
+  border-color: rgba(251, 191, 36, 0.52);
+}
+
+.vest-tt-arm-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.vest-tt-arm-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.vest-tt-arm-sub {
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: #94a3b8;
+  margin-top: 2px;
+}
+
+.vest-tt-arm-card.is-armed .vest-tt-arm-sub {
+  color: #fde68a;
+}
+
+.vest-tt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vest-tt-btn-skip {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.vest-tt-btn-skip:hover {
+  background: rgba(51, 65, 85, 0.8);
+  color: #f8fafc;
+}
+
+.vest-tt-btn-start {
+  flex: 1;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  background: linear-gradient(135deg, #0284c7, #0ea5e9);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  letter-spacing: 0.2px;
+  transition: filter 0.15s, transform 0.1s;
+}
+
+.vest-tt-btn-start.is-armed {
+  border-color: rgba(251, 191, 36, 0.78);
+  background: linear-gradient(135deg, #d97706, #ef4444);
+  box-shadow: 0 4px 16px rgba(239, 68, 68, 0.28);
+}
+
+.vest-tt-btn-start:hover {
+  filter: brightness(1.08);
+}
+
+.vest-tt-btn-start:active {
+  transform: translateY(1px);
+}
+
+/* Floating Live Countdown Pill HUD */
+#vest-trade-timer-hud.vest-tt-hud {
+  position: fixed;
+  top: 52px;
+  right: 16px;
+  z-index: 2147483643 !important;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  pointer-events: auto;
+}
+
+#vest-trade-timer-hud * {
+  box-sizing: border-box;
+}
+
+.vest-tt-pill {
+  min-width: 268px;
+  max-width: min(360px, calc(100vw - 16px));
+  background: rgba(10, 15, 28, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.62);
+  color: #f1f5f9;
+  overflow: hidden;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+
+.vest-tt-pill.is-armed {
+  border-color: rgba(251, 191, 36, 0.62);
+}
+
+.vest-tt-pill.is-warning {
+  border-color: rgba(248, 113, 113, 0.88);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 16px rgba(239, 68, 68, 0.35);
+  animation: vestTtWarnPulse 1s ease-in-out infinite;
+}
+
+.vest-tt-pill.is-expired {
+  border-color: rgba(251, 191, 36, 0.92);
+  background: rgba(34, 21, 9, 0.96);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 18px rgba(245, 158, 11, 0.35);
+}
+
+.vest-tt-pill.is-flattening {
+  border-color: rgba(239, 68, 68, 0.95);
+  background: rgba(45, 12, 16, 0.96);
+}
+
+.vest-tt-pill.is-flattened {
+  border-color: rgba(52, 211, 153, 0.85);
+  background: rgba(6, 40, 28, 0.95);
+}
+
+@keyframes vestTtWarnPulse {
+  0%, 100% {
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62), 0 0 8px rgba(239, 68, 68, 0.28);
+  }
+  50% {
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62), 0 0 20px rgba(239, 68, 68, 0.62);
+  }
+}
+
+.vest-tt-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.vest-tt-pill-grip {
+  color: #64748b;
+  font-size: 11px;
+  letter-spacing: -1px;
+  cursor: grab;
+  user-select: none;
+  padding: 2px 2px;
+}
+
+.vest-tt-pill-grip:active {
+  cursor: grabbing;
+}
+
+.vest-tt-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.vest-tt-pill-dot.is-long {
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.75);
+}
+
+.vest-tt-pill-dot.is-short {
+  background: #f87171;
+  box-shadow: 0 0 6px rgba(248, 113, 113, 0.75);
+}
+
+.vest-tt-pill-sym {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #e2e8f0;
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vest-tt-pill-clock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+  min-width: 46px;
+  text-align: center;
+}
+
+.vest-tt-pill.is-warning .vest-tt-pill-clock {
+  color: #fca5a5;
+}
+
+.vest-tt-pill.is-expired .vest-tt-pill-clock {
+  color: #fde68a;
+}
+
+.vest-tt-pill.is-flattened .vest-tt-pill-clock {
+  color: #6ee7b7;
+  font-size: 11.5px;
+}
+
+.vest-tt-pill-btns {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vest-tt-mini-btn {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.vest-tt-mini-btn:hover {
+  background: rgba(51, 65, 85, 0.92);
+  color: #ffffff;
+}
+
+.vest-tt-mini-btn.is-arm-on {
+  border-color: rgba(251, 191, 36, 0.72);
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+}
+
+.vest-tt-mini-btn.is-arm-off {
+  border-color: rgba(148, 163, 184, 0.3);
+  background: rgba(30, 41, 59, 0.75);
+  color: #94a3b8;
+}
+
+.vest-tt-mini-btn.is-flatten-now {
+  border-color: rgba(248, 113, 113, 0.85);
+  background: linear-gradient(135deg, #dc2626, #ef4444);
+  color: #ffffff;
+  padding: 0 8px;
+}
+
+.vest-tt-mini-btn.is-cancel:hover {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
+}
+
+.vest-tt-progress-track {
+  height: 3px;
+  width: 100%;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.vest-tt-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  transition: width 0.22s linear;
+}
+
+.vest-tt-pill.is-armed .vest-tt-progress-fill {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.vest-tt-pill.is-warning .vest-tt-progress-fill,
+.vest-tt-pill.is-flattening .vest-tt-progress-fill {
+  background: linear-gradient(90deg, #ef4444, #f97316);
+}
+
+.vest-tt-pill.is-flattened .vest-tt-progress-fill {
+  background: #34d399;
+  width: 100% !important;
+}
+
+@media (max-width: 640px) {
+  #vest-trade-timer-modal.vest-tt-modal {
+    top: 58px;
+    width: calc(100vw - 16px);
+  }
+  #vest-trade-timer-hud.vest-tt-hud {
+    top: 46px;
+    right: 8px;
+  }
+  .vest-tt-pill {
+    min-width: 244px;
+  }
+}
+
 
 
 

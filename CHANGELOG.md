@@ -1,6 +1,26 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.202`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.203`) are documented in this file.
+
+---
+
+## [v1.1.203] — 2026-12-07
+
+### ⏱️ Trade Timer (Auto-Flatten Countdown Modal & Floating HUD)
+- **Instant Trade-Open Duration Modal (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Added a sleek, non-blocking **Trade Timer** popup modal (`#vest-trade-timer-modal`) that automatically appears the moment a new position is opened (when enabled in **Cortex Menu → Trade Timer (Auto-Flatten)...** or **Settings → Trade Timer**).
+  - Prompts *"How long do you want to stay in this trade?"* with quick-tap preset chips (`1m`, `2m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`), custom `Minutes` & `Seconds` inputs (minimum 5s, auto-focused so `Enter` starts immediately and `Esc` skips), and an **Arm Auto-Flatten at 00:00** switch.
+  - Works across **Vest Markets**, **Hypernova**, **My Funded Perps**, and **Kalshi Pro** (Desktop Chrome Extension & Safari Mobile Userscript), with baseline seeding + `sessionStorage` pre-refresh tracking + account-switch suppression so already-open trades never false-pop on page load, refresh, or account switch.
+- **Draggable Live Countdown Pill HUD & Refresh Persistence (`content/content-isolated.js`)**:
+  - Displays a compact, draggable floating countdown HUD (`#vest-trade-timer-hud`) with live `MM:SS` / `H:MM:SS` tabular countdown, draining progress bar, pre-expiry warning pulse + audio/voice alert (default `30s`), 1-tap **ARM / OFF** toggle, **`+1m`** quick extend, **`✎`** edit, and **`×`** cancel.
+  - Persists active timers in `localStorage` so armed countdowns survive page refreshes, and automatically cancels & cleans up when a trade closes early (2-tick authoritative anti-flicker guard) or reverses side.
+- **Zero-Prompt Multi-Venue Auto-Flatten (`content/content-isolated.js`, `content/content-main.js`)**:
+  - When an **armed** timer reaches `00:00`, verifies the position is still open on the matching active account (protecting against cross-account mishaps) and immediately flattens it via the Main World native TradingView close bridge (`VEST_TV_TRADE_TIMER_NATIVE_CLOSE` → `pos.nativeCloseFn()`) with automatic fallback to the multi-venue DOM Positions-table Market Close + `autoConfirmAnyExchangeCloseDialog()`.
+  - When **unarmed**, triggers an expiry chime/voice alert and switches the pill to a 1-click **`⚡ Flatten`** button without closing automatically.
+- **Settings & Preview Controls (`content/content-isolated.js`)**:
+  - Added dedicated **Trade Timer** settings tab with default duration, arm-by-default toggle, pre-expiry warning seconds, sound/voice alert switches, auto-close modal on early exit, safe **Preview Popup** mode, and **Set Timer for Open Trade** quick action.
+- **Unit & VM Test Suite (`tests/trade-timer-flatten.test.js`)**:
+  - Added 10 comprehensive tests verifying config normalization, baseline/refresh/account-switch anti-false-pop guards, new-trade & side-flip detection, refresh persistence, warning & `+1m` extend, idempotent armed auto-flatten (native + DOM fallback), cross-account safety block, unarmed alert-only mode, and 2-tick close cleanup.
 
 ---
 

@@ -5324,6 +5324,26 @@
         }
         break;
       }
+      case 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE': {
+        const reqId = payload && payload.reqId;
+        const targetSym = normalizeHypernovaMainSymbol((payload && payload.symbol) || latestHypernovaSymbolKey || '');
+        let closedViaNative = false;
+        try {
+          const rec = (targetSym && latestNativeClosePosBySymbol.get(targetSym)) || null;
+          if (rec && (Date.now() - rec.updatedAt) <= 15000 && typeof rec.nativeCloseFn === 'function') {
+            closedViaNative = Boolean(rec.nativeCloseFn());
+          }
+        } catch (e) {}
+        if (closedViaNative && reqId) {
+          try {
+            window.top.postMessage({
+              type: 'VEST_TV_TRADE_TIMER_NATIVE_CLOSE_RESULT',
+              payload: { reqId, closedViaNative: true }
+            }, '*');
+          } catch (e) {}
+        }
+        break;
+      }
       case 'VEST_TV_SCAN_LIVE_ACCOUNTS_MAIN': {
         if (window.top === window && typeof scanVenueSwitcherAccountsFromFiber === 'function') {
           scanVenueSwitcherAccountsFromFiber(true);
@@ -16301,6 +16321,9 @@
     }
 
     // 2. Active Position Overlay + Live Drag Preview for TP & SL + Auto-Trail Stop + Spike Flatten Guard
+    if (typeof recordNativePositionForTradeTimer === 'function') {
+      recordNativePositionForTradeTimer(pos, symbolKey);
+    }
     if (!pos) {
       clearAutoTrailStateForSymbol(symbolKey);
       clearSpikeGuardStateForSymbol(symbolKey);
@@ -18116,6 +18139,41 @@
     }
 
     return evalRes;
+  }
+
+  const latestNativeClosePosBySymbol = new Map();
+  const prevNativePosPresenceBySymbol = new Map();
+
+  function recordNativePositionForTradeTimer(pos, symbolKey) {
+    const sym = normalizeHypernovaMainSymbol((pos && pos.symbol) || symbolKey || '');
+    if (!sym) return;
+    if (pos && ((Number.isFinite(Number(pos.entryPrice)) && Number(pos.entryPrice) > 0) || (Number.isFinite(Number(pos.size)) && Number(pos.size) !== 0))) {
+      latestNativeClosePosBySymbol.set(sym, {
+        symbol: pos.symbol || symbolKey || sym,
+        side: pos.side === 'short' ? 'short' : 'long',
+        entryPrice: Number.isFinite(Number(pos.entryPrice)) ? Number(pos.entryPrice) : null,
+        nativeCloseFn: typeof pos.nativeCloseFn === 'function' ? pos.nativeCloseFn : null,
+        updatedAt: Date.now()
+      });
+      const wasFlat = prevNativePosPresenceBySymbol.get(sym) === false;
+      prevNativePosPresenceBySymbol.set(sym, true);
+      if (wasFlat && currentSettings && currentSettings.tradeTimer && currentSettings.tradeTimer.enabled) {
+        try {
+          window.top.postMessage({
+            type: 'VEST_TV_TRADE_TIMER_NATIVE_POS_DETECTED',
+            payload: {
+              symbol: pos.symbol || symbolKey || sym,
+              side: pos.side === 'short' ? 'short' : 'long',
+              entryPrice: Number.isFinite(Number(pos.entryPrice)) ? Number(pos.entryPrice) : null,
+              size: Number.isFinite(Number(pos.size)) ? Number(pos.size) : 1
+            }
+          }, '*');
+        } catch (e) {}
+      }
+    } else {
+      latestNativeClosePosBySymbol.delete(sym);
+      prevNativePosPresenceBySymbol.set(sym, false);
+    }
   }
 
   function drawSpikeGuardTriggerLine(ctx, cfg, evalRes, priceToY, cssWidth, cssHeight, isCompactMobileChart) {
@@ -24330,6 +24388,11 @@
     const pineScriptsEnabled = hasEnabledPineScripts();
     const autoTrailEnabled = isAutoTrailActiveMainWorldHost();
     const spikeGuardEnabled = isSpikeGuardActiveMainWorldHost();
+    const tradeTimerEnabled = Boolean(
+      typeof isAutoTrailSupportedMainWorldHost === 'function' &&
+      isAutoTrailSupportedMainWorldHost() &&
+      currentSettings && currentSettings.tradeTimer && currentSettings.tradeTimer.enabled
+    );
     const floorGuardEnabled = Boolean(
       typeof isAutoTrailSupportedMainWorldHost === 'function' &&
       isAutoTrailSupportedMainWorldHost() &&
@@ -24384,7 +24447,7 @@
       syncCortexManualBuyButton(false, '', null);
     };
 
-    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled) {
+    if (!sessionsEnabled && !autoFvgEnabled && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !failLinesEnabled && !cortexIndicatorEnabled && !orderBlocksEnabled && !marketStructureEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !floorGuardEnabled && !tradeTimerEnabled) {
       clearAllChartOverlays();
       return;
     }
@@ -24691,7 +24754,7 @@
     const hasCanvasFvgs = autoFvgEnabled && !fvgConfig.syncNativeDrawings && cachedComputedAutoFvgs.length > 0;
     const hasCanvasOrderBlocks = orderBlocksEnabled && (cachedComputedOrderBlocks.length > 0 || cachedComputedMtfOrderBlocks.length > 0);
     const hasCanvasMarketStructure = marketStructureEnabled && cachedComputedMarketStructure.length > 0;
-    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled) {
+    if ((!sessionsEnabled || cachedIctComputedSessions.length === 0) && !hasCanvasFvgs && !hasCanvasOrderBlocks && !hasCanvasMarketStructure && !candleOhlcEnabled && !candleNumbersEnabled && !customCandleWidthEnabled && !cortexIndicatorEnabled && !failLinesEnabled && !accountsRiskEnabled && !hypernovaVisualsEnabled && !isVestActiveTpSlHost && !orderTicketTpSlPreviewActive && !pineScriptsEnabled && !autoTrailEnabled && !spikeGuardEnabled && !tradeTimerEnabled) {
       lastRenderedCandleOhlcHitBoxes = [];
       clearIctPriceScaleBadges();
       removeHypernovaOverlayWidgets();
@@ -25772,7 +25835,7 @@
       removeHypernovaOverlayWidgets('entry');
       removeHypernovaOverlayWidgets('tp');
       removeHypernovaOverlayWidgets('sl');
-      if (autoTrailEnabled || spikeGuardEnabled || isVestActiveTpSlHost) {
+      if (autoTrailEnabled || spikeGuardEnabled || isVestActiveTpSlHost || tradeTimerEnabled) {
         try {
           const ownerDoc = targetCanvas.ownerDocument || document;
           const paneRect = typeof targetCanvas.getBoundingClientRect === 'function'
@@ -25792,6 +25855,9 @@
                 bgPos = p;
               }
             }
+          }
+          if (typeof recordNativePositionForTradeTimer === 'function') {
+            recordNativePositionForTradeTimer(bgPos, symbolKey);
           }
           if (bgPos) {
             if (isVestActiveTpSlHost) {
