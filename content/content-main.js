@@ -5201,28 +5201,35 @@
         scheduleIctSessionsRender(false);
         break;
       }
+      case 'VEST_TV_ACCOUNT_SWITCH_RESET': {
+        if (payload && payload.activeAccount && typeof payload.activeAccount === 'object') {
+          activeTradingAccount = {
+            firmId: String(payload.activeAccount.firmId || getAutoTrailMainWorldFirmId() || 'hypernova'),
+            accountId: String(payload.activeAccount.accountId || 'default'),
+            accountLabel: String(payload.activeAccount.accountLabel || payload.activeAccount.accountId || 'default')
+          };
+        }
+        resetChartTradeStateForAccountSwitch(activeTradingAccount);
+        break;
+      }
       case 'VEST_TV_HYPERNOVA_POSITIONS_UPDATE': {
         const incoming = payload && Array.isArray(payload.positions) ? payload.positions : [];
+        let switched = Boolean(payload && payload.accountSwitched);
         if (payload && payload.activeAccount && typeof payload.activeAccount === 'object') {
           const prevAccId = activeTradingAccount && activeTradingAccount.accountId;
           const nextAccId = String(payload.activeAccount.accountId || 'default');
-          const switched = Boolean(prevAccId && prevAccId !== nextAccId);
+          if (prevAccId && prevAccId !== nextAccId) switched = true;
           activeTradingAccount = {
             firmId: String(payload.activeAccount.firmId || getAutoTrailMainWorldFirmId() || 'hypernova'),
             accountId: nextAccId,
             accountLabel: String(payload.activeAccount.accountLabel || nextAccId)
           };
-          if (switched) {
-            lastTradingAccountSwitchAt = Date.now();
-            livePropFirmAccountMetrics = null;
-            // Reset submit cooldown for the newly active account so restored trails catch up immediately!
-            Object.keys(autoTrailStateBySymbol).forEach(k => {
-              if (k.includes(`::${nextAccId}::`)) {
-                autoTrailStateBySymbol[k].lastSubmitAt = 0;
-                autoTrailStateBySymbol[k].inFlight = false;
-                autoTrailStateBySymbol[k].inFlightAt = 0;
-              }
-            });
+        }
+        if (switched) {
+          resetChartTradeStateForAccountSwitch(activeTradingAccount);
+          // On an explicit account-switch reset tick, keep cleared state until post-switch hydration completes!
+          if (payload && payload.accountSwitched) {
+            break;
           }
         }
         lastPositionsDomAuthoritativeMain = Boolean(payload && payload.positionsAuthoritative);
@@ -5241,6 +5248,7 @@
         });
         if (incoming.length === 0) {
           activeHypernovaDrag = null;
+          latestResolvedActiveChartPos = null;
           removeHypernovaOverlayWidgets('entry');
           removeHypernovaOverlayWidgets('tp');
           removeHypernovaOverlayWidgets('sl');
@@ -16171,6 +16179,10 @@
       for (const src of sources) {
         if (!src || src === mainSeries) continue;
         if (typeof src.metaInfo === 'function' || src._metaInfo || src._studyId) continue;
+        if (src.isDestroyed === true || (typeof src.isDestroyed === 'function' && src.isDestroyed())) continue;
+        try {
+          if (typeof src.isVisible === 'function' && !src.isVisible()) continue;
+        } catch (e) {}
 
         const toolName = String(src.toolname || src._toolName || (typeof src.name === 'function' ? src.name() : '') || '');
         const isOrderOrPos = /^LineTool(Order|Position)$/i.test(toolName);
@@ -16184,12 +16196,16 @@
         let price = NaN;
         let text = '';
         let qtyText = '';
+        let sourceHiddenByProp = false;
         try {
           const adapterData = adapter && adapter._data && typeof adapter._data === 'object' ? adapter._data : null;
           const srcData = (typeof src.data === 'function' ? src.data() : null) || src._data || null;
           const rawProps = typeof src.properties === 'function' ? src.properties() : null;
           const srcProps = (rawProps && typeof rawProps.childs === 'function') ? rawProps.childs() : rawProps;
           const readPropVal = (p) => (p && typeof p.value === 'function' ? p.value() : p);
+          if (srcProps && srcProps.visible !== undefined && readPropVal(srcProps.visible) === false) {
+            sourceHiddenByProp = true;
+          }
 
           if (adapter && typeof adapter.getPrice === 'function') price = Number(adapter.getPrice());
           else if (typeof src.getPrice === 'function') price = Number(src.getPrice());
@@ -16223,6 +16239,7 @@
           else if (typeof src.getQuantity === 'function') qtyText = String(src.getQuantity() || '');
         } catch (e) {}
 
+        if (sourceHiddenByProp) continue;
         if (!text && rInfo.text) text = rInfo.text;
         if (!qtyText && rInfo.quantityText) qtyText = rInfo.quantityText;
         const combined = `${text} ${qtyText}`.trim();
@@ -16382,8 +16399,45 @@
     const nativeBpItems = model
       ? extractNativePropFirmBreachPassLines(model, refPx, ownerDoc, priceToY, yToPrice, paneRect)
       : [];
+
+    // Account-switch settle guard: while switching accounts (before the new account's positions/rules finish hydrating),
+    // never flash or keep rendering the previous account's stale native TradingView breach/pass lines!
+    const nowTs = Date.now();
+    const recentAccountSwitch = Boolean(
+      typeof lastTradingAccountSwitchAt === 'number' &&
+      lastTradingAccountSwitchAt > 0 &&
+      (nowTs - lastTradingAccountSwitchAt) < 950
+    );
+    const hasAuthoritativePositions = Boolean(
+      typeof lastPositionsDomAuthoritativeMain === 'boolean' &&
+      lastPositionsDomAuthoritativeMain
+    );
+    const confirmedFlatAccount = Boolean(
+      !pos &&
+      hasAuthoritativePositions &&
+      typeof liveHypernovaPositions !== 'undefined' &&
+      Array.isArray(liveHypernovaPositions) &&
+      liveHypernovaPositions.length === 0
+    );
+    if (recentAccountSwitch && !pos && !hasAuthoritativePositions) {
+      return { flags: [], nativeBpItems };
+    }
+
+    const hasLiveOrderTicketBreach = Boolean(
+      typeof liveHypernovaOrderTicketBreach !== 'undefined' &&
+      liveHypernovaOrderTicketBreach &&
+      Number.isFinite(Number(liveHypernovaOrderTicketBreach.price)) &&
+      Number(liveHypernovaOrderTicketBreach.price) > 0
+    );
+
     nativeBpItems.forEach((item, idx) => {
       if (!plausible(item.price) || hasSimilar(item.kind, item.price)) return;
+      // On a confirmed-flat account (not Vest pre-trade fail lines), ignore stale lingering native Pass lines
+      // and stale native Breach lines when no order-ticket pre-trade breach price is active!
+      if (confirmedFlatAccount && !failLinesEnabled) {
+        if (item.kind === 'pass') return;
+        if (item.kind === 'breach' && !hasLiveOrderTicketBreach) return;
+      }
       flags.push({
         id: `native-${item.kind}-${idx}`,
         kind: item.kind,
@@ -16544,7 +16598,17 @@
     return { flags, nativeBpItems };
   }
 
-  function removeAnimatedBreachPassZones() {
+  function removeAnimatedBreachPassZones(ownerDocHint = null) {
+    const docsToSweep = [];
+    const addDoc = (d) => {
+      if (d && !docsToSweep.includes(d)) docsToSweep.push(d);
+    };
+    addDoc(ownerDocHint);
+    if (breachPassZoneLayerEl && breachPassZoneLayerEl.ownerDocument) addDoc(breachPassZoneLayerEl.ownerDocument);
+    if (breachPassPillLayerEl && breachPassPillLayerEl.ownerDocument) addDoc(breachPassPillLayerEl.ownerDocument);
+    if (typeof ictSessionsCanvas !== 'undefined' && ictSessionsCanvas && ictSessionsCanvas.ownerDocument) addDoc(ictSessionsCanvas.ownerDocument);
+    if (typeof document !== 'undefined' && document) addDoc(document);
+
     try {
       if (breachPassZoneLayerEl && breachPassZoneLayerEl.isConnected) {
         breachPassZoneLayerEl.remove();
@@ -16555,10 +16619,74 @@
         breachPassPillLayerEl.remove();
       }
     } catch (e) {}
+    // Also sweep any orphaned breach/pass layer copies left on replaced TradingView canvases
+    for (const d of docsToSweep) {
+      if (d && typeof d.querySelectorAll === 'function') {
+        try {
+          d.querySelectorAll('#vest-cortex-breach-pass-layer, #vest-cortex-breach-pass-pills').forEach(el => {
+            try { el.remove(); } catch (err) {}
+          });
+        } catch (e) {}
+      }
+    }
     breachPassZoneLayerEl = null;
     breachPassPillLayerEl = null;
     breachPassZoneSlotNodes.clear();
     breachPassPillSlotNodes.clear();
+    try {
+      if (typeof removeFailPriceLineButton === 'function') {
+        removeFailPriceLineButton('long');
+        removeFailPriceLineButton('short');
+      }
+    } catch (e) {}
+  }
+
+  function resetChartTradeStateForAccountSwitch(nextAccount = null) {
+    const nextAccId = nextAccount && nextAccount.accountId ? String(nextAccount.accountId) : '';
+    lastTradingAccountSwitchAt = Date.now();
+    liveHypernovaPositions = [];
+    liveHypernovaOrderTicketBreach = null;
+    livePropFirmAccountMetrics = null;
+    liveFailPrices = { long: null, short: null };
+    liveEstimatedStopLoss = { side: null, price: null };
+    liveOrderTicketTpSlPreview = null;
+    latestResolvedActiveChartPos = null;
+    lastPositionsDomAuthoritativeMain = false;
+    activeHypernovaDrag = null;
+    if (typeof hypernovaManualTpSlBySymbol === 'object' && hypernovaManualTpSlBySymbol) {
+      Object.keys(hypernovaManualTpSlBySymbol).forEach(k => delete hypernovaManualTpSlBySymbol[k]);
+    }
+    if (typeof mfpCachedChartTpSlBySymbol === 'object' && mfpCachedChartTpSlBySymbol) {
+      Object.keys(mfpCachedChartTpSlBySymbol).forEach(k => delete mfpCachedChartTpSlBySymbol[k]);
+    }
+    if (nextAccId && typeof autoTrailStateBySymbol === 'object' && autoTrailStateBySymbol) {
+      Object.keys(autoTrailStateBySymbol).forEach(k => {
+        if (k.includes(`::${nextAccId}::`)) {
+          autoTrailStateBySymbol[k].lastSubmitAt = 0;
+          autoTrailStateBySymbol[k].inFlight = false;
+          autoTrailStateBySymbol[k].inFlightAt = 0;
+        }
+      });
+    }
+    try { if (typeof removeHypernovaOverlayWidgets === 'function') removeHypernovaOverlayWidgets(); } catch (e) {}
+    try { removeAnimatedBreachPassZones(); } catch (e) {}
+    try { if (typeof removeSpikeGuardPill === 'function') removeSpikeGuardPill(); } catch (e) {}
+    try { if (typeof removeStandaloneAutoTrailPill === 'function') removeStandaloneAutoTrailPill(); } catch (e) {}
+    try { if (typeof clearIctPriceScaleBadges === 'function') clearIctPriceScaleBadges(); } catch (e) {}
+    try {
+      const m = (typeof cachedSessionsChartModel !== 'undefined' && cachedSessionsChartModel) || null;
+      const docHint = (typeof ictSessionsCanvas !== 'undefined' && ictSessionsCanvas && ictSessionsCanvas.ownerDocument) || null;
+      syncNativeBreachPassLineSuppression(m, [], false, docHint);
+    } catch (e) {}
+    try {
+      if (typeof scheduleIctSessionsRender === 'function') {
+        scheduleIctSessionsRender(false);
+        if (typeof setTimeout === 'function') {
+          setTimeout(() => { try { scheduleIctSessionsRender(false); } catch (e) {} }, 450);
+          setTimeout(() => { try { scheduleIctSessionsRender(false); } catch (e) {} }, 1100);
+        }
+      }
+    } catch (e) {}
   }
 
   function formatBreachPassPriceString(price, decimalsHint = null) {
@@ -27260,7 +27388,9 @@
       }
       lastChartSymbolSwitchAt = Date.now();
       activeHypernovaDrag = null;
+      latestResolvedActiveChartPos = null;
       removeHypernovaOverlayWidgets();
+      removeAnimatedBreachPassZones();
       removeHypernovaPriceAlertWidgets();
       removeSpikeGuardPill();
       removeStandaloneAutoTrailPill();
@@ -29300,8 +29430,20 @@
       if (!bodyStr || (!bodyStr.includes('portfolioId') && !bodyStr.includes('tradingAccountId'))) return;
       const m = bodyStr.match(/"(?:portfolioId|tradingAccountId)"\s*:\s*"([0-9a-f-]{8,64})"/i);
       if (m && m[1] && m[1] !== hnActivePortfolioId) {
+        const prevPortfolioId = hnActivePortfolioId;
         hnActivePortfolioId = m[1];
         emitHypernovaEvalRulesIfReady();
+        if (prevPortfolioId) {
+          try {
+            resetChartTradeStateForAccountSwitch({ firmId: 'hypernova', accountId: m[1], accountLabel: m[1] });
+          } catch (e) {}
+          try {
+            postToIsolated({
+              type: 'VEST_TV_REQUEST_STATE_RESYNC',
+              payload: { reason: 'hypernova_portfolio_switch', portfolioId: m[1] }
+            });
+          } catch (e) {}
+        }
       }
     };
 

@@ -1725,13 +1725,13 @@
         if (prices.long !== null && prices.short !== null) break;
       }
     }
-    if (!bestPrices) return;
-    latestFailPrices = bestPrices;
+    const nextPrices = bestPrices || { long: null, short: null };
+    latestFailPrices = nextPrices;
     if (!settings || !normalizeFailLinesConfig(settings.failLines).enabled) return;
-    const signature = JSON.stringify(bestPrices);
+    const signature = JSON.stringify(nextPrices);
     if (signature === lastSentFailPrices) return;
     lastSentFailPrices = signature;
-    postToMainWorlds({ type: 'VEST_TV_FAIL_PRICES_UPDATE', payload: bestPrices });
+    postToMainWorlds({ type: 'VEST_TV_FAIL_PRICES_UPDATE', payload: nextPrices });
   }
   const failPricesInterval = setInterval(() => {
     if (!isExtensionValid()) {
@@ -5148,11 +5148,35 @@
       }
     } else if (type === 'VEST_TV_REQUEST_STATE_RESYNC') {
       if (isTopWindow) {
-        if (typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') {
-          syncOrderTicketTpSlPreviewToMainWorld(true);
-        }
-        if (typeof syncHypernovaPositionsToMainWorld === 'function') {
-          syncHypernovaPositionsToMainWorld(true);
+        const resyncPayload = event.data.payload || {};
+        if (resyncPayload.reason === 'hypernova_portfolio_switch') {
+          lastKnownDomPositions = [];
+          lastApiCapturedPositions = [];
+          lastApiPositionsCapturedAt = 0;
+          latestFailPrices = { long: null, short: null };
+          lastSentFailPrices = '';
+          lastHypernovaPositionsSig = '';
+          postToMainWorlds({
+            type: 'VEST_TV_ACCOUNT_SWITCH_RESET',
+            payload: {
+              firmId: 'hypernova',
+              activeAccount: {
+                firmId: 'hypernova',
+                accountId: String(resyncPayload.portfolioId || 'default'),
+                accountLabel: String(resyncPayload.portfolioId || 'Account')
+              }
+            }
+          });
+          setTimeout(() => { try { syncHypernovaPositionsToMainWorld(true); } catch (e) {} }, 350);
+          setTimeout(() => { try { syncHypernovaPositionsToMainWorld(true); } catch (e) {} }, 950);
+          setTimeout(() => { try { syncHypernovaPositionsToMainWorld(true); } catch (e) {} }, 1850);
+        } else {
+          if (typeof syncOrderTicketTpSlPreviewToMainWorld === 'function') {
+            syncOrderTicketTpSlPreviewToMainWorld(true);
+          }
+          if (typeof syncHypernovaPositionsToMainWorld === 'function') {
+            syncHypernovaPositionsToMainWorld(true);
+          }
         }
       }
     } else if (type === 'VEST_TV_LIVE_MARKET_TELEMETRY') {
@@ -7531,18 +7555,45 @@
     let accountLabel = '';
     try {
       if (firmId === 'hypernova') {
+        let lsId = '';
         try {
-          const lsId = window.localStorage && window.localStorage.getItem('hypernova:selected-account-id');
-          if (lsId && String(lsId).trim()) accountId = String(lsId).trim();
+          const rawLs = window.localStorage && window.localStorage.getItem('hypernova:selected-account-id');
+          if (rawLs && String(rawLs).trim()) lsId = String(rawLs).trim();
         } catch (e) {}
+        const domBadgeKey = typeof readActiveHypernovaAccountBadgeKey === 'function'
+          ? readActiveHypernovaAccountBadgeKey()
+          : '';
         const switcher = document.querySelector('button[data-testid="account-switcher-trigger"], .account-switcher-trigger');
-        const badgeTxt = switcher ? (switcher.innerText || switcher.textContent || '').replace(/[↕▼⌄▾\s]+/g, ' ').trim() : '';
+        const badgeTxt = domBadgeKey || (switcher ? (switcher.innerText || switcher.textContent || '').replace(/[↕▼⌄▾\s]+/g, ' ').trim() : '');
         const bannerEl = document.querySelector('[data-testid="account-status-banner-label"]');
         const bannerTxt = bannerEl ? (bannerEl.innerText || bannerEl.textContent || '').replace(/\s+/g, ' ').trim() : '';
         if (badgeTxt && bannerTxt) accountLabel = `${badgeTxt} · ${bannerTxt}`;
         else if (badgeTxt) accountLabel = badgeTxt;
         else if (bannerTxt) accountLabel = bannerTxt;
-        if (!accountId && badgeTxt) accountId = badgeTxt.toLowerCase();
+        const mwAcct = (typeof latestMainWorldActiveAccount !== 'undefined' && latestMainWorldActiveAccount && latestMainWorldActiveAccount.firmId === 'hypernova')
+          ? latestMainWorldActiveAccount
+          : null;
+        const mwId = mwAcct && mwAcct.id ? String(mwAcct.id).trim() : '';
+        const mwBadge = mwAcct && mwAcct.badge ? String(mwAcct.badge).trim().toUpperCase() : '';
+        const badgeNorm = badgeTxt ? badgeTxt.toUpperCase() : '';
+        // Preserve clean UUID for Auto-Trail persistence while exposing live badgeKey for instant switch detection!
+        if (mwId && (!badgeNorm || !mwBadge || mwBadge === badgeNorm)) {
+          accountId = mwId;
+        } else if (lsId) {
+          accountId = lsId;
+        } else if (badgeNorm) {
+          accountId = badgeNorm.toLowerCase();
+        }
+        return {
+          firmId,
+          accountId: accountId || 'default',
+          accountLabel: accountLabel || (accountId || 'Default Account'),
+          badgeKey: badgeNorm || mwBadge || ''
+        };
+      }
+      if (!accountId && typeof latestMainWorldActiveAccount !== 'undefined' && latestMainWorldActiveAccount && latestMainWorldActiveAccount.firmId === firmId && (latestMainWorldActiveAccount.id || latestMainWorldActiveAccount.name)) {
+        accountId = String(latestMainWorldActiveAccount.id || latestMainWorldActiveAccount.name).trim();
+        if (!accountLabel) accountLabel = String(latestMainWorldActiveAccount.shortLabel || latestMainWorldActiveAccount.name || accountId).trim();
       }
       if (!accountId && typeof readCurrentSelectedAccount === 'function') {
         const sel = readCurrentSelectedAccount();
@@ -7655,16 +7706,55 @@
     }
     hypernovaSyncTickCount++;
     const activeAccount = getActiveTradingAccountIdentity();
-    const accountChanged = Boolean(lastSyncedTradingAccountId && activeAccount.accountId !== lastSyncedTradingAccountId);
+    const activeSwitchKey = `${activeAccount.accountId}|${activeAccount.badgeKey || ''}`;
+    const accountChanged = Boolean(lastSyncedTradingAccountId && activeSwitchKey !== lastSyncedTradingAccountId);
     if (accountChanged) {
-      // Clear cached DOM/API rows from previous account immediately so they never bleed into the new account!
+      // Clear cached DOM/API rows, fail prices, and stale active account rules immediately so previous-account breach bars never bleed!
       lastKnownDomPositions = [];
       lastApiCapturedPositions = [];
       lastApiPositionsCapturedAt = 0;
+      latestFailPrices = { long: null, short: null };
+      lastSentFailPrices = '';
+      if (typeof hnApiEvalRulesPayload !== 'undefined' && hnApiEvalRulesPayload && typeof hnApiEvalRulesPayload === 'object') {
+        hnApiEvalRulesPayload = hnApiEvalRulesPayload.rulesByAccountId
+          ? { activePortfolioId: null, activeRules: null, rulesByAccountId: hnApiEvalRulesPayload.rulesByAccountId }
+          : null;
+      }
+      try {
+        postToMainWorlds({ type: 'VEST_TV_FAIL_PRICES_UPDATE', payload: { long: null, short: null } });
+      } catch (e) {}
     }
-    lastSyncedTradingAccountId = activeAccount.accountId;
+    lastSyncedTradingAccountId = activeSwitchKey;
     if (typeof syncMobileDockAccountSelector === 'function') {
       syncMobileDockAccountSelector();
+    }
+
+    if (accountChanged) {
+      lastPositionsDomAuthoritative = false;
+      if (isChartVisualsHost()) {
+        trackHypernovaTradeOutcomes([], activeAccount, false, true);
+      }
+      if (isAutoTrailSupportedHost() && typeof syncTradeTimerPositions === 'function') {
+        syncTradeTimerPositions([], activeAccount, false, true);
+      }
+      lastHypernovaPositionsSig = '';
+      postToMainWorlds({
+        type: 'VEST_TV_HYPERNOVA_POSITIONS_UPDATE',
+        payload: {
+          positions: [],
+          orderTicketBreach: null,
+          accountMetrics: null,
+          activeAccount,
+          accountSwitched: true,
+          positionsAuthoritative: false
+        }
+      });
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => { try { syncHypernovaPositionsToMainWorld(true); } catch (e) {} }, 350);
+        setTimeout(() => { try { syncHypernovaPositionsToMainWorld(true); } catch (e) {} }, 950);
+        setTimeout(() => { try { syncHypernovaPositionsToMainWorld(true); } catch (e) {} }, 1850);
+      }
+      return;
     }
 
     const domRes = scrapeVenueOpenPositionsWithMeta();
@@ -11858,13 +11948,15 @@
         setTimeout(() => {
           syncMobileDockAccountSelector();
           if (typeof applyHypernovaWorkspacePanelsLayout === 'function') applyHypernovaWorkspacePanelsLayout();
+          if (typeof syncHypernovaPositionsToMainWorld === 'function') syncHypernovaPositionsToMainWorld(true);
         }, 1700);
       };
 
       const markOptimisticSwitch = (activeIdOverride) => {
+        const nextId = activeIdOverride || targetPayload.id || targetPayload.name;
         latestMainWorldActiveAccount = {
           firmId,
-          id: activeIdOverride || targetPayload.id || targetPayload.name,
+          id: nextId,
           name: targetPayload.name || labelStr,
           shortLabel: labelStr,
           badge: targetPayload.badge || '',
@@ -11872,6 +11964,32 @@
           statusLabel: targetPayload.meta || '',
           updatedAt: Date.now()
         };
+        // Immediately wipe stale previous-account caches & clear chart breach/pass bars on all frames!
+        if (typeof lastKnownDomPositions !== 'undefined') lastKnownDomPositions = [];
+        if (typeof lastApiCapturedPositions !== 'undefined') lastApiCapturedPositions = [];
+        if (typeof lastApiPositionsCapturedAt !== 'undefined') lastApiPositionsCapturedAt = 0;
+        if (typeof latestFailPrices !== 'undefined') latestFailPrices = { long: null, short: null };
+        if (typeof lastSentFailPrices !== 'undefined') lastSentFailPrices = '';
+        if (typeof hnApiEvalRulesPayload !== 'undefined' && hnApiEvalRulesPayload && typeof hnApiEvalRulesPayload === 'object') {
+          hnApiEvalRulesPayload = hnApiEvalRulesPayload.rulesByAccountId
+            ? { activePortfolioId: null, activeRules: null, rulesByAccountId: hnApiEvalRulesPayload.rulesByAccountId }
+            : null;
+        }
+        if (typeof postToMainWorlds === 'function') {
+          try {
+            postToMainWorlds({
+              type: 'VEST_TV_ACCOUNT_SWITCH_RESET',
+              payload: {
+                firmId,
+                activeAccount: {
+                  firmId,
+                  accountId: String(nextId || labelStr || 'default'),
+                  accountLabel: String(labelStr || nextId || 'Account')
+                }
+              }
+            });
+          } catch (e) {}
+        }
         syncMobileDockAccountSelector();
       };
 

@@ -1,3 +1,9 @@
+Trading Cortex v1.1.213 — Clean Breach & Pass Bar Reset on Account Switch
+
+- **No More Lingering Breach / Pass Bars When Switching Accounts (`v1.1.213`)**:
+  - Switching accounts on **Hypernova**, **Vest Markets**, **My Funded Perps**, or **Kalshi Pro** (via either Cortex's Quick Account Switcher or the exchange's native switcher) now immediately wipes previous-account Breach/Pass zones, Fail Price lines, cached positions, account metrics, and orphaned overlay layers before hydrating the newly selected account cleanly.
+  - Fixed `readAndBroadcastFailPrices()` freezing stale Fail Prices when switching to an account without Fail Prices, added post-switch settle protection and confirmed-flat stale native line suppression, and filtered hidden/destroyed TradingView line sources so previous-account breach bars never remain stuck on the chart.
+
 Trading Cortex v1.1.212 — Working BUY / SELL Slide-Out Tab (Full-Bleed Angled Divider) & Hypernova Chart `×` Close Fix
 
 - **Slide-Out Order Entry Pull-Out Tab Fixed + Full-Bleed Angled Divider (`v1.1.212`)**:

@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.212`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.213`) are documented in this file.
+
+---
+
+## [v1.1.213] — 2026-12-09
+
+### 🧹 Fixed Stale Breach & Pass Bars Lingering on the Chart After Account Switches
+- **Full Chart Breach/Pass & Trade-State Reset on Account Switch (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Added `resetChartTradeStateForAccountSwitch()` and a dedicated `VEST_TV_ACCOUNT_SWITCH_RESET` bridge triggered immediately across all TradingView iframes whenever you switch accounts—whether via Cortex's Desktop/Mobile Quick Account Switcher, Hypernova's native switcher (including network-level `portfolioId`/`tradingAccountId` transitions and live header badge changes `A#`/`F#`/`D#`), Vest Markets, My Funded Perps, or Kalshi Pro.
+  - Clears `liveHypernovaPositions`, `liveHypernovaOrderTicketBreach`, `livePropFirmAccountMetrics`, `liveFailPrices`, `latestResolvedActiveChartPos`, `hypernovaManualTpSlBySymbol`, `mfpCachedChartTpSlBySymbol`, Vest Fail Price buttons, right-axis price badges, and all `#vest-cortex-breach-pass-layer` / `#vest-cortex-breach-pass-pills` DOM layers (including sweeping orphaned layers left on replaced TradingView canvases and on symbol switches in `handleInstrumentOrChartSwitch()`).
+- **Fixed Frozen Fail Prices & Lingering Native Breach/Pass Lines (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Fixed `readAndBroadcastFailPrices()` returning early when Fail Prices disappeared from the page, which previously froze the previous account's `liveFailPrices` indefinitely across account switches; it now cleanly broadcasts `{ long: null, short: null }`.
+  - Added a post-switch settle guard (`< 950ms` before post-switch positions hydrate), a confirmed-flat stale native Breach/Pass line guard (suppressing lingering previous-account TradingView `Pass` and no-ticket `Breach` lines on flat accounts), and hidden/destroyed TradingView source filtering in `extractNativePropFirmBreachPassLines()`.
+  - Cleared stale `hnApiEvalRulesPayload.activeRules` (while preserving `rulesByAccountId` lookup) and skipped emitting stale pre-hydration DOM scrapes on the account-switch transition tick, scheduling clean post-switch re-syncs at `+350ms`, `+950ms`, and `+1850ms`.
+- **Automated Regression Suite (`tests/breach-pass-zones.test.js`)**:
+  - Added end-to-end tests covering `resetChartTradeStateForAccountSwitch`, orphaned layer DOM sweeping, post-switch settle holdoff, confirmed-flat stale native line suppression, hidden/destroyed native source filtering, and fail-price clearing.
 
 ---
 

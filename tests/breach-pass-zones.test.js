@@ -134,8 +134,25 @@ function createSandbox(overrides = {}) {
     currentSettings: overrides.currentSettings || { breachPassZones: { enabled: true, showZoneFill: true, animateMotion: true, showComputedLevels: true } },
     liveFailPrices: overrides.liveFailPrices || { long: null, short: null },
     livePropFirmAccountMetrics: overrides.livePropFirmAccountMetrics || null,
+    liveHypernovaPositions: overrides.liveHypernovaPositions !== undefined ? overrides.liveHypernovaPositions : [],
+    liveHypernovaOrderTicketBreach: overrides.liveHypernovaOrderTicketBreach !== undefined ? overrides.liveHypernovaOrderTicketBreach : null,
+    liveEstimatedStopLoss: { side: null, price: null },
+    liveOrderTicketTpSlPreview: null,
+    latestResolvedActiveChartPos: overrides.latestResolvedActiveChartPos || null,
+    lastPositionsDomAuthoritativeMain: Boolean(overrides.lastPositionsDomAuthoritativeMain),
+    lastTradingAccountSwitchAt: overrides.lastTradingAccountSwitchAt || 0,
+    activeHypernovaDrag: null,
+    hypernovaManualTpSlBySymbol: overrides.hypernovaManualTpSlBySymbol || {},
+    mfpCachedChartTpSlBySymbol: overrides.mfpCachedChartTpSlBySymbol || {},
+    autoTrailStateBySymbol: overrides.autoTrailStateBySymbol || {},
+    cachedSessionsChartModel: null,
     EMPTY_NATIVE_LINE_RENDERER,
     ensureHypernovaVisualStyles: () => {},
+    removeHypernovaOverlayWidgets: () => {},
+    removeSpikeGuardPill: () => {},
+    removeStandaloneAutoTrailPill: () => {},
+    clearIctPriceScaleBadges: () => {},
+    scheduleIctSessionsRender: () => {},
     collectModelChartSources: overrides.collectModelChartSources || ((m) => (m && Array.isArray(m._sources) ? m._sources : [])),
     getSourceTradingAdapter: (src) => (src && src._adapter) || null,
     collectSourcePaneViews: (src) => (src && Array.isArray(src._paneViews) ? src._paneViews : []),
@@ -164,6 +181,7 @@ function createSandbox(overrides = {}) {
     `  collectActiveBreachPassFlags,\n` +
     `  renderAnimatedBreachPassZones,\n` +
     `  removeAnimatedBreachPassZones,\n` +
+    `  resetChartTradeStateForAccountSwitch,\n` +
     `  getZoneNodes: () => breachPassZoneSlotNodes,\n` +
     `  getPillNodes: () => breachPassPillSlotNodes,\n` +
     `  getZoneLayer: () => breachPassZoneLayerEl,\n` +
@@ -421,6 +439,110 @@ function runTests() {
     assert.ok(isoSrc.includes('id="vest-pf-bpz-motion"'), 'Settings motion toggle missing');
     assert.ok(isoSrc.includes('id="vest-pf-bpz-computed"'), 'Settings computed levels toggle missing');
     assert.ok(isoSrc.includes('function scrapeBreachPassAccountMetrics()'), 'Account metrics scraper missing');
+  });
+
+  test('7. Account switch clears stale breach/pass zones, orphaned layers, fail prices & suppresses lingering native lines', () => {
+    const orphanedLayer = makeFakeElement('div');
+    orphanedLayer.id = 'vest-cortex-breach-pass-layer';
+    const orphanParent = makeFakeElement('div');
+    orphanParent.appendChild(orphanedLayer);
+
+    const sb = createSandbox({
+      liveFailPrices: { long: 130.53, short: 134.14 },
+      liveHypernovaPositions: [{ symbol: 'NVDA', side: 'long', entryPrice: 132.2, breachPrice: 130.53 }],
+      liveHypernovaOrderTicketBreach: { symbol: 'NVDA', price: 130.53, decimals: 2 },
+      livePropFirmAccountMetrics: { firmId: 'hypernova', effectiveBreachBuffer: 150, profitTargetRemaining: 300 },
+      latestResolvedActiveChartPos: { symbol: 'NVDA', side: 'long', entryPrice: 132.2 },
+      hypernovaManualTpSlBySymbol: { NVDA: { slPrice: 131.0 } }
+    });
+    sb._doc.querySelectorAll = (sel) => {
+      if (sel.includes('#vest-cortex-breach-pass-layer')) {
+        return orphanedLayer.isConnected ? [orphanedLayer] : [];
+      }
+      return [];
+    };
+
+    const parent = makeFakeElement('div');
+    const targetCanvas = { parentElement: parent, ownerDocument: sb._doc };
+    sb.__bp.renderAnimatedBreachPassZones({
+      targetCanvas,
+      flags: [
+        { id: 'computed-breach', kind: 'breach', label: 'Account Breach', price: 130.53, decimals: 2, fillDir: 'down', showZone: true, showLabel: true, showPrice: true, align: 'right', isComputed: true, source: 'computed' }
+      ],
+      bpCfg: { enabled: true, showZoneFill: true, animateMotion: true },
+      priceToY: (p) => Math.round((137.0 - p) * 60),
+      cssWidth: 1100,
+      cssHeight: 540,
+      livePrice: 133.04
+    });
+    assert.ok(sb.__bp.getZoneLayer(), 'Zone layer must exist before account switch');
+
+    // Switch accounts -> MUST immediately wipe all stale state, active zones, orphaned layers, and Vest fail buttons!
+    sb.__bp.resetChartTradeStateForAccountSwitch({ firmId: 'hypernova', accountId: 'acct-b', accountLabel: 'A24' });
+    assert.strictEqual(sb.__bp.getZoneLayer(), null);
+    assert.strictEqual(sb.__bp.getPillLayer(), null);
+    assert.strictEqual(orphanedLayer.isConnected, false, 'Orphaned breach-pass layer on replaced canvas must be swept');
+    assert.strictEqual(sb.liveFailPrices.long, null);
+    assert.strictEqual(sb.liveFailPrices.short, null);
+    assert.strictEqual(sb.liveHypernovaPositions.length, 0);
+    assert.strictEqual(sb.liveHypernovaOrderTicketBreach, null);
+    assert.strictEqual(sb.livePropFirmAccountMetrics, null);
+    assert.strictEqual(sb.latestResolvedActiveChartPos, null);
+    assert.strictEqual(Object.keys(sb.hypernovaManualTpSlBySymbol).length, 0);
+    assert.ok(sb._removedFailButtons.includes('long') && sb._removedFailButtons.includes('short'));
+    assert.ok(sb.lastTradingAccountSwitchAt > 0);
+
+    // During post-switch settle window (<950ms), lingering native Breach/Pass lines from Account A MUST NOT render!
+    const staleModel = {
+      _sources: [
+        { toolname: 'LineToolOrder', getPrice: () => 130.53, getText: () => 'Account Breach', _paneViews: [] },
+        { toolname: 'LineToolOrder', getPrice: () => 134.76, getText: () => 'Passing Target', _paneViews: [] }
+      ],
+      panes: () => []
+    };
+    const duringSwitch = sb.__bp.collectActiveBreachPassFlags({
+      model: staleModel,
+      symbolKey: 'NVDA',
+      pos: null,
+      livePrice: 133.04,
+      hnCfg: null,
+      bpCfg: sb.__bp.getBreachPassZonesConfig(),
+      failLinesEnabled: false
+    });
+    assert.strictEqual(duringSwitch.flags.length, 0, 'Must hold off stale breach/pass flags during account-switch settle window');
+
+    // After settle window, if Account B is confirmed FLAT with no order-ticket breach, stale native Pass/Breach MUST stay suppressed!
+    sb.lastTradingAccountSwitchAt = Date.now() - 5000;
+    sb.lastPositionsDomAuthoritativeMain = true;
+    sb.liveHypernovaPositions = [];
+    const afterFlat = sb.__bp.collectActiveBreachPassFlags({
+      model: staleModel,
+      symbolKey: 'NVDA',
+      pos: null,
+      livePrice: 133.04,
+      hnCfg: null,
+      bpCfg: sb.__bp.getBreachPassZonesConfig(),
+      failLinesEnabled: false
+    });
+    assert.strictEqual(afterFlat.flags.length, 0, 'Confirmed-flat account must not render stale native Account A breach/pass bars');
+    assert.strictEqual(afterFlat.nativeBpItems.length, 2, 'Stale native sources remain tracked so native line suppression hides them');
+
+    // Hidden or destroyed TradingView sources must be ignored by extractNativePropFirmBreachPassLines
+    const hiddenDestroyedModel = {
+      _sources: [
+        { toolname: 'LineToolOrder', isVisible: () => false, getPrice: () => 130.53, getText: () => 'Account Breach', _paneViews: [] },
+        { toolname: 'LineToolOrder', isDestroyed: true, getPrice: () => 134.76, getText: () => 'Passing Target', _paneViews: [] }
+      ],
+      panes: () => []
+    };
+    const extractedHidden = sb.__bp.extractNativePropFirmBreachPassLines(hiddenDestroyedModel, 133.04);
+    assert.strictEqual(extractedHidden.length, 0, 'Hidden/destroyed native TradingView lines must never produce breach bars');
+
+    // Verify isolated-world & main-world account-switch reset + fail-price clearing contracts
+    assert.ok(isoSrc.includes('const nextPrices = bestPrices || { long: null, short: null };'), 'readAndBroadcastFailPrices must clear fail prices when none are on page');
+    assert.ok(isoSrc.includes("type: 'VEST_TV_ACCOUNT_SWITCH_RESET'"), 'content-isolated.js must broadcast VEST_TV_ACCOUNT_SWITCH_RESET on switch');
+    assert.ok(mainSrc.includes("case 'VEST_TV_ACCOUNT_SWITCH_RESET':"), 'content-main.js must handle VEST_TV_ACCOUNT_SWITCH_RESET');
+    assert.ok(mainSrc.includes('removeAnimatedBreachPassZones();\n      removeHypernovaPriceAlertWidgets();'), 'handleInstrumentOrChartSwitch must clear animated breach/pass zones');
   });
 
   console.log(`\nAll ${passed} Animated Breach & Pass Zones tests passed!`);
