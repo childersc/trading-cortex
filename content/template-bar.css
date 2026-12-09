@@ -6606,7 +6606,67 @@ html.vest-hn-hide-bottom-ticker .vest-cortex-bottom-ticker {
   overflow: hidden !important;
 }
 
-/* 3. Right-Edge Pull-Out Order Entry Drawer (Hypernova, MFP & Vest) */
+/* 2b. Hide Hypernova Red & Green Account Progress Bar (Mobile & Desktop, preserving DOM for Cortex top-bar stats) */
+html.vest-hn-hide-progress-bar [data-testid="portfolio-summary-strip"],
+html.vest-hn-hide-progress-bar .portfolio-summary-strip,
+html.vest-hn-hide-progress-bar .vest-cortex-hn-progress-meter {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+
+/* 2c. Custom Order Entry Background Color & Opacity (All Venues — Desktop & Mobile) */
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer,
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet {
+  background-color: var(--vest-oe-custom-bg, rgba(11, 17, 30, 0.92)) !important;
+  background-image: none !important;
+  backdrop-filter: blur(var(--vest-oe-custom-blur, 0px)) !important;
+  -webkit-backdrop-filter: blur(var(--vest-oe-custom-blur, 0px)) !important;
+  color: var(--vest-oe-custom-fg, #f1f5f9) !important;
+}
+
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer > div,
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer [data-slot="card"],
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer [data-testid="order-form"],
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer form,
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer div[class*="bg-background"],
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer div[class*="bg-card"],
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer div[class*="bg-white"],
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet > div,
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet [data-slot="card"],
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet [data-testid="order-form"],
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet form,
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet [role="tablist"],
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet div[class*="bg-background"],
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet div[class*="bg-card"],
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet div[class*="bg-popover"],
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet div[class*="bg-white"] {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+html.vest-cortex-oe-custom-bg.vest-cortex-oe-custom-dark .vest-cortex-mobile-oe-sheet {
+  color-scheme: dark !important;
+}
+
+html.vest-cortex-oe-custom-bg.vest-cortex-oe-custom-dark .vest-cortex-mobile-oe-sheet label,
+html.vest-cortex-oe-custom-bg.vest-cortex-oe-custom-dark .vest-cortex-mobile-oe-sheet p,
+html.vest-cortex-oe-custom-bg.vest-cortex-oe-custom-dark .vest-cortex-mobile-oe-sheet span:not([class*="green"]):not([class*="emerald"]):not([class*="red"]):not([class*="rose"]):not([class*="positive"]):not([class*="negative"]):not([class*="amber"]):not([class*="yellow"]):not([class*="destructive"]) {
+  color: var(--vest-oe-custom-fg, #f1f5f9) !important;
+}
+
+html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+  background-color: var(--vest-oe-custom-surface, rgba(255, 255, 255, 0.07)) !important;
+  border-color: var(--vest-oe-custom-border, rgba(148, 163, 184, 0.22)) !important;
+  color: var(--vest-oe-custom-fg, #f1f5f9) !important;
+}
+
+/* 3. Left / Right Slide-Out Order Entry Drawer (Hypernova, MFP, Vest & Kalshi — Desktop & Mobile) */
 html.vest-hn-order-drawer-enabled .trade-page .trade-grid {
   grid-template-columns: minmax(0, 1fr) !important;
   column-gap: 0 !important;
@@ -6633,13 +6693,13 @@ html.vest-hn-order-drawer-enabled .vest-cortex-oe-drawer {
   right: 0 !important;
   left: auto !important;
   width: var(--vest-hn-drawer-width, 320px) !important;
-  max-width: min(92vw, 348px) !important;
+  max-width: min(92vw, 356px) !important;
   height: auto !important;
   min-height: 0 !important;
   margin: 0 !important;
   z-index: 2147483500 !important;
   isolation: isolate !important;
-  background-color: var(--vest-hn-drawer-bg, #10131a) !important;
+  background-color: var(--vest-oe-custom-bg, var(--vest-hn-drawer-bg, #10131a)) !important;
   background-image: linear-gradient(180deg, #10141d, #0b0e14) !important;
   border-left: 1px solid rgba(56, 189, 248, 0.42) !important;
   border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
@@ -6652,6 +6712,62 @@ html.vest-hn-order-drawer-enabled .vest-cortex-oe-drawer {
   transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, box-shadow 0.24s ease !important;
   overflow-y: auto !important;
   overscroll-behavior: contain !important;
+}
+
+html.vest-hn-order-drawer-enabled.vest-cortex-oe-custom-bg .trade-page .trade-right-column,
+html.vest-hn-order-drawer-enabled.vest-cortex-oe-custom-bg [data-testid="rail-right"],
+html.vest-hn-order-drawer-enabled.vest-cortex-oe-custom-bg #rail-right,
+html.vest-hn-order-drawer-enabled.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer {
+  background-color: var(--vest-oe-custom-bg, rgba(11, 17, 30, 0.92)) !important;
+  background-image: none !important;
+  backdrop-filter: blur(var(--vest-oe-custom-blur, 0px)) !important;
+  -webkit-backdrop-filter: blur(var(--vest-oe-custom-blur, 0px)) !important;
+}
+
+/* Left-Edge Slide-Out Mode (Slides smoothly out from Left Edge!) */
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-left .trade-page .trade-right-column,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-left [data-testid="rail-right"],
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-left #rail-right,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-left .vest-cortex-oe-drawer {
+  left: 0 !important;
+  right: auto !important;
+  border-left: none !important;
+  border-right: 1px solid rgba(56, 189, 248, 0.42) !important;
+  border-radius: 0 12px 12px 0 !important;
+  transform: translateX(-100%) !important;
+}
+
+/* Mobile Slide-Out Order Sheet Transformation (Left or Right Edge) */
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-mobile .vest-cortex-mobile-oe-sheet {
+  position: fixed !important;
+  inset: auto !important;
+  top: var(--vest-hn-drawer-top, 42px) !important;
+  bottom: 0 !important;
+  height: auto !important;
+  max-height: calc(100dvh - var(--vest-hn-drawer-top, 42px)) !important;
+  width: var(--vest-hn-drawer-width, min(86vw, 332px)) !important;
+  max-width: min(88vw, 356px) !important;
+  margin: 0 !important;
+  transform: translateX(0) !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  z-index: 2147483500 !important;
+}
+
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-mobile.vest-hn-order-drawer-left .vest-cortex-mobile-oe-sheet {
+  left: 0 !important;
+  right: auto !important;
+  border-radius: 0 14px 14px 0 !important;
+  border-right: 1px solid rgba(56, 189, 248, 0.42) !important;
+  box-shadow: 14px 0 38px rgba(0, 0, 0, 0.72) !important;
+}
+
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-mobile.vest-hn-order-drawer-right .vest-cortex-mobile-oe-sheet {
+  right: 0 !important;
+  left: auto !important;
+  border-radius: 14px 0 0 14px !important;
+  border-left: 1px solid rgba(56, 189, 248, 0.42) !important;
+  box-shadow: -14px 0 38px rgba(0, 0, 0, 0.72) !important;
 }
 
 /* Break pulled-out Order Entry drawer out of any lower ancestor stacking contexts (e.g. isolate/z-index layout shells)
@@ -6673,13 +6789,20 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .vest-cortex-oe-draw
   box-shadow: -14px 0 38px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(56, 189, 248, 0.22) !important;
 }
 
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left .trade-page .trade-right-column,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left [data-testid="rail-right"],
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left #rail-right,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left .vest-cortex-oe-drawer {
+  box-shadow: 14px 0 38px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(56, 189, 248, 0.22) !important;
+}
+
 /* Keep real popovers/selects/modals (e.g. Leverage modal, TIF dropdown, Cortex Settings) clickable above the pulled-out drawer */
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-radix-popper-content-wrapper],
-html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [role="dialog"],
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [role="dialog"]:not(.vest-cortex-mobile-oe-sheet),
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [role="alertdialog"],
-html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [aria-modal="true"],
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [aria-modal="true"]:not(.vest-cortex-mobile-oe-sheet),
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dialog-overlay"],
-html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dialog-content"],
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dialog-content"]:not(.vest-cortex-mobile-oe-sheet),
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="popover-content"],
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="select-content"],
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dropdown-menu-content"] {
@@ -6739,90 +6862,129 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dropdown
   color: #f8fafc;
 }
 
+/* Half-Green (BUY) / Half-Red (SELL) Vertical Pull-Out Order Entry Tab */
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab {
   position: fixed !important;
-  right: 0 !important;
+  left: 0 !important;
+  right: auto !important;
   top: 48%;
   transform: translateY(-50%) !important;
-  z-index: 2147483501 !important;
-  width: 28px !important;
-  min-height: 108px !important;
-  padding: 10px 4px !important;
+  z-index: 2147483505 !important;
+  width: 30px !important;
+  min-height: 124px !important;
+  padding: 0 !important;
   display: flex !important;
   flex-direction: column !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 6px !important;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.96), rgba(11, 15, 25, 0.96)) !important;
-  backdrop-filter: blur(10px) !important;
-  -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid rgba(56, 189, 248, 0.45) !important;
-  border-right: none !important;
-  border-radius: 10px 0 0 10px !important;
-  box-shadow: -6px 0 20px rgba(0, 0, 0, 0.52), inset 1px 0 0 rgba(125, 211, 252, 0.18) !important;
-  color: #e2e8f0 !important;
+  align-items: stretch !important;
+  justify-content: stretch !important;
+  gap: 0 !important;
+  overflow: hidden !important;
+  background: #0b0f19 !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-left: none !important;
+  border-radius: 0 11px 11px 0 !important;
+  box-shadow: 6px 0 22px rgba(0, 0, 0, 0.58) !important;
+  color: #ffffff !important;
   cursor: pointer !important;
   user-select: none !important;
   -webkit-user-select: none !important;
   touch-action: none !important;
-  transition: right 0.24s cubic-bezier(0.16, 1, 0.3, 1), width 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease !important;
+  transition: left 0.24s cubic-bezier(0.16, 1, 0.3, 1), right 0.24s cubic-bezier(0.16, 1, 0.3, 1), width 0.15s ease, box-shadow 0.15s ease !important;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif !important;
 }
 
+#vest-hn-order-drawer-tab.vest-hn-order-drawer-tab.is-right {
+  left: auto !important;
+  right: 0 !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-right: none !important;
+  border-radius: 11px 0 0 11px !important;
+  box-shadow: -6px 0 22px rgba(0, 0, 0, 0.58) !important;
+}
+
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab:hover {
-  width: 32px !important;
-  border-color: rgba(56, 189, 248, 0.85) !important;
-  background: linear-gradient(180deg, rgba(20, 32, 56, 0.98), rgba(13, 20, 34, 0.98)) !important;
-  box-shadow: -8px 0 24px rgba(14, 165, 233, 0.26), inset 1px 0 0 rgba(125, 211, 252, 0.35) !important;
+  width: 34px !important;
+  box-shadow: 8px 0 26px rgba(16, 185, 129, 0.28), 0 0 14px rgba(239, 68, 68, 0.24) !important;
+}
+
+#vest-hn-order-drawer-tab.vest-hn-order-drawer-tab.is-right:hover {
+  box-shadow: -8px 0 26px rgba(16, 185, 129, 0.28), 0 0 14px rgba(239, 68, 68, 0.24) !important;
 }
 
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab.is-dragging {
   cursor: ns-resize !important;
-  border-color: rgba(56, 189, 248, 0.95) !important;
 }
 
-html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab {
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab {
+  left: var(--vest-hn-drawer-width, 316px) !important;
+  right: auto !important;
+}
+
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-right #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab {
   right: var(--vest-hn-drawer-width, 316px) !important;
-  border-color: rgba(16, 185, 129, 0.58) !important;
-  box-shadow: -6px 0 22px rgba(0, 0, 0, 0.58), inset 1px 0 0 rgba(52, 211, 153, 0.25) !important;
+  left: auto !important;
 }
 
-#vest-hn-order-drawer-tab .vest-hn-od-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #38bdf8;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
-  flex-shrink: 0;
-  transition: background 0.18s ease, box-shadow 0.18s ease;
+#vest-hn-order-drawer-tab .vest-hn-od-half {
+  flex: 1 1 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 2px;
+  position: relative;
+  transition: filter 0.14s ease;
 }
 
-html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #vest-hn-order-drawer-tab .vest-hn-od-dot {
-  background: #34d399;
-  box-shadow: 0 0 9px rgba(52, 211, 153, 0.9);
+#vest-hn-order-drawer-tab .vest-hn-od-buy {
+  background: linear-gradient(180deg, #10b981 0%, #059669 100%) !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.42);
+}
+
+#vest-hn-order-drawer-tab .vest-hn-od-sell {
+  background: linear-gradient(180deg, #dc2626 0%, #ef4444 100%) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+#vest-hn-order-drawer-tab .vest-hn-od-half:hover {
+  filter: brightness(1.12);
+}
+
+#vest-hn-order-drawer-tab .vest-hn-od-word {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #ffffff !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  line-height: 1;
+}
+
+#vest-hn-order-drawer-tab .vest-hn-od-mid {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #0b111e;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
 }
 
 #vest-hn-order-drawer-tab .vest-hn-od-chevron {
-  font-size: 15px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 900;
   line-height: 1;
-  color: #7dd3fc;
-  flex-shrink: 0;
-}
-
-html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #vest-hn-order-drawer-tab .vest-hn-od-chevron {
-  color: #6ee7b7;
-}
-
-#vest-hn-order-drawer-tab .vest-hn-od-label {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
-  text-transform: uppercase;
-  color: #cbd5e1;
-  line-height: 1;
+  color: #f8fafc !important;
+  margin-top: -1px;
 }
 
 /* ============================================================================

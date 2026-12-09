@@ -1,6 +1,25 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.210`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.211`) are documented in this file.
+
+---
+
+## [v1.1.211] — 2026-12-08
+
+### 🎛️ Left/Right BUY / SELL Slide-Out Order Entry, Custom Color & Opacity, Hypernova Progress Bar Toggle & Mobile Bottom Range Bar Fix
+- **Left (or Right) Slide-Out Order Entry Drawer with Half-Green `BUY` / Half-Red `SELL` Vertical Pull Tab Across All Venues (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Upgraded the Order Entry pull-out drawer across **Hypernova**, **Vest Markets**, **My Funded Perps**, and **Kalshi Pro** (now included in `WORKSPACE_PANELS_SUPPORTED_FIRM_IDS` with desktop order-ticket resolution) to default to a **Left-Edge Slide-Out** (`orderEntryPulloutSide: 'left' | 'right'`, `#vest-pf-hn-order-entry-side`) on both **Desktop** and **Mobile** (`vw < 768`).
+  - Replaced the single `ORDER` tab (`#vest-hn-order-drawer-tab`) with a split **half-green `BUY` / half-red `SELL`** vertical pull-out tab with a center directional chevron pill. Supports horizontal pull-out / push-in swipe gestures, vertical drag repositioning (persisted per firm), and 1-tap open/close.
+  - On Desktop, pulling or tapping the `BUY` / `SELL` half safely switches upper-form segmented side tabs while strictly blocking `<button type="submit">` and Vest lower-half execution buttons (`selectOrderEntrySideTabSafely`). On Mobile, transforms open native order sheets (`.vest-cortex-mobile-oe-sheet`, ignoring `"Search markets"` popups) into Left/Right slide-outs and triggers safe mobile bottom opener buttons when closed.
+- **Custom Order Entry Background Color & Opacity Across All Venues (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Added **Custom Order Entry Color & Opacity** (`orderEntryCustomStyleEnabled`, `orderEntryBgColor` default `#0b111e`, `orderEntryBgOpacity` `15%–100%` default `92%`) with live color picker (`#vest-pf-hn-oe-bg-color`) and real-time opacity slider (`#vest-pf-hn-oe-bg-opacity`).
+  - Automatically applies frosted glass blur below `100%` opacity and luminance-aware dark/light text & input contrast across docked desktop order panels, pulled-out drawers, and bright-white mobile sheets (such as Vest Markets' mobile Vaul drawer) while preserving native green Buy / red Sell buttons.
+- **Hide Hypernova Red & Green Account Progress Bar (`content/content-isolated.js`, `content/template-bar.css`)**:
+  - Added **Show Account Progress Bar (Red / Green Meter)** (`showAccountProgressBar`, `#vest-pf-hn-show-progress-bar`) for **Hypernova**. Turning it OFF hides both the mobile `[data-testid="portfolio-summary-strip"]` bar and the desktop meter container (`.vest-cortex-hn-progress-meter`) via CSS while keeping DOM nodes intact so live Cortex Top-Bar metrics (`ACCOUNT PNL`, `DAILY FLOOR`, `TARGET LEFT`) and Animated Breach/Pass Zones stay 100% live.
+- **Reliable Hiding of Mobile & Desktop Bottom Chart Date-Range Bar (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Broadened TradingView bottom range bar detection (`Date Range ▾ | UTC | % log auto`) across all accessible same-origin / `blob:` chart iframes and inline chart embeds, expanded CSS selectors (`.chart-controls-bar`, `[class*="chart-controls-bar"]`, `.layout__area--bottom`, `[class*="bottom-widgetbar-content"]`), and wired `syncTradingViewBottomBarMainWorld()` into `content-main.js`'s hook and periodic maintenance loop so late-hydrating mobile Safari charts hide the bottom range bar reliably.
+- **Automated Regression Suite (`tests/order-entry-slideout-and-styling.test.js`, `tests/hypernova-chart-visuals.test.js`)**:
+  - Added full VM and structural test coverage for 4-venue normalization, custom color/opacity CSS variables & luminance polarity, mobile order sheet tagging, Hypernova progress bar hiding, Left/Right slide-out swipe & vertical drag gestures, live-order non-submit safety guards, Kalshi Pro order ticket resolution, and late-hydrating `blob:` chart bottom bar hiding.
 
 ---
 

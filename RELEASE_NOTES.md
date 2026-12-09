@@ -1,3 +1,15 @@
+Trading Cortex v1.1.211 — BUY / SELL Slide-Out Order Entry, Order Entry Color & Opacity, Hypernova Progress Bar & Bottom Range Bar
+
+- **Left (or Right) Slide-Out Order Entry Drawer with Half-Green `BUY` / Half-Red `SELL` Vertical Pull Tab (`v1.1.211`)**:
+  - Upgraded the Order Entry pull-out drawer across **Hypernova**, **Vest Markets**, **My Funded Perps**, and **Kalshi Pro** (Desktop & Mobile) to a **Left-Edge Slide-Out** by default (configurable to Left or Right under **Settings → Perp Firms → [Venue] → Workspace → Panels & Bars**).
+  - Features a half-green **`BUY`** / half-red **`SELL`** vertical edge tab: pull it out horizontally (or tap) to slide out your Order Entry window, push back (or tap) to tuck it away, and drag vertically to reposition anywhere along the edge.
+- **Custom Order Entry Color & Opacity (All Venues — Desktop & Mobile) (`v1.1.211`)**:
+  - Customize the Order Entry background color and opacity (`15%–100%`, with automatic frosted glass blur below `100%` and smart dark/light text contrast — including taming bright white mobile sheets like Vest Markets while keeping green Buy / red Sell buttons vibrant).
+- **Hide Hypernova Red & Green Account Progress Bar (`v1.1.211`)**:
+  - New **Show Account Progress Bar (Red / Green Meter)** toggle under **Settings → Perp Firms → Hypernova → Workspace → Panels & Bars** hides Hypernova's red-to-green equity progress bar on Mobile & Desktop while keeping Cortex's live Top-Bar stats and Breach/Pass zones running smoothly.
+- **Hide Very Bottom Chart Range Bar (`Date Range ▾ | UTC | % log auto`) on Mobile & Desktop (`v1.1.211`)**:
+  - Strengthened **Show Chart Bottom Range Bar** (`showTvBottomBar`) to reliably catch late-hydrating mobile Safari `blob:` TradingView iframes across all venues.
+
 Trading Cortex v1.1.210 — Hypernova Auto-Close "Search Markets" Menu on Refresh
 
 - **Auto-Close Hypernova's "Search Markets" Popup on Page Refresh (`v1.1.210`)**:

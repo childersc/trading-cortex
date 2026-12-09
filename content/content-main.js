@@ -10024,6 +10024,7 @@
       if (low.includes('hypernova')) return 'hypernova';
       if (low.includes('myfundedperpetuals') || low.includes('myfundedperps')) return 'myfundedperpetuals';
       if (low.includes('vestmarkets')) return 'vestmarkets';
+      if (low.includes('kalshi')) return 'kalshipro';
       return null;
     };
     try {
@@ -10054,7 +10055,7 @@
     // Only apply to actual TradingView chart documents (NEVER the outer exchange top document!)
     const isTvChartDoc = (d) => {
       try {
-        return Boolean(d && d.querySelector && d.querySelector('.chart-toolbar.chart-controls-bar, .layout__area--bottom, .layout__area--center'));
+        return Boolean(d && d.querySelector && d.querySelector('.chart-toolbar.chart-controls-bar, .chart-controls-bar, .layout__area--bottom, .layout__area--center, [data-name="date-ranges-tabs"], [data-name="time-zone-menu"]'));
       } catch (e) {
         return false;
       }
@@ -10065,7 +10066,7 @@
       docs.push(document);
     }
     try {
-      const frames = document.querySelectorAll('iframe[title="Financial Chart"], iframe[id^="tradingview_"]');
+      const frames = document.querySelectorAll('iframe');
       frames.forEach(fr => {
         try {
           if (fr && fr.contentDocument && !docs.includes(fr.contentDocument) && isTvChartDoc(fr.contentDocument)) {
@@ -10075,6 +10076,22 @@
       });
     } catch (e) {}
 
+    const desiredCss = `
+            html.vest-cortex-hide-tv-bottom-bar .chart-toolbar.chart-controls-bar,
+            html.vest-cortex-hide-tv-bottom-bar .chart-controls-bar,
+            html.vest-cortex-hide-tv-bottom-bar [class*="chart-controls-bar"],
+            html.vest-cortex-hide-tv-bottom-bar .layout__area--bottom,
+            html.vest-cortex-hide-tv-bottom-bar [class*="bottom-widgetbar-content"] {
+              display: none !important;
+              height: 0 !important;
+              min-height: 0 !important;
+              max-height: 0 !important;
+              overflow: hidden !important;
+              border: none !important;
+              pointer-events: none !important;
+            }
+          `;
+
     for (const d of docs) {
       try {
         if (!d || !d.documentElement) continue;
@@ -10082,17 +10099,10 @@
         if (!styleEl && d.head) {
           styleEl = d.createElement('style');
           styleEl.id = 'vest-cortex-tv-bottombar-style';
-          styleEl.textContent = `
-            html.vest-cortex-hide-tv-bottom-bar .chart-toolbar.chart-controls-bar,
-            html.vest-cortex-hide-tv-bottom-bar .layout__area--bottom {
-              display: none !important;
-              height: 0 !important;
-              min-height: 0 !important;
-              border: none !important;
-              pointer-events: none !important;
-            }
-          `;
+          styleEl.textContent = desiredCss;
           d.head.appendChild(styleEl);
+        } else if (styleEl && styleEl.textContent !== desiredCss) {
+          styleEl.textContent = desiredCss;
         }
         const hadClass = d.documentElement.classList.contains('vest-cortex-hide-tv-bottom-bar');
         if (hadClass !== hideBottomBar) {
@@ -29443,6 +29453,7 @@
     const hooked = hookChart();
     if (hooked) {
       syncExtendedRectangleTextHooks();
+      if (typeof syncTradingViewBottomBarMainWorld === 'function') syncTradingViewBottomBarMainWorld();
     }
     if (hooked || pollCount > 100) {
       clearInterval(pollTimer);
@@ -29461,6 +29472,7 @@
     setupContextMenuHandler();
     enhanceTimeframeControls();
     restoreGlobalDrawings();
+    if (typeof syncTradingViewBottomBarMainWorld === 'function') syncTradingViewBottomBarMainWorld();
     if (!activeChart) {
       hookChart();
     } else {

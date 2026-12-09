@@ -2217,17 +2217,17 @@ function extractBlock(src, startMarker, endMarker) {
       assert.strictEqual(wsStyles['--vest-hn-drawer-top'], '46px');
       assert.strictEqual(wsStyles['--vest-hn-drawer-bottom'], '34px');
 
-      // Click the tab -> opens drawer; click again -> closes drawer
+      // Click the tab -> opens drawer; click again -> closes drawer (Left-edge default: open = '‹', closed = '›')
       mountedTab._listeners.pointerdown({ button: 0, pointerType: 'mouse', clientY: 450, stopPropagation: () => {} });
       wsWinListeners.pointerup({ preventDefault: () => {} });
       assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), true);
-      assert.strictEqual(chevronNode.textContent, '›');
+      assert.strictEqual(chevronNode.textContent, '‹');
       assert.strictEqual(wsStorage.__trading_cortex_hn_order_drawer_open__, '1');
 
       mountedTab._listeners.pointerdown({ button: 0, pointerType: 'mouse', clientY: 450, stopPropagation: () => {} });
       wsWinListeners.pointerup({ preventDefault: () => {} });
       assert.strictEqual(wsClasses.has('vest-hn-order-drawer-open'), false);
-      assert.strictEqual(chevronNode.textContent, '‹');
+      assert.strictEqual(chevronNode.textContent, '›');
 
       // 17c. My Funded Perps: Order Book hide (including vertical splitter), Order Entry pull-out drawer, TV bottom bar hide & Top Symbol Bar Account Stats
       currentFirmIdMock = 'myfundedperpetuals';
@@ -2498,7 +2498,7 @@ function extractBlock(src, startMarker, endMarker) {
       }
 
       // Structural UI, main-world & CSS checks
-      assert.strictEqual(isolatedSrc.includes("const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets']"), true);
+      assert.strictEqual(isolatedSrc.includes("const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets', 'kalshipro']"), true);
       assert.strictEqual(isolatedSrc.includes('let isApplyingWorkspaceLayout = false;'), true, 'Workspace layout must have re-entrancy guard');
       assert.strictEqual(isolatedSrc.includes('let isDispatchingSyntheticResize = false;'), true, 'Synthetic resize dispatch must be guarded against feedback loops');
       assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-orderbook"'), true);
