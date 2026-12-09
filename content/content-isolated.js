@@ -2606,6 +2606,7 @@
       showBottomTickerBar: true,
       showTvBottomBar: true,
       disableChartClickLimitSwitch: false,
+      autoCloseMarketMenuOnLoad: false,
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -2668,6 +2669,7 @@
         } : {}),
         ...(def.id === 'hypernova' ? {
           disableChartClickLimitSwitch: typeof existing.disableChartClickLimitSwitch === 'boolean' ? existing.disableChartClickLimitSwitch : Boolean(def.disableChartClickLimitSwitch),
+          autoCloseMarketMenuOnLoad: typeof existing.autoCloseMarketMenuOnLoad === 'boolean' ? existing.autoCloseMarketMenuOnLoad : Boolean(def.autoCloseMarketMenuOnLoad),
           hypernovaVisuals: { ...normalizedVisuals }
         } : {})
       });
@@ -16429,6 +16431,299 @@
     }
   }
 
+  // === HYPERNOVA AUTO-CLOSE SEARCH MARKETS ON REFRESH ===
+  const HN_MARKET_MENU_AUTOCLOSE_WINDOW_MS = 15000;
+  const HN_MARKET_MENU_STABLE_CLOSED_MS = 1400;
+  const hnMarketMenuPageBootAt = Date.now();
+  let hnMarketMenuAutoCloseActive = false;
+  let hnMarketMenuAutoCloseFinished = false;
+  let hnMarketMenuUserInteracted = false;
+  let hnMarketMenuSynthesizing = false;
+  let hnMarketMenuDismissCount = 0;
+  let hnMarketMenuLastDismissAt = 0;
+  let hnMarketMenuLastSeenOpenAt = 0;
+  let hnMarketMenuObserver = null;
+  let hnMarketMenuTimer = null;
+  let hnMarketMenuUserGuardInstalled = false;
+  let hnMarketMenuUserPointerHandler = null;
+  let hnMarketMenuUserInputHandler = null;
+
+  function isVisibleDomElement(el) {
+    if (!el || el.isConnected === false) return false;
+    try {
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        const cs = window.getComputedStyle(el);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') <= 0.02)) {
+          return false;
+        }
+      }
+      if (typeof el.getBoundingClientRect === 'function') {
+        const r = el.getBoundingClientRect();
+        if (r && (r.width <= 0 || r.height <= 0)) return false;
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  function findHypernovaMarketMenuCloseButton(inputEl, containerEl) {
+    const isCloseBtnCandidate = (btn, allowIconOnlyInHeaderRow) => {
+      if (!btn || btn.disabled) return false;
+      if (typeof isElementInsideCortexMobileUi === 'function' && isElementInsideCortexMobileUi(btn)) return false;
+      if (!isVisibleDomElement(btn)) return false;
+      const aria = String((btn.getAttribute && (btn.getAttribute('aria-label') || btn.getAttribute('title'))) || '').trim();
+      const testId = String((btn.getAttribute && btn.getAttribute('data-testid')) || '').trim();
+      const slot = String((btn.getAttribute && btn.getAttribute('data-slot')) || '').trim().toLowerCase();
+      const txt = String(btn.innerText || btn.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/close|dismiss/i.test(aria) || /close|dismiss/i.test(testId) || slot === 'dialog-close' || slot === 'drawer-close') {
+        return true;
+      }
+      if (/^[×✕✖✗x]$/i.test(txt)) {
+        return true;
+      }
+      if (allowIconOnlyInHeaderRow) {
+        // Square X icon button immediately beside the "Search markets" input (never a category tab like "All Markets" / "Crypto")
+        if (txt.length === 0 && btn.querySelector && btn.querySelector('svg')) {
+          if (/star|fav|search|clear|filter|sort/i.test(`${aria} ${testId}`)) return false;
+          return true;
+        }
+      }
+      return false;
+    };
+
+    // 1. Prioritize the header row directly containing the "Search markets" input (exact layout on Hypernova mobile & desktop)
+    const headerRows = [];
+    let anc = inputEl && inputEl.parentElement;
+    for (let lvl = 0; anc && anc !== document.body && anc !== document.documentElement && lvl < 3; lvl++, anc = anc.parentElement) {
+      headerRows.push(anc);
+    }
+    for (let r = 0; r < headerRows.length; r++) {
+      const row = headerRows[r];
+      const btns = row && row.querySelectorAll ? Array.from(row.querySelectorAll('button, [role="button"]')) : [];
+      for (let i = btns.length - 1; i >= 0; i--) {
+        if (isCloseBtnCandidate(btns[i], true)) return btns[i];
+      }
+    }
+
+    // 2. Fallback: explicit close button anywhere inside the market menu overlay container
+    if (containerEl && containerEl.querySelectorAll) {
+      const explicitBtns = Array.from(
+        containerEl.querySelectorAll('button[aria-label*="close" i], button[title*="close" i], button[data-testid*="close" i], [data-slot="dialog-close"], [data-slot="drawer-close"], button')
+      );
+      for (let i = 0; i < explicitBtns.length; i++) {
+        if (isCloseBtnCandidate(explicitBtns[i], false)) return explicitBtns[i];
+      }
+    }
+    return null;
+  }
+
+  function findOpenHypernovaMarketMenu() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+    try {
+      const inputs = Array.from(document.querySelectorAll('input'));
+      for (let i = 0; i < inputs.length; i++) {
+        const inp = inputs[i];
+        if (!inp || (typeof isElementInsideCortexMobileUi === 'function' && isElementInsideCortexMobileUi(inp))) continue;
+        if (!isVisibleDomElement(inp)) continue;
+        const ph = String((inp.getAttribute && inp.getAttribute('placeholder')) || inp.placeholder || '').trim();
+        const aria = String((inp.getAttribute && inp.getAttribute('aria-label')) || '').trim();
+        if (!/^search\s+markets?\b/i.test(ph) && !/^search\s+markets?\b/i.test(aria)) continue;
+
+        // Walk up ancestors to confirm this is Hypernova's Market Picker overlay (not an unrelated search bar)
+        let cur = inp.parentElement;
+        let container = inp.parentElement;
+        let confirmedMarketOverlay = false;
+        for (let depth = 0; cur && cur !== document.body && cur !== document.documentElement && depth < 8; depth++, cur = cur.parentElement) {
+          const txt = String(cur.innerText || cur.textContent || '');
+          const role = String((cur.getAttribute && cur.getAttribute('role')) || '').toLowerCase();
+          const slot = String((cur.getAttribute && cur.getAttribute('data-slot')) || '').toLowerCase();
+          const tid = String((cur.getAttribute && cur.getAttribute('data-testid')) || '').toLowerCase();
+          const hasTabsOrTable = /\ball\s+markets\b/i.test(txt) ||
+            (/\bcrypto\b/i.test(txt) && /\bstocks\b/i.test(txt)) ||
+            (/\b24h\s+change\b/i.test(txt) && /\bprice\b/i.test(txt));
+          const isOverlayAttr = role === 'dialog' || role === 'menu' || role === 'listbox' ||
+            slot === 'popover-content' || slot === 'dialog-content' || slot === 'drawer-content' ||
+            (cur.hasAttribute && (cur.hasAttribute('data-radix-popper-content-wrapper') || cur.hasAttribute('data-vaul-drawer'))) ||
+            /market[-_ ]?(picker|selector|menu|search|modal|drawer)|symbol[-_ ]?(picker|selector|search)/i.test(tid);
+          if (hasTabsOrTable || isOverlayAttr) {
+            container = cur;
+            confirmedMarketOverlay = true;
+            if (isOverlayAttr) break;
+          }
+        }
+        const closeBtn = findHypernovaMarketMenuCloseButton(inp, container);
+        if (confirmedMarketOverlay || closeBtn) {
+          return { input: inp, container: container || inp.parentElement, closeBtn };
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function dismissOpenHypernovaMarketMenu(useEnhanced = false) {
+    const found = findOpenHypernovaMarketMenu();
+    if (!found) return false;
+    hnMarketMenuSynthesizing = true;
+    try {
+      try {
+        if (found.input && typeof found.input.blur === 'function') found.input.blur();
+      } catch (e) {}
+
+      if (found.closeBtn) {
+        if (useEnhanced && typeof dispatchHypernovaClick === 'function') {
+          dispatchHypernovaClick(found.closeBtn);
+        } else if (typeof found.closeBtn.click === 'function') {
+          found.closeBtn.click();
+        } else if (typeof dispatchHypernovaClick === 'function') {
+          dispatchHypernovaClick(found.closeBtn);
+        }
+      }
+
+      if (!found.closeBtn || useEnhanced) {
+        const fireEsc = (target) => {
+          if (!target || typeof target.dispatchEvent !== 'function') return;
+          try {
+            target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+          } catch (e) {}
+        };
+        fireEsc(found.input);
+        fireEsc(found.container);
+        fireEsc(document);
+      }
+
+      if (useEnhanced) {
+        const symTrig = document.querySelector && document.querySelector('[data-testid="symbol-toolbar-trigger"]');
+        if (symTrig && symTrig.getAttribute && (symTrig.getAttribute('aria-expanded') === 'true' || symTrig.getAttribute('data-state') === 'open')) {
+          if (typeof dispatchHypernovaClick === 'function') dispatchHypernovaClick(symTrig);
+          else if (typeof symTrig.click === 'function') symTrig.click();
+        }
+      }
+
+      hnMarketMenuDismissCount++;
+      hnMarketMenuLastDismissAt = Date.now();
+      return true;
+    } catch (e) {
+      return false;
+    } finally {
+      hnMarketMenuSynthesizing = false;
+    }
+  }
+
+  function teardownHypernovaMarketMenuAutoClose(markFinished = false) {
+    hnMarketMenuAutoCloseActive = false;
+    if (markFinished) hnMarketMenuAutoCloseFinished = true;
+    if (hnMarketMenuObserver) {
+      try { hnMarketMenuObserver.disconnect(); } catch (e) {}
+      hnMarketMenuObserver = null;
+    }
+    if (hnMarketMenuTimer) {
+      clearInterval(hnMarketMenuTimer);
+      hnMarketMenuTimer = null;
+    }
+    if (hnMarketMenuUserGuardInstalled && typeof document !== 'undefined') {
+      try {
+        if (hnMarketMenuUserPointerHandler) {
+          document.removeEventListener('pointerdown', hnMarketMenuUserPointerHandler, true);
+          document.removeEventListener('click', hnMarketMenuUserPointerHandler, true);
+        }
+        if (hnMarketMenuUserInputHandler) {
+          document.removeEventListener('input', hnMarketMenuUserInputHandler, true);
+          document.removeEventListener('keydown', hnMarketMenuUserInputHandler, true);
+        }
+      } catch (e) {}
+      hnMarketMenuUserGuardInstalled = false;
+      hnMarketMenuUserPointerHandler = null;
+      hnMarketMenuUserInputHandler = null;
+    }
+  }
+
+  function ensureHypernovaMarketMenuAutoCloseOnLoad(activeFirm, allowImmediateOutsideBootWindow = false) {
+    if (typeof document === 'undefined' || !document.body) return false;
+    const enabled = Boolean(
+      activeFirm &&
+      activeFirm.id === 'hypernova' &&
+      activeFirm.enabled !== false &&
+      activeFirm.autoCloseMarketMenuOnLoad === true
+    );
+    if (!enabled) {
+      teardownHypernovaMarketMenuAutoClose(false);
+      return false;
+    }
+    if (allowImmediateOutsideBootWindow) {
+      dismissOpenHypernovaMarketMenu(false);
+    }
+    if (hnMarketMenuAutoCloseFinished || hnMarketMenuUserInteracted) return false;
+
+    const elapsed = Date.now() - hnMarketMenuPageBootAt;
+    if (elapsed > HN_MARKET_MENU_AUTOCLOSE_WINDOW_MS) {
+      teardownHypernovaMarketMenuAutoClose(true);
+      return false;
+    }
+
+    const runCheck = () => {
+      if (!hnMarketMenuAutoCloseActive || hnMarketMenuUserInteracted) {
+        teardownHypernovaMarketMenuAutoClose(true);
+        return;
+      }
+      const now = Date.now();
+      if (now - hnMarketMenuPageBootAt > HN_MARKET_MENU_AUTOCLOSE_WINDOW_MS) {
+        teardownHypernovaMarketMenuAutoClose(true);
+        return;
+      }
+      const openMenu = findOpenHypernovaMarketMenu();
+      if (openMenu) {
+        hnMarketMenuLastSeenOpenAt = now;
+        const retryEnhanced = hnMarketMenuDismissCount >= 1 && (now - hnMarketMenuLastDismissAt) >= 160;
+        if (hnMarketMenuDismissCount === 0 || (now - hnMarketMenuLastDismissAt) >= 160) {
+          dismissOpenHypernovaMarketMenu(retryEnhanced);
+        }
+      } else if (hnMarketMenuDismissCount > 0 && (now - hnMarketMenuLastDismissAt) >= HN_MARKET_MENU_STABLE_CLOSED_MS) {
+        // Successfully dismissed and stayed closed after React hydration settled — shut down watcher completely!
+        teardownHypernovaMarketMenuAutoClose(true);
+      }
+    };
+
+    if (!hnMarketMenuAutoCloseActive) {
+      hnMarketMenuAutoCloseActive = true;
+
+      if (!hnMarketMenuUserGuardInstalled) {
+        hnMarketMenuUserGuardInstalled = true;
+        hnMarketMenuUserPointerHandler = (ev) => {
+          if (hnMarketMenuSynthesizing || !ev || !ev.target) return;
+          const t = ev.target;
+          if (t.closest && t.closest('[data-testid="symbol-toolbar-trigger"], [data-testid*="market-selector" i], [data-testid*="symbol-selector" i]')) {
+            hnMarketMenuUserInteracted = true;
+            teardownHypernovaMarketMenuAutoClose(true);
+          }
+        };
+        hnMarketMenuUserInputHandler = (ev) => {
+          if (hnMarketMenuSynthesizing || !ev || !ev.target) return;
+          const t = ev.target;
+          const ph = String((t.getAttribute && t.getAttribute('placeholder')) || t.placeholder || '').trim();
+          if (/^search\s+markets?\b/i.test(ph)) {
+            hnMarketMenuUserInteracted = true;
+            teardownHypernovaMarketMenuAutoClose(true);
+          }
+        };
+        document.addEventListener('pointerdown', hnMarketMenuUserPointerHandler, true);
+        document.addEventListener('click', hnMarketMenuUserPointerHandler, true);
+        document.addEventListener('input', hnMarketMenuUserInputHandler, true);
+        document.addEventListener('keydown', hnMarketMenuUserInputHandler, true);
+      }
+
+      if (typeof MutationObserver === 'function') {
+        try {
+          hnMarketMenuObserver = new MutationObserver(() => runCheck());
+          hnMarketMenuObserver.observe(document.body, { childList: true, subtree: true });
+        } catch (e) {}
+      }
+      hnMarketMenuTimer = setInterval(runCheck, 180);
+    }
+
+    runCheck();
+    return true;
+  }
+  // === END HYPERNOVA AUTO-CLOSE SEARCH MARKETS ON REFRESH ===
+
   function applyHypernovaWorkspacePanelsLayout() {
     if (!isTopWindow || typeof document === 'undefined' || !document.documentElement) return;
     if (isApplyingWorkspaceLayout) return;
@@ -16454,6 +16749,7 @@
         clearVenueWorkspaceDomTags();
         removeInjectedTopBarAccountMetrics();
         syncMobileTopDockAccountMetrics([], firmId);
+        teardownHypernovaMarketMenuAutoClose(false);
         syncTradingViewBottomBarFromTop(false);
         const existingTab = document.getElementById(HN_ORDER_DRAWER_TAB_ID);
         if (existingTab) existingTab.remove();
@@ -16500,6 +16796,7 @@
         const hnItems = buildHypernovaTopBarItems(activeFirm);
         syncHypernovaTopBarAccountMetrics(activeFirm, hnItems);
         syncMobileTopDockAccountMetrics(hnItems, firmId);
+        ensureHypernovaMarketMenuAutoCloseOnLoad(activeFirm);
       } else if (firmId === 'myfundedperpetuals') {
         const mfpItems = buildMfpTopBarItems(activeFirm);
         syncMfpTopBarAccountMetrics(activeFirm, mfpItems);
@@ -19390,6 +19687,13 @@
                     'Stops clicking on the chart from filling that price and pushing Hypernova\'s Order Entry window over to Limit orders (Order Book clicks &amp; manual Limit tab still work).',
                     Boolean(firm.disableChartClickLimitSwitch),
                     'Prevent chart clicks from switching Order Entry to Limit orders'
+                  ) : ''}
+                  ${firm.id === 'hypernova' ? pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-auto-close-market-menu" ${firm.autoCloseMarketMenuOnLoad ? 'checked' : ''} />`,
+                    'Auto-Close "Search Markets" Menu on Refresh',
+                    'Automatically dismisses Hypernova\'s "Search markets" overlay when the page loads or refreshes — while staying completely out of the way whenever you open it manually later.',
+                    Boolean(firm.autoCloseMarketMenuOnLoad),
+                    'Automatically close Hypernova Search markets popup on page load/refresh'
                   ) : ''}
                 </div>
               </div>
@@ -23855,6 +24159,8 @@
       if (hnShowTvBottomBarEl) firm.showTvBottomBar = Boolean(hnShowTvBottomBarEl.checked);
       const hnDisableChartClickLimitEl = overlay.querySelector('#vest-pf-hn-disable-chart-click-limit');
       if (hnDisableChartClickLimitEl) firm.disableChartClickLimitSwitch = Boolean(hnDisableChartClickLimitEl.checked);
+      const hnAutoCloseMarketMenuEl = overlay.querySelector('#vest-pf-hn-auto-close-market-menu');
+      if (hnAutoCloseMarketMenuEl) firm.autoCloseMarketMenuOnLoad = Boolean(hnAutoCloseMarketMenuEl.checked);
       const hnTopBarPnlEl = overlay.querySelector('#vest-pf-hn-topbar-account-pnl');
       if (hnTopBarPnlEl) firm.showTopBarAccountPnl = Boolean(hnTopBarPnlEl.checked);
       const hnTopBarDailyFloorEl = overlay.querySelector('#vest-pf-hn-topbar-daily-floor');
@@ -26449,6 +26755,7 @@
             'vest-pf-hn-show-bottom-ticker',
             'vest-pf-hn-show-tv-bottom-bar',
             'vest-pf-hn-disable-chart-click-limit',
+            'vest-pf-hn-auto-close-market-menu',
             'vest-pf-hn-topbar-account-pnl',
             'vest-pf-hn-topbar-daily-floor',
             'vest-pf-hn-topbar-target-left'
@@ -26487,6 +26794,9 @@
               syncCurrentFirmToDraft();
               if (el.id && WORKSPACE_TOGGLE_IDS.has(el.id)) {
                 applyPerpFirmWorkspaceLive(el.id === 'vest-pf-hn-show-tv-bottom-bar' || el.id === 'vest-pf-hn-disable-chart-click-limit');
+                if (el.id === 'vest-pf-hn-auto-close-market-menu' && el.checked && typeof ensureHypernovaMarketMenuAutoCloseOnLoad === 'function') {
+                  ensureHypernovaMarketMenuAutoCloseOnLoad(getActivePerpFirm(), true);
+                }
               } else if (el.id && (el.id.startsWith('vest-pf-hn-') || el.id.startsWith('vest-pf-ticket-'))) {
                 broadcastLiveSessionDraft();
               }

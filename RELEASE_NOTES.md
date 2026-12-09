@@ -1,3 +1,9 @@
+Trading Cortex v1.1.210 — Hypernova Auto-Close "Search Markets" Menu on Refresh
+
+- **Auto-Close Hypernova's "Search Markets" Popup on Page Refresh (`v1.1.210`)**:
+  - Added a new toggle under **Settings → Perp Firms → Hypernova → Workspace → Panels & Bars**: **Auto-Close "Search Markets" Menu on Refresh**.
+  - When enabled, automatically dismisses Hypernova's `"Search markets"` overlay whenever you load or refresh the page (on both **Safari Mobile** and **Desktop**), blurs the search field so mobile keyboards don't pop up, and shuts down right after dismissal — while staying completely out of the way whenever you open the market selector manually later.
+
 Trading Cortex v1.1.209 — In-Page Update Center Modal (Zero New Tabs)
 
 - **Update Center Right Over Your Chart (`v1.1.209`)**:

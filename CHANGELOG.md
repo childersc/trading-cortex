@@ -1,6 +1,18 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.209`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.210`) are documented in this file.
+
+---
+
+## [v1.1.210] — 2026-12-08
+
+### 🧹 Hypernova Setting: Auto-Close "Search Markets" Menu on Refresh (Desktop & Safari Mobile)
+- **New Hypernova Perp Firm Toggle (`content/content-isolated.js`)**:
+  - Added **Auto-Close "Search Markets" Menu on Refresh** (`autoCloseMarketMenuOnLoad`, toggle `#vest-pf-hn-auto-close-market-menu`) under **Settings → Perp Firms → Hypernova → Workspace → Panels & Bars**.
+  - When enabled, watches the initial page-load / refresh window (15s via `MutationObserver` + lightweight fallback poll), detects Hypernova's open **"Search markets"** overlay (`All Markets` / `Crypto` / `Stocks` / `Pre-IPO`), blurs the search input cleanly (avoiding iOS Safari virtual keyboard popups), clicks the header `×` close button (with `Escape` and expanded trigger fallbacks), and automatically tears down the watcher once dismissed.
+  - Built-in **manual user-intent guard**: tapping `[data-testid="symbol-toolbar-trigger"]` / market selector or typing inside `Search markets` immediately cancels auto-close so Cortex never interferes when you intentionally open the menu later.
+- **Automated Regression Suite (`tests/hypernova-auto-close-market-menu.test.js`)**:
+  - Added VM tests verifying disabled opt-in guard, `×` button detection across wrapped input containers, input blur, auto-teardown after dismissal, manual user-tap cancellation, `Escape` fallback, and Hypernova settings wiring.
 
 ---
 
