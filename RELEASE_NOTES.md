@@ -1,3 +1,11 @@
+Trading Cortex v1.1.212 — Working BUY / SELL Slide-Out Tab (Full-Bleed Angled Divider) & Hypernova Chart `×` Close Fix
+
+- **Slide-Out Order Entry Pull-Out Tab Fixed + Full-Bleed Angled Divider (`v1.1.212`)**:
+  - Fixed the Left-edge slide-out drawer CSS specificity bug that kept the drawer off-screen when clicking the tab, and added a native `click` fallback + `pointercancel` pull recovery so clicking or pulling the tab works reliably on both Desktop and iPhone Safari.
+  - Upgraded the **`BUY / SELL`** edge tab to full-bleed vibrant green on top and full-bleed vibrant red on bottom meeting at a crisp **angled diagonal divider** (no bulky center circle breaking up the color bars).
+- **Fixed Hypernova On-Chart Position `×` Close Button (`v1.1.212`)**:
+  - Clicking **`×`** on the on-chart Position box now reliably closes live trades on **Hypernova** (Desktop & Mobile): checks actual bound TradingView callbacks, auto-confirms Hypernova's **`Market Close`** confirmation modal (`[data-testid="close-position-modal"]`), and seamlessly falls back to Hypernova's Radix `Close` menu → `.close-position-menu` `Market Close` button without double-toggling the menu.
+
 Trading Cortex v1.1.211 — BUY / SELL Slide-Out Order Entry, Order Entry Color & Opacity, Hypernova Progress Bar & Bottom Range Bar
 
 - **Left (or Right) Slide-Out Order Entry Drawer with Half-Green `BUY` / Half-Red `SELL` Vertical Pull Tab (`v1.1.211`)**:

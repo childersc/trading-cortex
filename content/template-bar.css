@@ -6781,7 +6781,11 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .vest-cortex-oe-draw
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .trade-page .trade-right-column,
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-testid="rail-right"],
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open #rail-right,
-html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .vest-cortex-oe-drawer {
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open .vest-cortex-oe-drawer,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-right .trade-page .trade-right-column,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-right [data-testid="rail-right"],
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-right #rail-right,
+html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-right .vest-cortex-oe-drawer {
   z-index: 2147483500 !important;
   transform: translateX(0) !important;
   opacity: 1 !important;
@@ -6793,6 +6797,10 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left [data-testid="rail-right"],
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left #rail-right,
 html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left .vest-cortex-oe-drawer {
+  z-index: 2147483500 !important;
+  transform: translateX(0) !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
   box-shadow: 14px 0 38px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(56, 189, 248, 0.22) !important;
 }
 
@@ -6862,7 +6870,7 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dropdown
   color: #f8fafc;
 }
 
-/* Half-Green (BUY) / Half-Red (SELL) Vertical Pull-Out Order Entry Tab */
+/* Full-Bleed Half-Green (BUY) / Half-Red (SELL) Vertical Pull-Out Tab with Angled Diagonal Divider */
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab {
   position: fixed !important;
   left: 0 !important;
@@ -6871,16 +6879,13 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dropdown
   transform: translateY(-50%) !important;
   z-index: 2147483505 !important;
   width: 30px !important;
-  min-height: 124px !important;
+  height: 132px !important;
+  min-height: 132px !important;
   padding: 0 !important;
-  display: flex !important;
-  flex-direction: column !important;
-  align-items: stretch !important;
-  justify-content: stretch !important;
-  gap: 0 !important;
+  display: block !important;
   overflow: hidden !important;
-  background: #0b0f19 !important;
-  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  background: transparent !important;
+  border: 1px solid rgba(255, 255, 255, 0.3) !important;
   border-left: none !important;
   border-radius: 0 11px 11px 0 !important;
   box-shadow: 6px 0 22px rgba(0, 0, 0, 0.58) !important;
@@ -6896,7 +6901,7 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dropdown
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab.is-right {
   left: auto !important;
   right: 0 !important;
-  border-left: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-left: 1px solid rgba(255, 255, 255, 0.3) !important;
   border-right: none !important;
   border-radius: 11px 0 0 11px !important;
   box-shadow: -6px 0 22px rgba(0, 0, 0, 0.58) !important;
@@ -6904,11 +6909,11 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open [data-slot="dropdown
 
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab:hover {
   width: 34px !important;
-  box-shadow: 8px 0 26px rgba(16, 185, 129, 0.28), 0 0 14px rgba(239, 68, 68, 0.24) !important;
+  box-shadow: 8px 0 26px rgba(16, 185, 129, 0.32), 0 0 16px rgba(239, 68, 68, 0.28) !important;
 }
 
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab.is-right:hover {
-  box-shadow: -8px 0 26px rgba(16, 185, 129, 0.28), 0 0 14px rgba(239, 68, 68, 0.24) !important;
+  box-shadow: -8px 0 26px rgba(16, 185, 129, 0.32), 0 0 16px rgba(239, 68, 68, 0.28) !important;
 }
 
 #vest-hn-order-drawer-tab.vest-hn-order-drawer-tab.is-dragging {
@@ -6926,23 +6931,38 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer
 }
 
 #vest-hn-order-drawer-tab .vest-hn-od-half {
-  flex: 1 1 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px 2px;
-  position: relative;
-  transition: filter 0.14s ease;
+  position: absolute !important;
+  inset: 0 !important;
+  display: flex !important;
+  justify-content: center !important;
+  padding: 0 !important;
+  transition: filter 0.14s ease !important;
 }
 
 #vest-hn-order-drawer-tab .vest-hn-od-buy {
   background: linear-gradient(180deg, #10b981 0%, #059669 100%) !important;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.42);
+  clip-path: polygon(0 0, 100% 0, 100% 43%, 0 57%) !important;
+  -webkit-clip-path: polygon(0 0, 100% 0, 100% 43%, 0 57%) !important;
+  align-items: flex-start !important;
+  padding-top: 15px !important;
 }
 
 #vest-hn-order-drawer-tab .vest-hn-od-sell {
   background: linear-gradient(180deg, #dc2626 0%, #ef4444 100%) !important;
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  clip-path: polygon(0 57%, 100% 43%, 100% 100%, 0 100%) !important;
+  -webkit-clip-path: polygon(0 57%, 100% 43%, 100% 100%, 0 100%) !important;
+  align-items: flex-end !important;
+  padding-bottom: 13px !important;
+}
+
+#vest-hn-order-drawer-tab.is-right .vest-hn-od-buy {
+  clip-path: polygon(0 0, 100% 0, 100% 57%, 0 43%) !important;
+  -webkit-clip-path: polygon(0 0, 100% 0, 100% 57%, 0 43%) !important;
+}
+
+#vest-hn-order-drawer-tab.is-right .vest-hn-od-sell {
+  clip-path: polygon(0 43%, 100% 57%, 100% 100%, 0 100%) !important;
+  -webkit-clip-path: polygon(0 43%, 100% 57%, 100% 100%, 0 100%) !important;
 }
 
 #vest-hn-order-drawer-tab .vest-hn-od-half:hover {
@@ -6952,39 +6972,41 @@ html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer
 #vest-hn-order-drawer-tab .vest-hn-od-word {
   writing-mode: vertical-rl;
   transform: rotate(180deg);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 900;
-  letter-spacing: 1.5px;
+  letter-spacing: 1.8px;
   text-transform: uppercase;
   color: #ffffff !important;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
   line-height: 1;
+  pointer-events: none;
 }
 
-#vest-hn-order-drawer-tab .vest-hn-od-mid {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: #0b111e;
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  z-index: 2;
+#vest-hn-order-drawer-tab .vest-hn-od-slash {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  pointer-events: none !important;
+  z-index: 2 !important;
+}
+
+#vest-hn-order-drawer-tab.is-right .vest-hn-od-slash {
+  transform: scaleX(-1) !important;
 }
 
 #vest-hn-order-drawer-tab .vest-hn-od-chevron {
-  font-size: 13px;
-  font-weight: 900;
-  line-height: 1;
-  color: #f8fafc !important;
-  margin-top: -1px;
+  position: absolute !important;
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  font-size: 12px !important;
+  font-weight: 900 !important;
+  line-height: 1 !important;
+  color: rgba(255, 255, 255, 0.94) !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9), 0 0 6px rgba(0, 0, 0, 0.65) !important;
+  pointer-events: none !important;
+  z-index: 3 !important;
 }
 
 /* ============================================================================

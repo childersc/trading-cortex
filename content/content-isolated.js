@@ -8136,9 +8136,131 @@
     submitHypernovaTpSlModalValue({ symbol, kind, valueStr: '', isBe: false, isClear: true });
   }
 
-  async function executeHypernovaClosePositionAction(payload) {
+  function findOpenCloseMenuMarketButton() {
+    if (typeof document === 'undefined' || !document.querySelectorAll) return null;
+    try {
+      // 1. Standard Radix / Base UI menu items
+      const menuItems = Array.from(document.querySelectorAll('[role="menuitem"], [data-slot="dropdown-menu-item"]'));
+      const exactMenuItem = menuItems.find(it => {
+        if (!it || it.disabled) return false;
+        const txt = (it.innerText || it.textContent || '').replace(/\s+/g, ' ').trim();
+        return /\bmarket\b/i.test(txt) && !/\blimit\b/i.test(txt);
+      });
+      if (exactMenuItem) return exactMenuItem;
+
+      // 2. Custom Hypernova `.close-position-menu` popover / dropdown-menu-content / Radix popper buttons
+      const containers = Array.from(document.querySelectorAll(
+        '.close-position-menu, [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-radix-popper-content-wrapper]'
+      ));
+      for (const c of containers) {
+        if (!c || (c.id && c.id.startsWith('vest-'))) continue;
+        if (c.getAttribute && c.getAttribute('data-state') === 'closed') continue;
+        const btns = Array.from(c.querySelectorAll('button, [role="button"], [role="menuitem"]'));
+        const marketBtn = btns.find(b => {
+          if (!b || b.disabled) return false;
+          const txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+          const tid = String((b.getAttribute && b.getAttribute('data-testid')) || '').toLowerCase();
+          if (tid.includes('market')) return true;
+          return /^(market|market\s*close|close\s*at\s*market|close\s*position|close\s*100%)$/i.test(txt) ||
+            (/\bmarket\b/i.test(txt) && !/\blimit\b/i.test(txt));
+        });
+        if (marketBtn) return marketBtn;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function openCloseMenuAndClickMarket(closeTrigger) {
+    if (!closeTrigger) return false;
+    const isRadixMenuTrigger = Boolean(
+      closeTrigger.getAttribute &&
+      (
+        closeTrigger.getAttribute('data-slot') === 'dropdown-menu-trigger' ||
+        closeTrigger.getAttribute('data-testid') === 'close-position-menu-trigger' ||
+        closeTrigger.getAttribute('aria-haspopup') === 'menu'
+      )
+    );
+    if (isRadixMenuTrigger) {
+      // Radix DropdownMenuTrigger opens on pointerdown — avoid firing .click() on top of an already-open menu (which can immediately close it!)
+      try {
+        const rect = typeof closeTrigger.getBoundingClientRect === 'function'
+          ? closeTrigger.getBoundingClientRect()
+          : { left: 0, top: 0, width: 0, height: 0 };
+        const clientX = rect.left + rect.width / 2;
+        const clientY = rect.top + rect.height / 2;
+        try {
+          closeTrigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX, clientY, pointerType: 'mouse', isPrimary: true }));
+        } catch (e) {}
+        try {
+          closeTrigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, buttons: 1, clientX, clientY }));
+        } catch (e) {}
+        try {
+          closeTrigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX, clientY, pointerType: 'mouse', isPrimary: true }));
+        } catch (e) {}
+        try {
+          closeTrigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0, buttons: 0, clientX, clientY }));
+        } catch (e) {}
+      } catch (e) {}
+
+      let marketItem = await waitForHypernovaCondition(() => findOpenCloseMenuMarketButton(), 160, 35);
+      const isExpanded = Boolean(
+        closeTrigger.getAttribute &&
+        (closeTrigger.getAttribute('data-state') === 'open' || closeTrigger.getAttribute('aria-expanded') === 'true')
+      );
+      if (!marketItem && !isExpanded) {
+        // Fallback for non-Radix / click-driven builds or test mocks
+        if (typeof closeTrigger.click === 'function') {
+          try { closeTrigger.click(); } catch (e) {}
+        }
+        marketItem = await waitForHypernovaCondition(() => findOpenCloseMenuMarketButton(), 550, 35);
+      }
+      if (marketItem) {
+        dispatchHypernovaClick(marketItem);
+        return true;
+      }
+      return false;
+    }
+
+    dispatchHypernovaClick(closeTrigger);
+    const marketItem = await waitForHypernovaCondition(() => findOpenCloseMenuMarketButton(), 600, 40);
+    if (marketItem) {
+      dispatchHypernovaClick(marketItem);
+      return true;
+    }
+    return false;
+  }
+
+  async function executeHypernovaClosePositionAction(payload = {}) {
     const symbol = payload.symbol || '';
     const venueLabel = getChartVisualsHostDisplayName();
+    const closedViaNative = Boolean(payload.closedViaNative);
+    const directDomClose = Boolean(payload.directDomClose);
+
+    // If native close callback ran, auto-confirm any exchange modal (e.g. Hypernova `[data-testid="close-position-modal"]`)
+    // AND verify whether the position actually closed; if the callback was a silent no-op, fall through to DOM Close!
+    if (closedViaNative) {
+      const confirmedDialog = await autoConfirmAnyExchangeCloseDialog(directDomClose ? 700 : 480);
+      if (confirmedDialog) {
+        showToast(`Confirmed ${venueLabel} Market Close for ${symbol || 'active trade'}`);
+        setTimeout(() => syncHypernovaPositionsToMainWorld(true), 450);
+        setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1400);
+        return true;
+      }
+      if (directDomClose) {
+        setTimeout(() => syncHypernovaPositionsToMainWorld(true), 450);
+        setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1400);
+        return true;
+      }
+      // Verify if the position disappeared (e.g., Hypernova "Don't show again" instant close); if still open, fall through!
+      const stillOpenRow = findHypernovaPositionRowBySymbol(symbol);
+      if (!stillOpenRow) {
+        showToast(`Closed ${venueLabel} position for ${symbol || 'active trade'}`);
+        setTimeout(() => syncHypernovaPositionsToMainWorld(true), 450);
+        setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1400);
+        return true;
+      }
+    }
+
     let didAutoExpandMobileCard = false;
     const savedScrollY = (typeof window !== 'undefined' && Number.isFinite(window.scrollY)) ? window.scrollY : null;
     await ensureHypernovaPositionsTabActive();
@@ -8152,14 +8274,9 @@
       }, 650, 40) || rowInfo;
     }
     if (rowInfo && rowInfo.closeTrigger) {
-      dispatchHypernovaClick(rowInfo.closeTrigger);
-      // Support Radix/Base UI Close dropdown menus (e.g. Hypernova's `close-position-menu-trigger`) -> Market Close
-      const marketItem = await waitForHypernovaCondition(() => {
-        const items = Array.from(document.querySelectorAll('[role="menuitem"], [data-slot="dropdown-menu-item"]'));
-        return items.find(it => /market/i.test((it.innerText || it.textContent || '').trim())) || null;
-      }, 600, 40);
-      if (marketItem) {
-        dispatchHypernovaClick(marketItem);
+      const clickedMarket = await openCloseMenuAndClickMarket(rowInfo.closeTrigger);
+      const confirmed = await autoConfirmAnyExchangeCloseDialog(1100);
+      if (clickedMarket || confirmed) {
         showToast(`Triggered ${venueLabel} Market Close for ${symbol || 'active trade'}`);
       } else {
         showToast(`Triggered ${venueLabel} Close for ${symbol || 'active trade'}`);
@@ -8167,14 +8284,25 @@
       if (didAutoExpandMobileCard) {
         setTimeout(() => collapseAutoExpandedMobilePositionCard(symbol, savedScrollY), 250);
       }
-      setTimeout(() => syncHypernovaPositionsToMainWorld(true), 600);
+      setTimeout(() => syncHypernovaPositionsToMainWorld(true), 550);
       setTimeout(() => syncHypernovaPositionsToMainWorld(true), 1500);
-      return;
+      return true;
+    }
+    const companionClose = typeof findThirdPartyCompanionCloseButton === 'function'
+      ? findThirdPartyCompanionCloseButton(symbol)
+      : null;
+    if (companionClose) {
+      dispatchHypernovaClick(companionClose);
+      await autoConfirmAnyExchangeCloseDialog(950);
+      showToast(`Triggered ${venueLabel} Close for ${symbol || 'active trade'}`);
+      setTimeout(() => syncHypernovaPositionsToMainWorld(true), 550);
+      return true;
     }
     if (didAutoExpandMobileCard) {
       await collapseAutoExpandedMobilePositionCard(symbol, savedScrollY);
     }
     showToast(`Use ${venueLabel}'s Close button to exit ${symbol || 'position'}`);
+    return false;
   }
 
   let latestSpikeGuardStatus = { active: false };
@@ -8182,7 +8310,7 @@
 
   async function autoConfirmAnyExchangeCloseDialog(timeoutMs = 950) {
     const confirmBtn = await waitForHypernovaCondition(() => {
-      const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], div[class*="modal" i]'));
+      const dialogs = Array.from(document.querySelectorAll('[data-testid="close-position-modal"], [role="dialog"], [role="alertdialog"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], div[class*="modal" i]'));
       for (let i = 0; i < dialogs.length; i++) {
         const d = dialogs[i];
         if (!d || (d.id && d.id.startsWith('vest-'))) continue;
@@ -8192,9 +8320,15 @@
         const btns = Array.from(d.querySelectorAll('button, [role="button"]'));
         const hit = btns.find(b => {
           if (!b || b.disabled) return false;
+          const aria = String((b.getAttribute && b.getAttribute('aria-label')) || '').trim().toLowerCase();
+          if (aria === 'close' || aria.includes('close modal') || aria.includes('close dialog') || aria.includes('dismiss')) return false;
           const t = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+          if (!t || t === '×' || t === 'x' || t === 'cancel') return false;
+          const tid = String((b.getAttribute && b.getAttribute('data-testid')) || '').toLowerCase();
+          if (tid.includes('confirm') && !tid.includes('cancel')) return true;
           return /^(confirm|market\s*close|close\s*position|close|flatten|yes|proceed)$/.test(t) ||
             (t.includes('confirm') && !t.includes('cancel')) ||
+            t.includes('market close') ||
             t.includes('close position');
         });
         if (hit) return hit;
@@ -15121,6 +15255,33 @@
           return el;
         }
       }
+      // 3. Mobile fallback: catch custom fixed/sheet containers without role="dialog" (e.g. Hypernova mobile order panel)
+      if (vw < 768 && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        const fixedCandidates = document.querySelectorAll('section, aside, div');
+        for (let i = 0; i < fixedCandidates.length && i < 500; i++) {
+          const el = fixedCandidates[i];
+          if (!el || el === desktopOe || isWorkspaceHostElementOwnedByCortex(el)) continue;
+          const cs = window.getComputedStyle(el);
+          if (!cs || cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden') continue;
+          if (!isElementVisibleForWorkspace(el)) continue;
+          if (typeof el.querySelector === 'function' && el.querySelector('input[placeholder*="Search market" i], input[aria-label*="Search market" i]')) {
+            continue;
+          }
+          const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+          if (r && (r.width < 200 || r.height < 180)) continue;
+          const hasInput = typeof el.querySelector === 'function' && Boolean(el.querySelector('input:not([type="search"])'));
+          if (!hasInput) continue;
+          const txt = String(el.textContent || '');
+          if (txt.length > 5000) continue;
+          if (/search markets/i.test(txt) && !/\b(leverage|margin|tp\/sl|reduce only|order value)\b/i.test(txt)) continue;
+          const hasOrderKeywords = /\b(market|limit)\b/i.test(txt) &&
+            /\b(amount|size|leverage|available|margin|tp\/sl|reduce only|order value|contracts|trading power)\b/i.test(txt) &&
+            /\b(buy|sell|long|short|yes|no|place order)\b/i.test(txt);
+          if (hasOrderKeywords) {
+            return el;
+          }
+        }
+      }
     } catch (e) {}
     return null;
   }
@@ -15169,7 +15330,7 @@
       const nearBottom = !rect || rect.top >= vh * 0.45;
       const isBuyOpener = /^(buy|long|buy\s*\/\s*long|yes)$/i.test(lower);
       const isSellOpener = /^(sell|short|sell\s*\/\s*short|no)$/i.test(lower);
-      const isGenericOpener = /^(trade|order|place order)$/i.test(lower);
+      const isGenericOpener = /^(trade|order|place order|buy\s*\/\s*sell|long\s*\/\s*short)$/i.test(lower);
       if (wantSell && isSellOpener) {
         primaryMatches.push({ btn, score: nearBottom ? 10 : 5 });
       } else if (!wantSell && isBuyOpener) {
@@ -15499,11 +15660,18 @@
       if (wantOpen) {
         if (!currentSheet) {
           const opener = findMobileOrderEntryOpenerButton(fId, preferredSide || 'buy');
-          if (opener && typeof opener.click === 'function') {
-            try { opener.click(); } catch (e) {}
+          if (opener) {
+            try {
+              if (typeof dispatchHypernovaClick === 'function') {
+                dispatchHypernovaClick(opener);
+              } else if (typeof opener.click === 'function') {
+                opener.click();
+              }
+            } catch (e) {}
             if (typeof setTimeout === 'function') {
-              setTimeout(() => { try { applyHypernovaWorkspacePanelsLayout(); } catch (e) {} }, 80);
-              setTimeout(() => { try { applyHypernovaWorkspacePanelsLayout(); } catch (e) {} }, 260);
+              setTimeout(() => { try { applyHypernovaWorkspacePanelsLayout(); } catch (e) {} }, 90);
+              setTimeout(() => { try { applyHypernovaWorkspacePanelsLayout(); } catch (e) {} }, 280);
+              setTimeout(() => { try { applyHypernovaWorkspacePanelsLayout(); } catch (e) {} }, 600);
             }
           }
         } else if (preferredSide && fId !== 'vestmarkets') {
@@ -15556,21 +15724,43 @@
       tabBtn.setAttribute('aria-label', 'Pull out or tap Buy / Sell Order Entry drawer');
       tabBtn.innerHTML = `
         <span class="vest-hn-od-half vest-hn-od-buy" data-side="buy"><span class="vest-hn-od-word">BUY</span></span>
-        <span class="vest-hn-od-mid" aria-hidden="true"><span class="vest-hn-od-chevron">›</span></span>
         <span class="vest-hn-od-half vest-hn-od-sell" data-side="sell"><span class="vest-hn-od-word">SELL</span></span>
+        <svg class="vest-hn-od-slash" viewBox="0 0 30 132" preserveAspectRatio="none" aria-hidden="true">
+          <line x1="-2" y1="76.5" x2="32" y2="55.5" stroke="rgba(255,255,255,0.88)" stroke-width="2.2" />
+          <line x1="-2" y1="78.2" x2="32" y2="57.2" stroke="rgba(0,0,0,0.45)" stroke-width="1.5" />
+        </svg>
+        <span class="vest-hn-od-chevron" aria-hidden="true">›</span>
       `;
+      let lastTabPointerHandledAt = 0;
+      const resolveSideFromEvent = (ev) => {
+        const sideNode = ev && ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('[data-side]') : null;
+        if (sideNode && sideNode.getAttribute) {
+          const ds = sideNode.getAttribute('data-side');
+          if (ds === 'buy' || ds === 'sell') return ds;
+        }
+        const r = tabBtn.getBoundingClientRect();
+        if (ev && Number.isFinite(ev.clientY) && r && r.height > 0) {
+          return ev.clientY >= (r.top + r.height / 2) ? 'sell' : 'buy';
+        }
+        return 'buy';
+      };
+
+      // Native click fallback ensures clicking/tapping the tab ALWAYS toggles even if pointercancel fires on iOS Safari edge
+      tabBtn.addEventListener('click', (ev) => {
+        if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        if (Date.now() - lastTabPointerHandledAt < 320) return;
+        const tappedHalf = resolveSideFromEvent(ev);
+        setHypernovaOrderDrawerOpen(!hypernovaOrderDrawerOpen, true, !hypernovaOrderDrawerOpen ? tappedHalf : null);
+      });
+
       tabBtn.addEventListener('pointerdown', (ev) => {
-        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        if (ev.pointerType === 'mouse' && ev.button !== 0) return;
         ev.stopPropagation();
         const startX = Number.isFinite(ev.clientX) ? ev.clientX : 0;
         const startY = Number.isFinite(ev.clientY) ? ev.clientY : 0;
         const startRect = tabBtn.getBoundingClientRect();
         const startCenterY = startRect.top + startRect.height / 2;
-        const sideNode = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('[data-side]') : null;
-        const tappedHalf = (sideNode && sideNode.getAttribute && sideNode.getAttribute('data-side')) ||
-          (Number.isFinite(ev.clientY) && startRect && startRect.height > 0
-            ? (ev.clientY >= startCenterY ? 'sell' : 'buy')
-            : 'buy');
+        const tappedHalf = resolveSideFromEvent(ev);
         let dragAxis = null; // 'x' = horizontal pull-out/push-in, 'y' = vertical reposition
         let lastDx = 0;
         const pid = ev.pointerId;
@@ -15620,8 +15810,24 @@
           } catch (e) {}
         };
 
+        const finishHorizontalPull = (endDx) => {
+          const isRight = activeOrderEntryPulloutSide === 'right';
+          const pulledOut = isRight ? endDx <= -18 : endDx >= 18;
+          const pushedIn = isRight ? endDx >= 18 : endDx <= -18;
+          if (pulledOut && !hypernovaOrderDrawerOpen) {
+            setHypernovaOrderDrawerOpen(true, true, tappedHalf);
+            return true;
+          }
+          if (pushedIn && hypernovaOrderDrawerOpen) {
+            setHypernovaOrderDrawerOpen(false, true, null);
+            return true;
+          }
+          return false;
+        };
+
         const onUp = (upEv) => {
           cleanup();
+          lastTabPointerHandledAt = Date.now();
           if (dragAxis === 'y') {
             try {
               const keys = getWorkspaceOrderDrawerStorageKeys(activeWorkspaceFirmId || 'hypernova');
@@ -15632,21 +15838,20 @@
           }
           if (dragAxis === 'x') {
             const endDx = upEv && Number.isFinite(upEv.clientX) ? (upEv.clientX - startX) : lastDx;
-            const isRight = activeOrderEntryPulloutSide === 'right';
-            const pulledOut = isRight ? endDx <= -18 : endDx >= 18;
-            const pushedIn = isRight ? endDx >= 18 : endDx <= -18;
-            if (pulledOut && !hypernovaOrderDrawerOpen) {
-              setHypernovaOrderDrawerOpen(true, true, tappedHalf);
-            } else if (pushedIn && hypernovaOrderDrawerOpen) {
-              setHypernovaOrderDrawerOpen(false, true, null);
-            }
+            finishHorizontalPull(endDx);
             if (upEv && typeof upEv.preventDefault === 'function') upEv.preventDefault();
             return;
           }
           setHypernovaOrderDrawerOpen(!hypernovaOrderDrawerOpen, true, !hypernovaOrderDrawerOpen ? tappedHalf : null);
         };
 
-        const onCancel = () => cleanup();
+        const onCancel = () => {
+          cleanup();
+          if (dragAxis === 'x' && Math.abs(lastDx) >= 18) {
+            lastTabPointerHandledAt = Date.now();
+            finishHorizontalPull(lastDx);
+          }
+        };
 
         window.addEventListener('pointermove', onMove, true);
         window.addEventListener('pointerup', onUp, true);

@@ -1,6 +1,23 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.211`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.212`) are documented in this file.
+
+---
+
+## [v1.1.212] — 2026-12-09
+
+### 🔧 Fixed BUY/SELL Pull-Out Tab & Left Slide-Out Drawer, Full-Bleed Angled Divider Styling & Hypernova On-Chart Position `×` Close
+- **Fixed Left-Edge Slide-Out Drawer Not Opening (`content/template-bar.css`, `content/content-isolated.js`)**:
+  - Fixed a CSS specificity override where `html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-left` (`translateX(-100%)`) beat `html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open` (`translateX(0)`), keeping the Left-edge Order Entry drawer stuck off-screen when clicked.
+  - Added a dedicated native `click` listener fallback (deduped against `pointerup`) and horizontal-pull `pointercancel` recovery on `#vest-hn-order-drawer-tab`, so tapping/clicking or pulling the tab works reliably across Desktop Chrome/Safari and iOS Safari Mobile.
+  - Upgraded mobile opener triggers to use full pointer+mouse+click dispatch (`dispatchHypernovaClick`) and broadened mobile order-sheet detection to catch custom fixed order sheets even without `role="dialog"`.
+- **Full-Bleed Green / Red Vertical Tab with Crisp Angled Diagonal Divider (`content/template-bar.css`, `content/content-isolated.js`)**:
+  - Redesigned `#vest-hn-order-drawer-tab` so vibrant emerald green (`BUY`) fills the entire upper bar edge-to-edge and crimson red (`SELL`) fills the entire lower bar edge-to-edge using complementary diagonal `clip-path: polygon(...)` halves separated by a crisp SVG angled divider slash (`.vest-hn-od-slash`) — no dark frame or center black badge obscuring the colors.
+- **Fixed Hypernova On-Chart Position `×` Button Not Closing Trades (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Fixed `makeNativeCloseFn()` so unbound TradingView `LineToolOrder` prototype methods no longer falsely return `true` as a silent no-op, added `pointerdown` propagation guard on mobile `.close-btn`, and updated `closeBtn.onclick` to always notify the isolated world (`closedViaNative`).
+  - Upgraded `executeHypernovaClosePositionAction()` to auto-confirm Hypernova's `[data-testid="close-position-modal"]` (`Market Close`, ignoring modal `×` dismiss buttons), automatically fall through to the Positions-table `Close` flow if a native callback was a silent no-op, open Hypernova's Radix `close-position-menu-trigger` cleanly on `pointerdown` without double-toggling via `.click()`, and locate `Market Close` buttons inside custom `.close-position-menu` popovers as well as `[role="menuitem"]`.
+- **Automated Regression Tests (`tests/order-entry-slideout-and-styling.test.js`)**:
+  - Added tests verifying Left-edge CSS specificity (`translateX(0)`), full-bleed angled divider markup/CSS, native click + `pointercancel` pull toggling & deduping, and end-to-end Hypernova Position `×` close (silent native fallthrough, Radix trigger, `.close-position-menu`, and `[data-testid="close-position-modal"]` auto-confirm).
 
 ---
 

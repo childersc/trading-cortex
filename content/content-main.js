@@ -13252,13 +13252,35 @@
 
         const makeNativeCloseFn = () => {
           try {
-            if (adapter && typeof adapter.callCloseCallback === 'function') { adapter.callCloseCallback(); return true; }
+            // Check actual bound callbacks FIRST so we never falsely report success for unbound prototype no-ops
             if (adapter && typeof adapter._closeCallback === 'function') { adapter._closeCallback(); return true; }
-            if (adapter && typeof adapter.callCancelCallback === 'function') { adapter.callCancelCallback(); return true; }
             if (adapter && typeof adapter._cancelCallback === 'function') { adapter._cancelCallback(); return true; }
-            if (typeof src.callCloseCallback === 'function') { src.callCloseCallback(); return true; }
-            if (src._closeCallback && typeof src._closeCallback === 'function') { src._closeCallback(); return true; }
-            if (src._onClose && typeof src._onClose === 'function') { src._onClose(); return true; }
+            if (src && typeof src._onClose === 'function') { src._onClose(); return true; }
+            if (src && typeof src._onCancel === 'function') { src._onCancel(); return true; }
+            if (src && typeof src._closeCallback === 'function') { src._closeCallback(); return true; }
+            if (src && typeof src._cancelCallback === 'function') { src._cancelCallback(); return true; }
+            const dataCbs = src && src._data && src._data.callbacks;
+            if (dataCbs && typeof dataCbs.onClose === 'function') { dataCbs.onClose(); return true; }
+            if (dataCbs && typeof dataCbs.onCancel === 'function') { dataCbs.onCancel(); return true; }
+            const innerLine = (adapter && adapter._line) || null;
+            if (innerLine && typeof innerLine._closeCallback === 'function') { innerLine._closeCallback(); return true; }
+            if (innerLine && typeof innerLine._cancelCallback === 'function') { innerLine._cancelCallback(); return true; }
+            if (adapter && typeof adapter.callCloseCallback === 'function') {
+              const hasBoundClose = !('_closeCallback' in adapter) || typeof adapter._closeCallback === 'function';
+              if (hasBoundClose) { adapter.callCloseCallback(); return true; }
+            }
+            if (adapter && typeof adapter.callCancelCallback === 'function') {
+              const hasBoundCancel = !('_cancelCallback' in adapter) || typeof adapter._cancelCallback === 'function';
+              if (hasBoundCancel) { adapter.callCancelCallback(); return true; }
+            }
+            if (typeof src.callCloseCallback === 'function') {
+              const hasBoundSrcClose = !('_closeCallback' in src) || typeof src._closeCallback === 'function';
+              if (hasBoundSrcClose) { src.callCloseCallback(); return true; }
+            }
+            if (typeof src.callCancelCallback === 'function') {
+              const hasBoundSrcCancel = !('_cancelCallback' in src) || typeof src._cancelCallback === 'function';
+              if (hasBoundSrcCancel) { src.callCancelCallback(); return true; }
+            }
           } catch (e) {}
           return false;
         };
@@ -13648,7 +13670,7 @@
           tpHorzLineSrc,
           slHorzLineSrc,
           nativeCloseFn: posLabel && posLabel.querySelector('[data-chart-trading-label-close="true"]')
-            ? makeDomClickFn('[data-chart-trading-label="position"] [data-chart-trading-label-close="true"]')
+            ? Object.assign(makeDomClickFn('[data-chart-trading-label="position"] [data-chart-trading-label-close="true"]'), { _isDirectDomClose: true })
             : null,
           nativeReverseFn: posLabel && posLabel.querySelector('[data-chart-trading-label-reverse="true"]')
             ? makeDomClickFn('[data-chart-trading-label="position"] [data-chart-trading-label-reverse="true"]')
@@ -17721,6 +17743,9 @@
         }
         const closeBtn = entryBox.querySelector('.close-btn');
         if (closeBtn) {
+          closeBtn.onpointerdown = (ev) => {
+            ev.stopPropagation();
+          };
           closeBtn.onclick = (ev) => {
             ev.stopPropagation();
             ev.preventDefault();
@@ -17730,15 +17755,21 @@
                 payload: { symbol: pos.symbol, side: pos.side }
               }, '*');
             } catch (err) {}
-            const closedNative = typeof pos.nativeCloseFn === 'function' ? pos.nativeCloseFn() : false;
-            if (!closedNative) {
-              try {
-                window.top.postMessage({
-                  type: 'VEST_TV_HYPERNOVA_CLOSE_POSITION',
-                  payload: { symbol: pos.symbol, side: pos.side }
-                }, '*');
-              } catch (err) {}
-            }
+            const isDirectDomClose = Boolean(pos.nativeCloseFn && pos.nativeCloseFn._isDirectDomClose);
+            const closedNative = typeof pos.nativeCloseFn === 'function' ? Boolean(pos.nativeCloseFn()) : false;
+            // Always notify isolated world so Hypernova's [data-testid="close-position-modal"] gets auto-confirmed
+            // AND if TradingView's adapter callback was a silent no-op, the Positions-table Close → Market flow takes over!
+            try {
+              window.top.postMessage({
+                type: 'VEST_TV_HYPERNOVA_CLOSE_POSITION',
+                payload: {
+                  symbol: pos.symbol,
+                  side: pos.side,
+                  closedViaNative: closedNative,
+                  directDomClose: isDirectDomClose
+                }
+              }, '*');
+            } catch (err) {}
           };
         }
 

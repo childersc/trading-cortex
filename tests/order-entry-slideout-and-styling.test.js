@@ -475,7 +475,37 @@ function createWorkspaceHarness(initialVw = 1440, initialVh = 900) {
   assert.strictEqual(h.rootClasses.has('vest-hn-order-drawer-open'), true, 'Pulling Right tab left must open drawer');
   assert.strictEqual(longTab._clicked, 1, 'Pulling from green BUY half must select Long tab');
 
-  console.log('✓ Desktop Hypernova custom styling, progress bar hiding, Left/Right slide-out & swipe gestures verified');
+  // Immediate follow-up click right after pointerup (<320ms) MUST be deduped and NOT close it back!
+  tab._listeners.click({ target: tab, clientY: 410, stopPropagation: () => {} });
+  assert.strictEqual(h.rootClasses.has('vest-hn-order-drawer-open'), true, 'Follow-up click after pointerup must be deduped');
+
+  // Fresh tab instance: plain native click event (without pointerup) MUST toggle open & closed!
+  tab.remove();
+  h.setFirm({
+    id: 'hypernova',
+    enabled: true,
+    orderEntryPulloutTab: true,
+    orderEntryPulloutSide: 'left',
+    orderEntryCustomStyleEnabled: false,
+    showAccountProgressBar: true
+  });
+  h.ctx.setHypernovaOrderDrawerOpen(false, true);
+  h.ctx.applyHypernovaWorkspacePanelsLayout();
+  const freshTab = h.doc.getElementById('vest-hn-order-drawer-tab');
+  assert.ok(freshTab && freshTab.innerHTML.includes('vest-hn-od-slash'), 'Tab must render full-bleed angled SVG divider slash');
+  freshTab._listeners.click({ target: freshTab.querySelector('.vest-hn-od-buy'), clientY: 410, stopPropagation: () => {} });
+  assert.strictEqual(h.rootClasses.has('vest-hn-order-drawer-open'), true, 'Plain click on BUY/SELL tab must open drawer');
+  freshTab._listeners.click({ target: freshTab, clientY: 410, stopPropagation: () => {} });
+  assert.strictEqual(h.rootClasses.has('vest-hn-order-drawer-open'), false, 'Plain click on open BUY/SELL tab must close drawer');
+
+  // Horizontal pull followed by pointercancel (iOS Safari left-edge cancel) MUST STILL open drawer!
+  freshTab._rect = { top: 380, bottom: 512, left: 0, right: 30, width: 30, height: 132 };
+  freshTab._listeners.pointerdown({ button: 0, pointerType: 'touch', clientX: 8, clientY: 420, target: freshTab.querySelector('.vest-hn-od-buy'), stopPropagation: () => {} });
+  h.winListeners.pointermove({ clientX: 46, clientY: 422 });
+  h.winListeners.pointercancel({});
+  assert.strictEqual(h.rootClasses.has('vest-hn-order-drawer-open'), true, 'Horizontal pull ending in pointercancel must still open drawer');
+
+  console.log('✓ Desktop Hypernova custom styling, progress bar hiding, Left/Right slide-out, native click & swipe gestures verified');
 }
 
 // =========================================================================
@@ -741,15 +771,167 @@ function createWorkspaceHarness(initialVw = 1440, initialVh = 900) {
     'html.vest-cortex-oe-custom-bg .vest-cortex-oe-drawer',
     'html.vest-cortex-oe-custom-bg .vest-cortex-mobile-oe-sheet',
     'html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-left',
+    'html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left .vest-cortex-oe-drawer',
     'html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-mobile .vest-cortex-mobile-oe-sheet',
     '[role="dialog"]:not(.vest-cortex-mobile-oe-sheet)',
     '#vest-hn-order-drawer-tab .vest-hn-od-buy',
-    '#vest-hn-order-drawer-tab .vest-hn-od-sell'
+    '#vest-hn-order-drawer-tab .vest-hn-od-sell',
+    '#vest-hn-order-drawer-tab .vest-hn-od-slash',
+    'clip-path: polygon(0 0, 100% 0, 100% 43%, 0 57%) !important;'
   ];
   for (const snippet of requiredCssSnippets) {
     assert.strictEqual(cssSrc.includes(snippet), true, `template-bar.css must include: ${snippet}`);
   }
-  console.log('✓ Settings UI controls, HOST_TAG_CLASS_RE & CSS rules verified');
+  // Explicitly verify the Left-edge open rule sets transform: translateX(0) !important so it beats the closed translateX(-100%) specificity!
+  const leftOpenIdx = cssSrc.indexOf('html.vest-hn-order-drawer-enabled.vest-hn-order-drawer-open.vest-hn-order-drawer-left .vest-cortex-oe-drawer');
+  assert.ok(leftOpenIdx > 0);
+  const leftOpenRule = cssSrc.slice(leftOpenIdx, leftOpenIdx + 280);
+  assert.strictEqual(leftOpenRule.includes('transform: translateX(0) !important;'), true, 'Left-edge open rule MUST set transform: translateX(0) !important');
+  assert.strictEqual(leftOpenRule.includes('opacity: 1 !important;'), true, 'Left-edge open rule MUST set opacity: 1 !important');
+  assert.strictEqual(leftOpenRule.includes('pointer-events: auto !important;'), true, 'Left-edge open rule MUST set pointer-events: auto !important');
+
+  // Verify content-main.js closeBtn prevents mobile pullout pointerdown hijack & always notifies isolated world
+  assert.strictEqual(mainSrc.includes('closeBtn.onpointerdown = (ev) => {'), true, 'Position X button must stop pointerdown propagation on mobile pullout');
+  assert.strictEqual(mainSrc.includes('closedViaNative: closedNative'), true, 'Position X button must always forward closedViaNative to isolated world');
+  console.log('✓ Settings UI controls, HOST_TAG_CLASS_RE, Left-edge CSS specificity & angled divider verified');
 }
 
-console.log('All Order Entry Slide-Out, Custom Color/Opacity, Progress Bar & Chart Range Bar Tests PASSED!');
+// =========================================================================
+// 9. Hypernova Position X Close Flow (Radix menu trigger, .close-position-menu & close-position-modal auto-confirm)
+// =========================================================================
+(async () => {
+  const closeBlock = extractRange(
+    isolatedSrc,
+    'function findOpenCloseMenuMarketButton()',
+    'function findThirdPartyCompanionCloseButton('
+  );
+
+  // 9a. Silent native no-op fallthrough -> opens Radix close-position-menu-trigger (pointerdown only, no double-toggle click!)
+  //     -> clicks Market Close inside .close-position-menu -> auto-confirms [data-testid="close-position-modal"]!
+  const actionLog = [];
+  let menuMounted = false;
+  let modalMounted = false;
+  let rowStillPresent = true;
+
+  const radixTrigger = makeEl('button', {
+    attrs: {
+      'data-testid': 'close-position-menu-trigger',
+      'data-slot': 'dropdown-menu-trigger',
+      'data-state': 'closed'
+    },
+    textContent: 'Close',
+    onClick: () => { actionLog.push('trigger.click'); }
+  });
+  const origDispatch = radixTrigger.dispatchEvent;
+  radixTrigger.dispatchEvent = (ev) => {
+    origDispatch(ev);
+    if (ev && ev.type === 'pointerdown') {
+      actionLog.push('trigger.pointerdown');
+      radixTrigger.setAttribute('data-state', 'open');
+      menuMounted = true;
+    }
+    return true;
+  };
+
+  const marketMenuBtn = makeEl('button', {
+    textContent: 'Market Close',
+    onClick: () => {
+      actionLog.push('menu.market_close');
+      menuMounted = false;
+      modalMounted = true;
+    }
+  });
+  const closeMenuPopover = makeEl('div', { className: 'close-position-menu' });
+  closeMenuPopover.appendChild(marketMenuBtn);
+
+  const modalXBtn = makeEl('button', {
+    attrs: { 'aria-label': 'Close' },
+    textContent: '×',
+    onClick: () => { actionLog.push('modal.dismiss_x_WRONG'); }
+  });
+  const modalConfirmBtn = makeEl('button', {
+    textContent: 'Market Close',
+    onClick: () => {
+      actionLog.push('modal.confirm_market_close');
+      modalMounted = false;
+      rowStillPresent = false;
+    }
+  });
+  const closePosModal = makeEl('div', {
+    attrs: { 'data-testid': 'close-position-modal', role: 'dialog' },
+    rect: { top: 200, bottom: 500, left: 400, right: 800, width: 400, height: 300 }
+  });
+  closePosModal.appendChild(modalXBtn);
+  closePosModal.appendChild(modalConfirmBtn);
+
+  const toasts = [];
+  const closeCtx = {
+    PointerEvent: function (t, init) { this.type = t; Object.assign(this, init || {}); },
+    MouseEvent: function (t, init) { this.type = t; Object.assign(this, init || {}); },
+    setTimeout: () => 1,
+    setInterval,
+    clearInterval,
+    Date,
+    window: { scrollY: 0 },
+    getChartVisualsHostDisplayName: () => 'Hypernova',
+    ensureHypernovaPositionsTabActive: async () => true,
+    findHypernovaPositionRowBySymbol: () => (rowStillPresent ? { closeTrigger: radixTrigger, isMobileCard: false } : null),
+    findThirdPartyCompanionCloseButton: () => null,
+    dispatchHypernovaClick: (el) => { if (el && typeof el.click === 'function') el.click(); return true; },
+    waitForHypernovaCondition: async (fn, timeoutMs = 400) => {
+      const immediate = fn();
+      if (immediate) return immediate;
+      const start = Date.now();
+      while (Date.now() - start < Math.min(timeoutMs, 120)) {
+        await new Promise(r => setTimeout(r, 15));
+        const res = fn();
+        if (res) return res;
+      }
+      return null;
+    },
+    collapseAutoExpandedMobilePositionCard: async () => {},
+    syncHypernovaPositionsToMainWorld: () => {},
+    showToast: (msg) => toasts.push(msg),
+    document: {
+      querySelectorAll: (sel) => {
+        if (sel.includes('.close-position-menu')) return menuMounted ? [closeMenuPopover] : [];
+        if (sel.includes('[data-testid="close-position-modal"]')) return modalMounted ? [closePosModal] : [];
+        return [];
+      }
+    }
+  };
+
+  vm.runInNewContext(
+    `${closeBlock}
+     this.executeHypernovaClosePositionAction = executeHypernovaClosePositionAction;`,
+    closeCtx
+  );
+
+  // Run with closedViaNative=true while native callback did nothing (row still present, no modal) -> MUST fall through and close!
+  const closedOk = await closeCtx.executeHypernovaClosePositionAction({ symbol: 'STRK', side: 'long', closedViaNative: true, directDomClose: false });
+  assert.strictEqual(closedOk, true);
+  assert.deepStrictEqual(
+    actionLog,
+    ['trigger.pointerdown', 'menu.market_close', 'modal.confirm_market_close'],
+    'Must fall through silent native no-op, open Radix menu via pointerdown (no double-toggle .click()), click Market Close, and confirm close-position-modal without clicking modal X'
+  );
+  assert.strictEqual(rowStillPresent, false);
+
+  // 9b. When native callback DOES open [data-testid="close-position-modal"] directly -> confirm immediately and NEVER touch Positions table trigger!
+  actionLog.length = 0;
+  rowStillPresent = true;
+  modalMounted = true;
+  const confirmedDirect = await closeCtx.executeHypernovaClosePositionAction({ symbol: 'STRK', side: 'long', closedViaNative: true, directDomClose: false });
+  assert.strictEqual(confirmedDirect, true);
+  assert.deepStrictEqual(
+    actionLog,
+    ['modal.confirm_market_close'],
+    'When native onCancel opens close-position-modal, must auto-confirm immediately without double-clicking Positions table'
+  );
+
+  console.log('✓ Hypernova position X close flow (silent native fallthrough, Radix trigger, .close-position-menu & close-position-modal auto-confirm) verified');
+  console.log('All Order Entry Slide-Out, Custom Color/Opacity, Progress Bar & Chart Range Bar Tests PASSED!');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
