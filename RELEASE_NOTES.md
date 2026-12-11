@@ -1,3 +1,10 @@
+Trading Cortex v1.1.214 — Auto-Trail Direct Bars-Back & Hold Previous Bar High/Low on 15m Sweep
+
+- **Direct Bars-Back Control for Auto-Trail (`v1.1.214`)**:
+  - Added a direct **Bars Back (`1–50`)** field right at the top of **Settings → Auto-Trail → By Timeframe Bar Highs & Lows**, staying synced with the per-timeframe grid below.
+- **Keep Stop Loss at Previous Bar High / Low Even If Prior 15m Bar Was Taken Out (`v1.1.214`)**:
+  - New **Keep SL at Previous Bar High / Low on 15m Sweep** toggle keeps your stop loss anchored at the previous bar's high (Short) or low (Long) across your configured bars-back lookback whenever a previous `15m` bar is taken out, instead of tightening prematurely into the swept bar's close/body.
+
 Trading Cortex v1.1.213 — Clean Breach & Pass Bar Reset on Account Switch
 
 - **No More Lingering Breach / Pass Bars When Switching Accounts (`v1.1.213`)**:

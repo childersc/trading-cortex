@@ -743,4 +743,79 @@ function createMainEngineHarness(initialSettings, initialAccount = { firmId: 'hy
   console.log('✓ Standalone AT pill next to external position pill (Vest Markets + drag/reset + bottom bar scraping) verified');
 }
 
+// 6. Direct Bars-Back Input & Hold Previous Bar High/Low on Prior 15m Sweep
+{
+  const isoCfgBlock = extractBlock(isolatedSrc, 'const AUTO_TRAIL_TF_KEYS =', 'function normalizeAutoTrailRecords(');
+  const cfgCtx = {};
+  vm.runInNewContext(`${isoCfgBlock}\nthis.normalizeAutoTrailConfig = normalizeAutoTrailConfig;`, cfgCtx);
+  const defCfg = cfgCtx.normalizeAutoTrailConfig({});
+  assert.strictEqual(defCfg.barHoldOnPrior15mSweep, false, 'barHoldOnPrior15mSweep must default to false');
+  const enabledCfg = cfgCtx.normalizeAutoTrailConfig({ mode: 'bar_hl', barTimeframe: '15m', barLookback: 3, barHoldOnPrior15mSweep: true });
+  assert.strictEqual(enabledCfg.barHoldOnPrior15mSweep, true);
+  assert.strictEqual(enabledCfg.barLookback, 3);
+  assert.strictEqual(enabledCfg.barLookbackByTf['15m'], 3);
+
+  const mainEngineBlock = extractBlock(mainSrc, 'const AUTO_TRAIL_TF_SPECS =', 'function makeAutoTrailPositionKey(');
+  const engCtx = {
+    currentSettings: {},
+    latestAutoTrailChartBars: [],
+    activeTradingAccount: { firmId: 'hypernova', accountId: 'a1', accountLabel: 'A1' },
+    normalizeHypernovaMainSymbol: (s) => String(s || '').toUpperCase()
+  };
+  vm.runInNewContext(`${mainEngineBlock}\nthis.evaluateAutoTrailTarget = evaluateAutoTrailTarget;`, engCtx);
+
+  // SHORT: previous 15m bar (high=101.00) was taken out by latest closed 15m bar (high=101.40, close=100.20)
+  // Even with barAnchor='close', barHoldOnPrior15mSweep=true must hold SL at previous bar High (101.40) instead of tightening to close (100.20)!
+  const short15mBars = [
+    { timeSec: 1000, open: 100.5, high: 101.0, low: 99.8, close: 100.1 },
+    { timeSec: 1900, open: 100.1, high: 101.4, low: 99.7, close: 100.2 }, // took out prior 15m high 101.0!
+    { timeSec: 2800, open: 100.2, high: 100.3, low: 99.5, close: 99.6 }   // live forming bar
+  ];
+  const shortHoldRes = engCtx.evaluateAutoTrailTarget({
+    cfg: { mode: 'bar_hl', barTimeframe: '15m', barAnchor: 'close', barLookback: 2, barLookbackByTf: { '15m': 2 }, barUseClosedOnly: true, barHoldOnPrior15mSweep: true, barBufferTicks: 0, activationMode: 'immediate', onlyTighten: true, stepMinTicks: 1 },
+    pos: { symbol: 'NVDA', side: 'short', entryPrice: 100.0, slPrice: 103.0 },
+    state: { peakPrice: 99.6, activated: true },
+    livePrice: 99.6,
+    tickSize: 0.01,
+    tfBars: short15mBars,
+    tf15mBars: short15mBars
+  });
+  assert.strictEqual(shortHoldRes.targetSl, 101.4, 'SHORT with barHoldOnPrior15mSweep=true must hold SL at previous bar High (101.40) when prior 15m bar was taken out');
+  assert.ok(shortHoldRes.reason.includes('Hold High (15m swept)'), `Expected Hold High reason, got: ${shortHoldRes.reason}`);
+
+  // When barHoldOnPrior15mSweep=false, same bars with barAnchor='close' use close (100.20)
+  const shortNormalRes = engCtx.evaluateAutoTrailTarget({
+    cfg: { mode: 'bar_hl', barTimeframe: '15m', barAnchor: 'close', barLookback: 2, barLookbackByTf: { '15m': 2 }, barUseClosedOnly: true, barHoldOnPrior15mSweep: false, barBufferTicks: 0, activationMode: 'immediate', onlyTighten: true, stepMinTicks: 1 },
+    pos: { symbol: 'NVDA', side: 'short', entryPrice: 100.0, slPrice: 103.0 },
+    state: { peakPrice: 99.6, activated: true },
+    livePrice: 99.6,
+    tickSize: 0.01,
+    tfBars: short15mBars,
+    tf15mBars: short15mBars
+  });
+  assert.strictEqual(shortNormalRes.targetSl, 100.2, 'When barHoldOnPrior15mSweep=false, barAnchor=close must use close (100.20)');
+
+  // LONG: previous 15m bar (low=99.00) was taken out by latest closed 15m bar (low=98.60, close=99.80) -> holds SL at Low (98.60)
+  const long15mBars = [
+    { timeSec: 1000, open: 99.5, high: 100.2, low: 99.0, close: 99.9 },
+    { timeSec: 1900, open: 99.9, high: 100.3, low: 98.6, close: 99.8 }, // took out prior 15m low 99.0!
+    { timeSec: 2800, open: 99.8, high: 100.5, low: 99.7, close: 100.4 }  // live forming bar
+  ];
+  const longHoldRes = engCtx.evaluateAutoTrailTarget({
+    cfg: { mode: 'bar_hl', barTimeframe: '15m', barAnchor: 'close', barLookback: 2, barLookbackByTf: { '15m': 2 }, barUseClosedOnly: true, barHoldOnPrior15mSweep: true, barBufferTicks: 0, activationMode: 'immediate', onlyTighten: true, stepMinTicks: 1 },
+    pos: { symbol: 'NVDA', side: 'long', entryPrice: 100.0, slPrice: 97.0 },
+    state: { peakPrice: 100.4, activated: true },
+    livePrice: 100.4,
+    tickSize: 0.01,
+    tfBars: long15mBars,
+    tf15mBars: long15mBars
+  });
+  assert.strictEqual(longHoldRes.targetSl, 98.6, 'LONG with barHoldOnPrior15mSweep=true must hold SL at previous bar Low (98.60) when prior 15m bar was taken out');
+  assert.ok(longHoldRes.reason.includes('Hold Low (15m swept)'), `Expected Hold Low reason, got: ${longHoldRes.reason}`);
+
+  assert.strictEqual(isolatedSrc.includes('id="vest-at-bar-lookback"'), true, 'Settings UI must include direct #vest-at-bar-lookback input');
+  assert.strictEqual(isolatedSrc.includes('id="vest-at-bar-hold-15m-sweep"'), true, 'Settings UI must include #vest-at-bar-hold-15m-sweep toggle');
+  console.log('✓ Direct Bars-Back input & Hold Previous Bar High/Low on 15m Sweep verified');
+}
+
 console.log('ALL CORTEX AUTO-TRAIL STOP LOSS ENGINE TESTS PASSED!');

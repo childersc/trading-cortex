@@ -804,6 +804,7 @@
     barLookback: 1,
     barLookbackByTf: { ...DEFAULT_AUTO_TRAIL_BAR_LOOKBACK_BY_TF },
     barUseClosedOnly: true,
+    barHoldOnPrior15mSweep: false,
     barBufferTicks: 0,
     activationMode: 'immediate', // 'immediate' | 'in_profit_price' | 'in_profit_dollars' | 'in_profit_ticks' | 'in_profit_points' | 'in_profit_percent'
     activationValue: 0,
@@ -859,6 +860,7 @@
       barLookback: activeBarLookback,
       barLookbackByTf,
       barUseClosedOnly: src.barUseClosedOnly !== false,
+      barHoldOnPrior15mSweep: Boolean(src.barHoldOnPrior15mSweep),
       barBufferTicks: Math.round(clampPos(src.barBufferTicks, 0, 500, DEFAULT_AUTO_TRAIL.barBufferTicks)),
       activationMode: validAct.includes(src.activationMode) ? src.activationMode : DEFAULT_AUTO_TRAIL.activationMode,
       activationValue: clampPos(src.activationValue, 0, 1000000, DEFAULT_AUTO_TRAIL.activationValue),
@@ -947,6 +949,9 @@
         rule = `Stops ${buf} the body edge of the ${nBars} (Long: lower edge · Short: upper edge)`;
       } else {
         rule = `LONG: ${buf} lowest low of ${nBars} · SHORT: ${buf} highest high of ${nBars}`;
+      }
+      if (cfg.barHoldOnPrior15mSweep) {
+        rule += ' · holds prev bar high/low if prior 15m bar is taken out';
       }
     }
     let act = 'Starts immediately when AT clicked / armed';
@@ -21912,14 +21917,20 @@
 
                 <div class="vest-ed-grid-2" style="margin-bottom:10px;">
                   <div class="vest-ed-field">
+                    <label class="vest-ed-label">Bars Back (${at.barTimeframe === 'chart' ? 'Chart TF' : at.barTimeframe})</label>
+                    <input type="number" class="vest-ed-input" id="vest-at-bar-lookback" min="1" max="50" step="1" value="${(at.barLookbackByTf && at.barLookbackByTf[at.barTimeframe]) || at.barLookback || 1}" />
+                    <div style="font-size:10px; color:#94a3b8; margin-top:3px;">How many bars back (1–50) to anchor the trailing stop loss.</div>
+                  </div>
+                  <div class="vest-ed-field">
                     <label class="vest-ed-label">Ticks Behind Candle (0 = exact)</label>
                     <input type="number" class="vest-ed-input" id="vest-at-bar-buffer-ticks" min="0" max="500" step="1" value="${at.barBufferTicks}" />
                     <div style="font-size:10px; color:#94a3b8; margin-top:3px;">0 = right at ${at.barAnchor === 'close' ? 'candle close' : (at.barAnchor === 'body' ? 'candle body edge' : 'candle low / high')}; 1+ = ticks behind it.</div>
                   </div>
-                  <div class="vest-ed-field">
-                    <label class="vest-ed-label">Tick Size Override (0 = Auto)</label>
-                    <input type="number" class="vest-ed-input" id="vest-at-custom-tick-size" min="0" max="10000" step="any" value="${at.customTickSize}" />
-                  </div>
+                </div>
+
+                <div class="vest-ed-field" style="margin-bottom:10px;">
+                  <label class="vest-ed-label">Tick Size Override (0 = Auto)</label>
+                  <input type="number" class="vest-ed-input" id="vest-at-custom-tick-size" min="0" max="10000" step="any" value="${at.customTickSize}" />
                 </div>
 
                 <!-- Per-Timeframe Bars Back Configuration Grid -->
@@ -21939,13 +21950,24 @@
                   </div>
                 </div>
 
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
                   <div>
                     <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Use Completed (Closed) Bars Only</div>
                     <div style="font-size:10.5px; color:#94a3b8;">Recommended — waits for each candle to close before ratcheting SL behind it.</div>
                   </div>
                   <label class="vest-tvs-switch">
                     <input type="checkbox" id="vest-at-bar-closed-only" ${at.barUseClosedOnly ? 'checked' : ''} />
+                    <span class="vest-tvs-switch-slider"></span>
+                  </label>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07);">
+                  <div>
+                    <div style="font-size:12px; font-weight:600; color:#e2e8f0;">Keep SL at Previous Bar High / Low on 15m Sweep</div>
+                    <div style="font-size:10.5px; color:#94a3b8;">Keeps the stop loss anchored at the previous bar&rsquo;s high (Short) or low (Long) even if a previous 15m bar was taken out.</div>
+                  </div>
+                  <label class="vest-tvs-switch">
+                    <input type="checkbox" id="vest-at-bar-hold-15m-sweep" ${at.barHoldOnPrior15mSweep ? 'checked' : ''} />
                     <span class="vest-tvs-switch-slider"></span>
                   </label>
                 </div>
@@ -26011,7 +26033,15 @@
           at.barLookbackByTf = nextByTf;
           at.barLookback = nextByTf[at.barTimeframe] || at.barLookback;
         }
+        if (q('#vest-at-bar-lookback')) {
+          const directLb = Number(q('#vest-at-bar-lookback').value);
+          if (Number.isFinite(directLb) && directLb >= 1) {
+            at.barLookback = directLb;
+            at.barLookbackByTf = { ...(at.barLookbackByTf || {}), [at.barTimeframe]: directLb };
+          }
+        }
         if (q('#vest-at-bar-closed-only')) at.barUseClosedOnly = Boolean(q('#vest-at-bar-closed-only').checked);
+        if (q('#vest-at-bar-hold-15m-sweep')) at.barHoldOnPrior15mSweep = Boolean(q('#vest-at-bar-hold-15m-sweep').checked);
         if (q('#vest-at-bar-buffer-ticks')) {
           const rawBuf = q('#vest-at-bar-buffer-ticks').value;
           at.barBufferTicks = rawBuf === '' ? 0 : Number(rawBuf);
@@ -27922,6 +27952,23 @@
             cdVal.textContent = `${cdRange.value}s`;
           });
         }
+
+        const directLbInput = overlay.querySelector('#vest-at-bar-lookback');
+        if (directLbInput) {
+          directLbInput.addEventListener('input', () => {
+            const activeTf = overlay.querySelector('#vest-at-bar-tf')?.value || (draftSettings.autoTrail && draftSettings.autoTrail.barTimeframe) || '5m';
+            const tfCell = overlay.querySelector(`#vest-at-bar-lb-${activeTf}`);
+            if (tfCell) tfCell.value = directLbInput.value;
+          });
+        }
+        overlay.querySelectorAll('input[data-at-tf]').forEach(inp => {
+          inp.addEventListener('input', () => {
+            const activeTf = overlay.querySelector('#vest-at-bar-tf')?.value || (draftSettings.autoTrail && draftSettings.autoTrail.barTimeframe) || '5m';
+            if (inp.getAttribute('data-at-tf') === activeTf && directLbInput) {
+              directLbInput.value = inp.value;
+            }
+          });
+        });
 
         overlay.querySelectorAll('[id^="vest-at-"]').forEach(el => {
           if (['vest-at-enabled', 'vest-at-show-at-btn', 'vest-at-mode', 'vest-at-bar-tf', 'vest-at-bar-anchor', 'vest-at-price-offset-type', 'vest-at-act-mode', 'vest-at-reset-btn', 'vest-at-clear-records-btn'].includes(el.id)) return;

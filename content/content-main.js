@@ -18293,6 +18293,7 @@
       barLookback: barLookbackByTf[barTimeframe] || 1,
       barLookbackByTf,
       barUseClosedOnly: raw.barUseClosedOnly !== false,
+      barHoldOnPrior15mSweep: Boolean(raw.barHoldOnPrior15mSweep),
       barBufferTicks: Math.round(clampPos(raw.barBufferTicks, 0, 500, 0)),
       activationMode: validAct.includes(raw.activationMode) ? raw.activationMode : 'immediate',
       activationValue: clampPos(raw.activationValue, 0, 1000000, 0),
@@ -18524,7 +18525,7 @@
     return resampled;
   }
 
-  function evaluateAutoTrailTarget({ cfg, pos, state, livePrice, tickSize, tfBars, forceInitialSubmit = false }) {
+  function evaluateAutoTrailTarget({ cfg, pos, state, livePrice, tickSize, tfBars, tf15mBars = null, forceInitialSubmit = false }) {
     const safeTick = (Number.isFinite(Number(tickSize)) && Number(tickSize) > 0) ? Number(tickSize) : 0.01;
     const isShort = Boolean(pos && pos.side === 'short');
     const dir = isShort ? -1 : 1;
@@ -18629,14 +18630,35 @@
         const anchor = (cfg.barAnchor === 'wick' || cfg.barAnchor === 'body' || cfg.barAnchor === 'close')
           ? cfg.barAnchor
           : 'close';
+        let prior15mSwept = false;
+        if (cfg.barHoldOnPrior15mSweep) {
+          const bars15m = (Array.isArray(tf15mBars) && tf15mBars.length >= 2)
+            ? tf15mBars
+            : (cfg.barTimeframe === '15m' ? tfBars : null);
+          if (Array.isArray(bars15m) && bars15m.length >= 2) {
+            const live15 = bars15m[bars15m.length - 1];
+            const prevClosed15 = bars15m[bars15m.length - 2];
+            const prevPrev15 = bars15m.length >= 3 ? bars15m[bars15m.length - 3] : null;
+            if (isShort) {
+              const liveSwept = live15 && prevClosed15 && Number.isFinite(Number(live15.high)) && Number.isFinite(Number(prevClosed15.high)) && Number(live15.high) > Number(prevClosed15.high);
+              const prevSwept = prevClosed15 && prevPrev15 && Number.isFinite(Number(prevClosed15.high)) && Number.isFinite(Number(prevPrev15.high)) && Number(prevClosed15.high) > Number(prevPrev15.high);
+              prior15mSwept = Boolean(liveSwept || prevSwept);
+            } else {
+              const liveSwept = live15 && prevClosed15 && Number.isFinite(Number(live15.low)) && Number.isFinite(Number(prevClosed15.low)) && Number(live15.low) < Number(prevClosed15.low);
+              const prevSwept = prevClosed15 && prevPrev15 && Number.isFinite(Number(prevClosed15.low)) && Number.isFinite(Number(prevPrev15.low)) && Number(prevClosed15.low) < Number(prevPrev15.low);
+              prior15mSwept = Boolean(liveSwept || prevSwept);
+            }
+          }
+        }
+        const effectiveAnchor = prior15mSwept ? 'wick' : anchor;
         let extreme = isShort ? -Infinity : Infinity;
         for (let i = 0; i < windowBars.length; i++) {
           const b = windowBars[i];
           if (!b) continue;
           let candidate = NaN;
-          if (anchor === 'close') {
+          if (effectiveAnchor === 'close') {
             candidate = Number(b.close);
-          } else if (anchor === 'body') {
+          } else if (effectiveAnchor === 'body') {
             const o = Number(b.open);
             const c = Number(b.close);
             if (Number.isFinite(o) && Number.isFinite(c)) {
@@ -18656,7 +18678,9 @@
           const buf = bufTicks * safeTick;
           rawSl = isShort ? (extreme + buf) : (extreme - buf);
           const tfTag = cfg.barTimeframe === 'chart' ? 'Bar' : cfg.barTimeframe;
-          const anchorTag = anchor === 'close' ? 'Close' : (anchor === 'body' ? 'Body' : (isShort ? 'High' : 'Low'));
+          const anchorTag = prior15mSwept
+            ? `Hold ${isShort ? 'High' : 'Low'} (15m swept)`
+            : (anchor === 'close' ? 'Close' : (anchor === 'body' ? 'Body' : (isShort ? 'High' : 'Low')));
           reason = `${tfTag}(${lookback}b) ${anchorTag}${bufTicks > 0 ? ` ${isShort ? '+' : '-'}${bufTicks}t` : ''}`;
         } else {
           calcSkip = 'invalid_bars';
@@ -18892,6 +18916,11 @@
     const tfBars = cfg.mode === 'bar_hl'
       ? resolveAutoTrailTimeframeBars(cfg.barTimeframe, bars, barIntervalSec, symbolKey, mainSeries)
       : null;
+    const tf15mBars = (cfg.mode === 'bar_hl' && cfg.barHoldOnPrior15mSweep)
+      ? (cfg.barTimeframe === '15m'
+          ? tfBars
+          : resolveAutoTrailTimeframeBars('15m', bars, barIntervalSec, symbolKey, mainSeries))
+      : null;
 
     const evalRes = evaluateAutoTrailTarget({
       cfg,
@@ -18900,6 +18929,7 @@
       livePrice,
       tickSize,
       tfBars,
+      tf15mBars,
       forceInitialSubmit
     });
 

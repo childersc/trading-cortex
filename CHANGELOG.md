@@ -1,6 +1,19 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.213`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.214`) are documented in this file.
+
+---
+
+## [v1.1.214] — 2026-12-11
+
+### 📈 Auto-Trail Stop: Direct Bars-Back Input & Hold Previous Bar High/Low on 15m Sweep
+- **Direct Bars-Back Setting (`content/content-isolated.js`)**:
+  - Added a prominent **Bars Back** (`1–50`) input (`#vest-at-bar-lookback`) right at the top of **Settings → Auto-Trail → 1. Trailing Method (`By Timeframe Bar Highs & Lows`)**, synced bidirectionally with the active timeframe in the per-timeframe lookback grid (`barLookbackByTf`).
+- **Keep SL at Previous Bar High / Low on 15m Sweep (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Added **Keep SL at Previous Bar High / Low on 15m Sweep** (`barHoldOnPrior15mSweep`, toggle `#vest-at-bar-hold-15m-sweep`, default OFF).
+  - When enabled, monitors the live and prior closed `15m` candles: if a previous `15m` bar's high (Short) or low (Long) was taken out, Auto-Trail keeps the stop loss anchored at the previous bar's **High** (Short) or **Low** (Long) across your configured bars-back window (`Hold High (15m swept)` / `Hold Low (15m swept)`) instead of prematurely tightening into a candle close or body.
+- **Automated Regression Tests (`tests/auto-trail-stop.test.js`)**:
+  - Added tests verifying `barHoldOnPrior15mSweep` normalization, SHORT & LONG 15m sweep hold behavior vs normal close trailing, bars-back lookback sync, and Settings UI controls.
 
 ---
 
