@@ -5528,6 +5528,9 @@
         if (typeof syncTradingViewBottomBarMainWorld === 'function') {
           syncTradingViewBottomBarMainWorld();
         }
+        if (typeof syncHideMarksOnBarsMainWorld === 'function') {
+          syncHideMarksOnBarsMainWorld();
+        }
         if (typeof syncHypernovaChartClickLimitBlock === 'function') {
           syncHypernovaChartClickLimitBlock();
         }
@@ -10142,6 +10145,164 @@
         }
       } catch (e) {}
     }
+  }
+
+  // === PER-PERP HIDE MARKS ON BARS (BUY/SELL & EVENT MARKERS) ===
+  let hideMarksOnBarsActive = false;
+
+  function getActivePerpFirmConfigMainWorld() {
+    const firms = Array.isArray(currentSettings && currentSettings.perpFirms) ? currentSettings.perpFirms : [];
+    if (firms.length === 0) return null;
+    const firmId = typeof getWorkspacePanelsMainWorldFirmId === 'function'
+      ? getWorkspacePanelsMainWorldFirmId()
+      : '';
+    if (firmId) {
+      const byId = firms.find(f => f && f.id === firmId);
+      if (byId) return byId;
+    }
+    let host = '';
+    try { host = String(window.location && window.location.hostname || '').toLowerCase(); } catch (e) {}
+    if (!host) return null;
+    for (const firm of firms) {
+      if (!firm) continue;
+      if (Array.isArray(firm.matchPatterns)) {
+        for (const pat of firm.matchPatterns) {
+          const clean = String(pat || '').replace(/^(?:https?|\*):\/\//i, '').replace(/^\*\./, '').replace(/\/.*$/, '').toLowerCase();
+          if (clean && (host === clean || host.endsWith('.' + clean))) return firm;
+        }
+      }
+      if (firm.url) {
+        try {
+          const uHost = new URL(firm.url).hostname.toLowerCase();
+          if (uHost && (host === uHost || host.endsWith('.' + uHost))) return firm;
+        } catch (e) {}
+      }
+    }
+    return null;
+  }
+
+  function isHideMarksOnBarsEnabledMainWorld() {
+    const firm = getActivePerpFirmConfigMainWorld();
+    return Boolean(firm && firm.enabled !== false && firm.hideMarksOnBars === true);
+  }
+
+  function isTradingViewMarksSource(src) {
+    if (!src || typeof src !== 'object') return false;
+    const ctorName = (src.constructor && src.constructor.name) ? String(src.constructor.name) : '';
+    const toolName = typeof src.toolname === 'string'
+      ? src.toolname
+      : (typeof src._toolname === 'string' ? src._toolname : '');
+    const idStr = typeof src.id === 'function' ? String(src.id() || '') : String(src._id || '');
+    const titleStr = typeof src.title === 'function'
+      ? (() => { try { return String(src.title() || ''); } catch (e) { return ''; } })()
+      : String(src._title || '');
+    const combined = `${ctorName} ${toolName} ${idStr} ${titleStr}`;
+
+    // Never touch order/position lines, drawings, or studies/indicators
+    if (/LineToolOrder|LineToolPosition|LineToolHorzLine|LineToolHorzRay|LineToolTrendLine|LineToolRectangle|Study|Indicator/i.test(combined)) {
+      return false;
+    }
+    return /LineToolExecution|ExecutionShape|BarMarks|MarksOnBars|TimescaleMarks|SeriesMarks|\bMarks\b/i.test(combined);
+  }
+
+  function hookTradingViewMarksPaneView(pv) {
+    if (!pv || typeof pv !== 'object') return false;
+    if (pv.__cortexHideMarksWrapped) return false;
+    if (typeof pv.renderer !== 'function') return false;
+    const origRenderer = pv.renderer;
+    pv.__cortexHideMarksWrapped = true;
+    pv.__cortexHideMarksOrigRenderer = origRenderer;
+    pv.renderer = function() {
+      if (hideMarksOnBarsActive) {
+        return EMPTY_NATIVE_LINE_RENDERER;
+      }
+      return origRenderer.apply(this, arguments);
+    };
+    return true;
+  }
+
+  function syncHideMarksOnBarsMainWorld() {
+    const shouldHide = isHideMarksOnBarsEnabledMainWorld();
+    const prevActive = hideMarksOnBarsActive;
+    hideMarksOnBarsActive = shouldHide;
+
+    // Layer 1: TradingView Chart API clearMarks / refreshMarks
+    try {
+      const chart = activeChart || (activeChartApi && typeof activeChartApi.activeChart === 'function' ? activeChartApi.activeChart() : null);
+      if (chart) {
+        if (shouldHide && typeof chart.clearMarks === 'function') {
+          chart.clearMarks();
+        } else if (!shouldHide && prevActive && typeof chart.refreshMarks === 'function') {
+          chart.refreshMarks();
+        }
+      }
+    } catch (e) {}
+
+    // Layer 2: Reversible PaneView suppression for execution/bar marks sources
+    let touchedModel = false;
+    try {
+      const model = getActiveModel ? getActiveModel() : null;
+      if (model && typeof collectModelChartSources === 'function') {
+        const sources = collectModelChartSources(model);
+        for (const src of sources) {
+          if (!isTradingViewMarksSource(src)) continue;
+          const paneViews = typeof src.paneViews === 'function'
+            ? (() => { try { return src.paneViews(); } catch (e) { return null; } })()
+            : (Array.isArray(src._paneViews) ? src._paneViews : null);
+          if (Array.isArray(paneViews)) {
+            for (const pv of paneViews) {
+              if (hookTradingViewMarksPaneView(pv)) {
+                touchedModel = true;
+              }
+            }
+          }
+        }
+        if (touchedModel || prevActive !== shouldHide) {
+          try { if (typeof model.updateAllViews === 'function') model.updateAllViews(); } catch (e) {}
+          try { if (typeof model.lightUpdate === 'function') model.lightUpdate(); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+
+    // Layer 3: DOM marks CSS class on accessible chart documents
+    try {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        const docs = [document];
+        try {
+          const frames = document.querySelectorAll('iframe');
+          frames.forEach(fr => {
+            try {
+              if (fr && fr.contentDocument && !docs.includes(fr.contentDocument)) {
+                docs.push(fr.contentDocument);
+              }
+            } catch (e) {}
+          });
+        } catch (e) {}
+        const marksCss = `
+          html.vest-cortex-hide-marks-on-bars [data-name="marks"],
+          html.vest-cortex-hide-marks-on-bars .tv-marks-container,
+          html.vest-cortex-hide-marks-on-bars .chart-marks {
+            display: none !important;
+            visibility: hidden !important;
+            opacity: 0 !important;
+            pointer-events: none !important;
+          }
+        `;
+        for (const d of docs) {
+          try {
+            if (!d || !d.documentElement) continue;
+            let styleEl = d.getElementById('vest-cortex-hide-marks-style');
+            if (!styleEl && d.head) {
+              styleEl = d.createElement('style');
+              styleEl.id = 'vest-cortex-hide-marks-style';
+              styleEl.textContent = marksCss;
+              d.head.appendChild(styleEl);
+            }
+            d.documentElement.classList.toggle('vest-cortex-hide-marks-on-bars', shouldHide);
+          } catch (e) {}
+        }
+      }
+    } catch (e) {}
   }
 
   // === HYPERNOVA DISABLE CHART-CLICK LIMIT ORDER SWITCH ===
@@ -29657,6 +29818,7 @@
     if (hooked) {
       syncExtendedRectangleTextHooks();
       if (typeof syncTradingViewBottomBarMainWorld === 'function') syncTradingViewBottomBarMainWorld();
+      if (typeof syncHideMarksOnBarsMainWorld === 'function') syncHideMarksOnBarsMainWorld();
     }
     if (hooked || pollCount > 100) {
       clearInterval(pollTimer);
@@ -29676,6 +29838,7 @@
     enhanceTimeframeControls();
     restoreGlobalDrawings();
     if (typeof syncTradingViewBottomBarMainWorld === 'function') syncTradingViewBottomBarMainWorld();
+    if (typeof syncHideMarksOnBarsMainWorld === 'function') syncHideMarksOnBarsMainWorld();
     if (!activeChart) {
       hookChart();
     } else {

@@ -2541,6 +2541,7 @@
       orderEntryBgColor: "#0b111e",
       orderEntryBgOpacity: 92,
       showTvBottomBar: true,
+      hideMarksOnBars: false,
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -2572,6 +2573,7 @@
       orderEntryBgOpacity: 92,
       showBottomTickerBar: true,
       showTvBottomBar: true,
+      hideMarksOnBars: false,
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -2601,6 +2603,7 @@
       orderEntryBgColor: "#0b111e",
       orderEntryBgOpacity: 92,
       showTvBottomBar: true,
+      hideMarksOnBars: false,
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -2633,6 +2636,7 @@
       showAccountProgressBar: true,
       showBottomTickerBar: true,
       showTvBottomBar: true,
+      hideMarksOnBars: false,
       disableChartClickLimitSwitch: false,
       autoCloseMarketMenuOnLoad: false,
       showTopBarAccountPnl: true,
@@ -2692,6 +2696,7 @@
         rememberOrderAmount: existing.rememberOrderAmount !== false,
         restoreSelectedAccount: typeof existing.restoreSelectedAccount === 'boolean' ? existing.restoreSelectedAccount : Boolean(def.restoreSelectedAccount),
         managePositionsPanel: existing.managePositionsPanel !== false,
+        hideMarksOnBars: typeof existing.hideMarksOnBars === 'boolean' ? existing.hideMarksOnBars : Boolean(def.hideMarksOnBars),
         defaultLeverage: String(existing.defaultLeverage || def.defaultLeverage || '10x'),
         notes: String(existing.notes || def.notes || ''),
         ...(supportsVisuals ? { chartVisuals: normalizedVisuals } : {}),
@@ -2744,6 +2749,7 @@
         rememberOrderAmount: item.rememberOrderAmount !== false,
         restoreSelectedAccount: typeof item.restoreSelectedAccount === 'boolean' ? item.restoreSelectedAccount : false,
         managePositionsPanel: item.managePositionsPanel !== false,
+        hideMarksOnBars: typeof item.hideMarksOnBars === 'boolean' ? item.hideMarksOnBars : false,
         defaultLeverage: String(item.defaultLeverage || '10x'),
         notes: String(item.notes || '')
       });
@@ -20707,6 +20713,13 @@
                     firm.showTvBottomBar !== false,
                     'Show or hide TradingView\'s bottom date-range and scale bar'
                   )}
+                  ${pfToggleRow(
+                    `<input type="checkbox" id="vest-pf-hn-hide-marks-on-bars" ${firm.hideMarksOnBars ? 'checked' : ''} />`,
+                    'Hide Marks on Bars (Buy/Sell &amp; Event Markers)',
+                    'Hides TradingView\'s circular execution / event marks on candles (e.g. B / S fill bubbles) on this exchange. Turn OFF to restore them immediately.',
+                    Boolean(firm.hideMarksOnBars),
+                    'Hide or show TradingView marks on bars for this perp exchange'
+                  )}
                   ${firm.id === 'hypernova' ? pfToggleRow(
                     `<input type="checkbox" id="vest-pf-hn-disable-chart-click-limit" ${firm.disableChartClickLimitSwitch ? 'checked' : ''} />`,
                     'Disable Chart-Click Limit Order Switch',
@@ -25213,6 +25226,8 @@
       if (hnShowBottomTickerEl) firm.showBottomTickerBar = Boolean(hnShowBottomTickerEl.checked);
       const hnShowTvBottomBarEl = overlay.querySelector('#vest-pf-hn-show-tv-bottom-bar');
       if (hnShowTvBottomBarEl) firm.showTvBottomBar = Boolean(hnShowTvBottomBarEl.checked);
+      const hnHideMarksOnBarsEl = overlay.querySelector('#vest-pf-hn-hide-marks-on-bars');
+      if (hnHideMarksOnBarsEl) firm.hideMarksOnBars = Boolean(hnHideMarksOnBarsEl.checked);
       const hnDisableChartClickLimitEl = overlay.querySelector('#vest-pf-hn-disable-chart-click-limit');
       if (hnDisableChartClickLimitEl) firm.disableChartClickLimitSwitch = Boolean(hnDisableChartClickLimitEl.checked);
       const hnAutoCloseMarketMenuEl = overlay.querySelector('#vest-pf-hn-auto-close-market-menu');
@@ -27823,6 +27838,7 @@
             'vest-pf-hn-show-progress-bar',
             'vest-pf-hn-show-bottom-ticker',
             'vest-pf-hn-show-tv-bottom-bar',
+            'vest-pf-hn-hide-marks-on-bars',
             'vest-pf-hn-disable-chart-click-limit',
             'vest-pf-hn-auto-close-market-menu',
             'vest-pf-hn-topbar-account-pnl',
@@ -27866,7 +27882,11 @@
                   const lbl = detailCard.querySelector('#vest-pf-hn-oe-bg-opacity-val');
                   if (lbl) lbl.textContent = `${Math.max(15, Math.min(100, Math.round(Number(el.value) || 92)))}%`;
                 }
-                applyPerpFirmWorkspaceLive(el.id === 'vest-pf-hn-show-tv-bottom-bar' || el.id === 'vest-pf-hn-disable-chart-click-limit');
+                applyPerpFirmWorkspaceLive(
+                  el.id === 'vest-pf-hn-show-tv-bottom-bar' ||
+                  el.id === 'vest-pf-hn-hide-marks-on-bars' ||
+                  el.id === 'vest-pf-hn-disable-chart-click-limit'
+                );
                 if (el.id === 'vest-pf-hn-auto-close-market-menu' && el.checked && typeof ensureHypernovaMarketMenuAutoCloseOnLoad === 'function') {
                   ensureHypernovaMarketMenuAutoCloseOnLoad(getActivePerpFirm(), true);
                 }

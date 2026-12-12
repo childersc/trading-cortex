@@ -1,3 +1,9 @@
+Trading Cortex v1.1.215 — Per-Perp Option to Hide Marks on Bars
+
+- **Hide Marks on Bars Per Perp (`v1.1.215`)**:
+  - Added a per-perp **Hide Marks on Bars (Buy/Sell & Event Markers)** toggle under **Settings → Perp Firms → [Perp] → Workspace → Panels & Bars** across **Hypernova**, **Vest Markets**, **My Funded Perps**, **Kalshi Pro**, and custom perp firms.
+  - Turning it on/off takes effect live and is stored independently for each perp, hiding Buy/Sell execution & bar marks via TradingView's Chart API, reversible paneView suppression, and DOM CSS without touching order/position lines, drawings, or indicators.
+
 Trading Cortex v1.1.214 — Auto-Trail Direct Bars-Back & Hold Previous Bar High/Low on 15m Sweep
 
 - **Direct Bars-Back Control for Auto-Trail (`v1.1.214`)**:

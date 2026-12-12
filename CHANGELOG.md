@@ -1,6 +1,19 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.214`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.215`) are documented in this file.
+
+---
+
+## [v1.1.215] — 2026-12-12
+
+### 🎯 Per-Perp Option to Hide Marks on Bars (Buy/Sell & Event Markers)
+- **Per-Perp `hideMarksOnBars` Setting (`content/content-isolated.js`)**:
+  - Added **Hide Marks on Bars (Buy/Sell & Event Markers)** (`hideMarksOnBars`, default `false`) to every perp venue (**Hypernova**, **Vest Markets**, **My Funded Perps**, **Kalshi Pro**, plus any custom perp firms) under **Settings → Perp Firms → [Perp] → Workspace → Panels & Bars** (`#vest-pf-hn-hide-marks-on-bars`).
+  - Toggling it updates live without requiring a page refresh and is saved independently per perp.
+- **Reversible Multi-Layer TradingView Marks Hiding (`content/content-main.js`)**:
+  - Added `syncHideMarksOnBarsMainWorld()` combining TradingView Chart API (`clearMarks()` / `refreshMarks()`), reversible paneView renderer suppression for execution/bar mark sources (`LineToolExecution`, `ExecutionShape`, `BarMarks`, `MarksOnBars`, `TimescaleMarks`, `SeriesMarks` — strictly preserving order/position lines, drawings, and studies), and chart-document DOM CSS (`html.vest-cortex-hide-marks-on-bars`).
+- **Automated Regression Tests (`tests/hide-marks-on-bars.test.js`)**:
+  - Added tests verifying per-perp defaults/normalization, Settings UI wiring, per-perp isolation (built-in & custom firms), mark source filtering, and reversible hide/restore behavior.
 
 ---
 
