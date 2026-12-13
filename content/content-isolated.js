@@ -1792,44 +1792,49 @@
     const pageText = (document.body && document.body.innerText) || '';
     const lowerText = pageText.toLowerCase();
 
-    // 1. Check for Vest multi-account fail prices ("Est. Fail / Liq. Prices")
+    // 1. Check for Vest multi-account fail prices ("Est. Fail / Liq. Prices" or "Using N Accounts" / "Show Prices")
     const parsedMulti = parseMultiAccountFailPricesFromText(pageText);
     const hasShowPricesControl = /est\.?\s*fail\s*price[\s\S]{0,60}show\s*prices/i.test(pageText);
+    const hasUsingMultiAccounts = /using\s+[2-9]\d*\s+accounts/i.test(pageText);
+    const isMultiAccountMode = Boolean(parsedMulti.length > 0 || hasShowPricesControl || hasUsingMultiAccounts);
 
     if (parsedMulti.length > 0) {
       cachedMultiAccountFailPrices = parsedMulti;
-    } else if (!hasShowPricesControl) {
+    } else if (!isMultiAccountMode) {
       cachedMultiAccountFailPrices = [];
     }
 
     // 2. Single-account fail prices ("Est. Fail Price: Long $X / Short $Y")
     let searchFrom = 0;
     let bestPrices = null;
-    while (searchFrom < lowerText.length) {
-      const failIndex = lowerText.indexOf('fail price', searchFrom);
-      if (failIndex < 0) break;
-      searchFrom = failIndex + 'fail price'.length;
-      const nextFailIndex = lowerText.indexOf('fail price', searchFrom);
-      const block = pageText.slice(searchFrom, nextFailIndex < 0 ? searchFrom + 260 : Math.min(nextFailIndex, searchFrom + 260));
-      const parse = side => {
-        const match = block.match(new RegExp(`${side}\\s*\\$\\s*([\\d,]+(?:\\.\\d+)?)`, 'i'));
-        if (!match) return null;
-        const value = Number(match[1].replace(/,/g, ''));
-        return Number.isFinite(value) && value > 0 ? value : null;
-      };
-      const prices = { long: parse('Long'), short: parse('Short') };
-      if (prices.long !== null || prices.short !== null) {
-        bestPrices = prices;
-        if (prices.long !== null && prices.short !== null) break;
+    if (!isMultiAccountMode) {
+      while (searchFrom < lowerText.length) {
+        const failIndex = lowerText.indexOf('fail price', searchFrom);
+        if (failIndex < 0) break;
+        searchFrom = failIndex + 'fail price'.length;
+        const nextFailIndex = lowerText.indexOf('fail price', searchFrom);
+        const block = pageText.slice(searchFrom, nextFailIndex < 0 ? searchFrom + 260 : Math.min(nextFailIndex, searchFrom + 260));
+        const parse = side => {
+          const match = block.match(new RegExp(`${side}\\s*\\$\\s*([\\d,]+(?:\\.\\d+)?)`, 'i'));
+          if (!match) return null;
+          const value = Number(match[1].replace(/,/g, ''));
+          return Number.isFinite(value) && value > 0 ? value : null;
+        };
+        const prices = { long: parse('Long'), short: parse('Short') };
+        if (prices.long !== null || prices.short !== null) {
+          bestPrices = prices;
+          if (prices.long !== null && prices.short !== null) break;
+        }
       }
     }
 
-    const activeMulti = cachedMultiAccountFailPrices.length > 0 ? cachedMultiAccountFailPrices : [];
-    const nextPrices = activeMulti.length > 0
-      ? { long: null, short: null, accounts: activeMulti }
+    const activeMulti = isMultiAccountMode && cachedMultiAccountFailPrices.length > 0 ? cachedMultiAccountFailPrices : [];
+    const nextPrices = isMultiAccountMode
+      ? { long: null, short: null, multiAccount: true, accounts: activeMulti }
       : {
           long: bestPrices ? bestPrices.long : null,
           short: bestPrices ? bestPrices.short : null,
+          multiAccount: false,
           accounts: []
         };
     latestFailPrices = nextPrices;

@@ -1,6 +1,16 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.216`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.217`) are documented in this file.
+
+---
+
+## [v1.1.217] — 2026-12-13
+
+### 🎯 Vest Multi-Account Fail Lines: Remove Add Stop Loss & Suppress Main Account Warzone Cover
+- **No `Add Stop Loss` Button on Multi-Account Fail Lines (`content/content-main.js`)**:
+  - Set `failButtonSide: null` on multi-account fail flags so `Add Stop Loss` is only shown on single-account Vest fail lines.
+- **Suppress Main Account Fail Price & Combat Zone Cover in Multi-Account Mode (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Detects multi-account selection (`Using N Accounts`, `Show Prices`, or `Est. Fail / Liq. Prices`) and sets `multiAccount: true`, suppressing both the main account's single-account fail price and any native breach/fail combat zone cover while multi-account is active.
 
 ---
 

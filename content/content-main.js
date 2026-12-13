@@ -5186,6 +5186,7 @@
         liveFailPrices = {
           long: Number.isFinite(longPrice) && longPrice > 0 ? longPrice : null,
           short: Number.isFinite(shortPrice) && shortPrice > 0 ? shortPrice : null,
+          multiAccount: Boolean(next.multiAccount || normalizedAccounts.length > 0),
           accounts: normalizedAccounts
         };
         scheduleIctSessionsRender(false);
@@ -16610,7 +16611,8 @@
           showLabel: true,
           showPrice: true,
           align: 'right',
-          failButtonSide: side,
+          failButtonSide: null,
+          multiFailSide: side,
           isComputed: false,
           source: 'vest-fail-multi'
         });
@@ -16704,9 +16706,18 @@
     });
 
     // 2. Vest Markets Fail Price lines (upgraded in-place with clickable Add Stop Loss preserved!)
+    const isVestMultiAccountActive = Boolean(liveFailPrices && (liveFailPrices.multiAccount || (Array.isArray(liveFailPrices.accounts) && liveFailPrices.accounts.length > 0)));
+    if (isVestMultiAccountActive) {
+      // Suppress main account's single-account fail/breach warzone cover while multi-account is selected
+      for (let i = flags.length - 1; i >= 0; i--) {
+        if (flags[i] && flags[i].kind === 'breach') {
+          flags.splice(i, 1);
+        }
+      }
+    }
     if (failLinesEnabled && liveFailPrices) {
       const multiAccounts = Array.isArray(liveFailPrices.accounts) ? liveFailPrices.accounts : [];
-      if (multiAccounts.length > 0) {
+      if (isVestMultiAccountActive) {
         const multiFlags = buildVestMultiAccountFailFlags(multiAccounts, plausible, computeFillDir, priceToY);
         for (const mf of multiFlags) {
           flags.push(mf);

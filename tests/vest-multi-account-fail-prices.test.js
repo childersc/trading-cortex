@@ -80,19 +80,20 @@ console.log('=== Vest Multi-Account Fail Prices Tests ===');
   const priceToY = (px) => 50000 - px;
   const flags = sandbox.buildVestMultiAccountFailFlags(accounts, () => true, (_, d) => d, priceToY);
 
-  // Every multi-account flag must have showZone: false (animated line ONLY, no warzone cover!)
+  // Every multi-account flag must have showZone: false (no warzone cover) and failButtonSide: null (no Add Stop Loss)
   for (const f of flags) {
     assert.strictEqual(f.showZone, false, `Flag ${f.label} must have showZone: false`);
+    assert.strictEqual(f.failButtonSide, null, `Flag ${f.label} must NOT render Add Stop Loss button`);
   }
 
   // Long side: Account 130 and 128 share identical 48468.5 -> combined into 1 line!
-  const longFlags = flags.filter(f => f.failButtonSide === 'long');
+  const longFlags = flags.filter(f => f.multiFailSide === 'long');
   assert.strictEqual(longFlags.length, 2, 'Identical Long fail prices must combine into 1 line (2 total long lines)');
   assert.strictEqual(longFlags[0].label, 'Long Fail (Leader)');
   assert.strictEqual(longFlags[1].label, 'Long Fail (130, 128)');
 
   // Short side: 48638.7 (Red), 48644.0 (close -> Blue!), 48765.9 (far -> Red)
-  const shortFlags = flags.filter(f => f.failButtonSide === 'short');
+  const shortFlags = flags.filter(f => f.multiFailSide === 'short');
   assert.strictEqual(shortFlags.length, 3, '3 distinct Short fail prices');
   assert.strictEqual(shortFlags[0].label, 'Short Fail (130)');
   assert.strictEqual(shortFlags[0].kind, 'breach', 'First Short line should be Red (breach)');

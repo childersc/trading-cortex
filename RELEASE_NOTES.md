@@ -1,3 +1,10 @@
+Trading Cortex v1.1.217 — Vest Multi-Account Fail Lines Cleanup (Desktop & Mobile)
+
+- **No `Add Stop Loss` on Multi-Account Fail Lines (`v1.1.217`)**:
+  - Removed the `Add Stop Loss` button from multi-account fail price lines to keep them clean and compact.
+- **No Main Account Fail Price / Combat Zone Cover When Multi-Account Is Selected (`v1.1.217`)**:
+  - When multiple accounts are selected on Vest (`Using N Accounts` / `Show Prices`), the main account's fail price and combat zone cover are automatically suppressed on both Desktop and Mobile.
+
 Trading Cortex v1.1.216 — Vest Multi-Account Per-Account Fail Price Lines (Desktop & Mobile)
 
 - **Vest Multi-Account Fail Prices on Chart (`v1.1.216`)**:
