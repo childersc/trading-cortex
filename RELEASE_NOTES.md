@@ -1,3 +1,10 @@
+Trading Cortex v1.1.224 — Fee-Aware Order Entry, High-Fee Alerts & Net-After-Fees Entry / TP / SL
+
+- **Order Entry Fee Banner & High-Fee Alert (`v1.1.224`)**:
+  - Shows live **entry + round-trip fees** directly inside the Order Entry ticket (Desktop & Mobile) and flashes a **`⚠ HIGH FEE`** warning whenever round-trip fees exceed your configured dollar limit (configurable under **Settings → Floor Protection**).
+- **Net-After-Fees Entry, Take Profit & Stop Loss on Chart (`v1.1.224`)**:
+  - Chart **Entry**, **Take Profit**, **Stop Loss**, and **Order-Ticket TP/SL previews** now account for entry + exit fees automatically so you see your exact take-home profit or true max loss (e.g. a -$5.00 SL move with $1.00 round-trip fees displays **-$6.00 net**).
+
 Trading Cortex v1.1.223 — Fix Missing Long Fail Price
 
 - **Restored Long Fail Price Reliability (`v1.1.223`)**:

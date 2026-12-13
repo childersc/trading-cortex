@@ -5192,6 +5192,23 @@
         scheduleIctSessionsRender(false);
         break;
       }
+      case 'VEST_TV_ORDER_ENTRY_FEE_UPDATE': {
+        const next = payload || {};
+        liveOrderEntryFee = {
+          enabled: next.enabled !== false,
+          adjustChartPnl: next.adjustChartPnl !== false,
+          fallbackFeePct: Number.isFinite(Number(next.fallbackFeePct)) ? Number(next.fallbackFeePct) : 0.035,
+          maxFeeUsd: Number.isFinite(Number(next.maxFeeUsd)) ? Number(next.maxFeeUsd) : 1.0,
+          orderValueUsd: Number.isFinite(Number(next.orderValueUsd)) && Number(next.orderValueUsd) > 0 ? Number(next.orderValueUsd) : null,
+          entryFeeUsd: Number.isFinite(Number(next.entryFeeUsd)) && Number(next.entryFeeUsd) >= 0 ? Number(next.entryFeeUsd) : null,
+          roundTripFeeUsd: Number.isFinite(Number(next.roundTripFeeUsd)) && Number(next.roundTripFeeUsd) >= 0 ? Number(next.roundTripFeeUsd) : null,
+          feeRate: Number.isFinite(Number(next.feeRate)) && Number(next.feeRate) >= 0 ? Number(next.feeRate) : null,
+          isOverThreshold: Boolean(next.isOverThreshold),
+          ts: Date.now()
+        };
+        scheduleIctSessionsRender(false);
+        break;
+      }
       case 'VEST_TV_STOP_LOSS_UPDATE': {
         const next = payload || {};
         const side = ['long', 'short'].includes(next.side) ? next.side : null;
@@ -11034,6 +11051,63 @@
     return `rgba(${dr}, ${dg}, ${db}, ${alpha})`;
   }
 
+  let liveOrderEntryFee = {
+    enabled: true,
+    adjustChartPnl: true,
+    fallbackFeePct: 0.035,
+    maxFeeUsd: 1.0,
+    orderValueUsd: null,
+    entryFeeUsd: null,
+    roundTripFeeUsd: null,
+    feeRate: null,
+    isOverThreshold: false,
+    ts: 0
+  };
+
+  function getActiveFeeGuardConfigMainWorld() {
+    const raw = (currentSettings && currentSettings.feeGuard && typeof currentSettings.feeGuard === 'object')
+      ? currentSettings.feeGuard
+      : liveOrderEntryFee;
+    return {
+      enabled: raw.enabled !== false,
+      adjustChartPnl: raw.adjustChartPnl !== false,
+      fallbackFeePct: Number.isFinite(Number(raw.fallbackFeePct)) ? Math.max(0, Number(raw.fallbackFeePct)) : 0.035,
+      maxFeeUsd: Number.isFinite(Number(raw.maxFeeUsd)) ? Math.max(0, Number(raw.maxFeeUsd)) : 1.0
+    };
+  }
+
+  function computeFeeAdjustedPnl({ grossPnlUsd, entryPrice, targetPrice, sizeQty, orderValueUsd, feeConfig, liveFee } = {}) {
+    const cfg = feeConfig || getActiveFeeGuardConfigMainWorld();
+    const lf = liveFee || liveOrderEntryFee || {};
+    const gross = Number(grossPnlUsd);
+    if (!Number.isFinite(gross)) return null;
+    if (!cfg || !cfg.enabled || !cfg.adjustChartPnl) {
+      return { grossPnlUsd: gross, netPnlUsd: gross, roundTripFeeUsd: 0, feeRate: 0, adjusted: false };
+    }
+    const feeRate = (Number.isFinite(Number(lf.feeRate)) && Number(lf.feeRate) > 0)
+      ? Number(lf.feeRate)
+      : (cfg.fallbackFeePct / 100);
+    let roundTripFeeUsd = 0;
+    const qty = Number(sizeQty);
+    const entry = Number(entryPrice);
+    const target = Number.isFinite(Number(targetPrice)) && Number(targetPrice) > 0 ? Number(targetPrice) : entry;
+    if (Number.isFinite(qty) && qty > 0 && Number.isFinite(entry) && entry > 0 && feeRate > 0) {
+      roundTripFeeUsd = (entry * qty * feeRate) + (target * qty * feeRate);
+    } else if (Number.isFinite(Number(lf.roundTripFeeUsd)) && Number(lf.roundTripFeeUsd) > 0) {
+      roundTripFeeUsd = Number(lf.roundTripFeeUsd);
+    } else if (Number.isFinite(Number(orderValueUsd)) && Number(orderValueUsd) > 0 && feeRate > 0) {
+      roundTripFeeUsd = Number(orderValueUsd) * feeRate * 2;
+    }
+    roundTripFeeUsd = Math.max(0, Number(roundTripFeeUsd.toFixed(4)));
+    return {
+      grossPnlUsd: gross,
+      netPnlUsd: Number((gross - roundTripFeeUsd).toFixed(4)),
+      roundTripFeeUsd,
+      feeRate,
+      adjusted: roundTripFeeUsd > 0
+    };
+  }
+
   function renderOrderTicketTpSlPreviewLines(ctx, symbolKey, priceToY, cssWidth, cssHeight, occupiedPillRects = [], mainSeries = null) {
     if (!ctx || typeof priceToY !== 'function' || !hasActiveOrderTicketTpSlPreview(symbolKey)) return [];
     const cfg = getOrderTicketTpSlPreviewConfig();
@@ -11185,6 +11259,28 @@
         const lossAmt = `-$${Math.abs(item.estLossUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
         const lossTag = isUltraNarrowChart ? lossAmt : `Est. ${lossAmt}`;
         labelBase = labelBase ? `${labelBase} · ${lossTag}` : lossTag;
+      } else if (previewRefPrice && liveOrderEntryFee && Number.isFinite(liveOrderEntryFee.orderValueUsd) && liveOrderEntryFee.orderValueUsd > 0) {
+        const feeCfg = getActiveFeeGuardConfigMainWorld();
+        if (feeCfg.enabled && feeCfg.adjustChartPnl) {
+          const qty = liveOrderEntryFee.orderValueUsd / previewRefPrice;
+          const isShortPreview = snap.side === 'short';
+          const grossPnl = (item.price - previewRefPrice) * qty * (isShortPreview ? -1 : 1);
+          const feeAdj = computeFeeAdjustedPnl({
+            grossPnlUsd: grossPnl,
+            entryPrice: previewRefPrice,
+            targetPrice: item.price,
+            sizeQty: qty,
+            orderValueUsd: liveOrderEntryFee.orderValueUsd,
+            feeConfig: feeCfg,
+            liveFee: liveOrderEntryFee
+          });
+          if (feeAdj && Number.isFinite(feeAdj.netPnlUsd)) {
+            const sign = feeAdj.netPnlUsd >= 0 ? '+' : '-';
+            const netAmt = `${sign}$${Math.abs(feeAdj.netPnlUsd).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            const netTag = isUltraNarrowChart ? netAmt : `${netAmt} net`;
+            labelBase = labelBase ? `${labelBase} · ${netTag}` : netTag;
+          }
+        }
       }
       if (previewRefPrice && previewTickSize) {
         const distMetrics = computeTpSlPointsAndTicks(item.price, previewRefPrice, previewTickSize);
@@ -18025,14 +18121,28 @@
         const pnlEl = entryBox.querySelector('.vest-hn-pnl-val');
         const collapsedPnlEl = entryBox.querySelector('.vest-hn-collapsed-pnl');
         const hasLivePnl = Number.isFinite(pos.unrealizedPnl);
-        const pnlFormatted = hasLivePnl ? formatHypernovaDollarAmount(pos.unrealizedPnl) : '$0.00';
+        const entryFeeAdj = (hasLivePnl && typeof computeFeeAdjustedPnl === 'function')
+          ? computeFeeAdjustedPnl({
+              grossPnlUsd: pos.unrealizedPnl,
+              entryPrice: pos.entryPrice,
+              targetPrice: pos.markPrice || pos.entryPrice,
+              sizeQty: pos.sizeQty
+            })
+          : null;
+        const displayEntryPnl = (entryFeeAdj && entryFeeAdj.adjusted) ? entryFeeAdj.netPnlUsd : pos.unrealizedPnl;
+        const pnlFormatted = hasLivePnl
+          ? `${formatHypernovaDollarAmount(displayEntryPnl)}${entryFeeAdj && entryFeeAdj.adjusted && !isUltraNarrowChart ? ' net' : ''}`
+          : '$0.00';
         const pnlTone = hasLivePnl
-          ? (pos.unrealizedPnl > 0 ? 'pos' : (pos.unrealizedPnl < 0 ? 'neg' : 'flat'))
+          ? (displayEntryPnl > 0 ? 'pos' : (displayEntryPnl < 0 ? 'neg' : 'flat'))
           : 'flat';
         if (pnlEl) {
           if (hasLivePnl) {
             pnlEl.textContent = pnlFormatted;
             pnlEl.className = `vest-hn-pnl-val ${pnlTone}`;
+            if (entryFeeAdj && entryFeeAdj.adjusted) {
+              pnlEl.title = `Gross: ${formatHypernovaDollarAmount(entryFeeAdj.grossPnlUsd)} · Est. Round-Trip Fee: -$${entryFeeAdj.roundTripFeeUsd.toFixed(2)} · Net: ${formatHypernovaDollarAmount(entryFeeAdj.netPnlUsd)}`;
+            }
             pnlEl.style.display = '';
           } else {
             pnlEl.style.display = 'none';
@@ -18289,20 +18399,31 @@
       const pctMove = pos.entryPrice > 0
         ? ((targetPrice - pos.entryPrice) / pos.entryPrice) * 100 * (pos.side === 'short' ? -1 : 1)
         : null;
-      const usdText = pnlUsd !== null
-        ? formatHypernovaDollarAmount(pnlUsd)
+      const tpSlFeeAdj = (pnlUsd !== null && Number.isFinite(pnlUsd) && typeof computeFeeAdjustedPnl === 'function')
+        ? computeFeeAdjustedPnl({
+            grossPnlUsd: pnlUsd,
+            entryPrice: pos.entryPrice,
+            targetPrice,
+            sizeQty: pos.sizeQty
+          })
+        : null;
+      const effectivePnlUsd = (tpSlFeeAdj && tpSlFeeAdj.adjusted) ? tpSlFeeAdj.netPnlUsd : pnlUsd;
+      const usdText = effectivePnlUsd !== null
+        ? `${formatHypernovaDollarAmount(effectivePnlUsd)}${tpSlFeeAdj && tpSlFeeAdj.adjusted && !isUltraNarrowChart ? ' net' : ''}`
         : (pctMove !== null ? `${pctMove >= 0 ? '+' : ''}${pctMove.toFixed(2)}%` : '$0.00');
       const priceText = `$${formatHypernovaDisplayPrice(targetPrice)}`;
       const qtyStr = formatHypernovaQty(pos.sizeQty);
-      const pctText = pctMove !== null ? `${pctMove >= 0 ? '+' : ''}${pctMove.toFixed(2)}%` : '';
+      const pctText = pctMove !== null
+        ? `${pctMove >= 0 ? '+' : ''}${pctMove.toFixed(2)}%${tpSlFeeAdj && tpSlFeeAdj.adjusted ? ` · fee -$${tpSlFeeAdj.roundTripFeeUsd.toFixed(2)}` : ''}`
+        : '';
 
       const qtyEl = box.querySelector('.vest-hn-tpsl-qty');
       if (qtyEl) {
         qtyEl.textContent = qtyStr;
         qtyEl.style.display = qtyStr ? '' : 'none';
       }
-      const pnlClass = (pnlUsd !== null && Number.isFinite(pnlUsd))
-        ? (pnlUsd > 0.005 ? 'pos' : (pnlUsd < -0.005 ? 'neg' : 'flat'))
+      const pnlClass = (effectivePnlUsd !== null && Number.isFinite(effectivePnlUsd))
+        ? (effectivePnlUsd > 0.005 ? 'pos' : (effectivePnlUsd < -0.005 ? 'neg' : 'flat'))
         : (isTp ? 'pos' : 'neg');
       const usdEl = box.querySelector('.vest-hn-tpsl-usd');
       if (usdEl) {

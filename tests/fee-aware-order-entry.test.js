@@ -1,0 +1,115 @@
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const rootDir = path.resolve(__dirname, '..');
+const isolatedSrc = fs.readFileSync(path.join(rootDir, 'content', 'content-isolated.js'), 'utf8');
+const mainSrc = fs.readFileSync(path.join(rootDir, 'content', 'content-main.js'), 'utf8');
+
+function extractFunction(src, fnName) {
+  const sig = `function ${fnName}(`;
+  const start = src.indexOf(sig);
+  assert.notStrictEqual(start, -1, `Could not find ${sig}`);
+  let i = src.indexOf('{', src.indexOf(')', start));
+  let depth = 0;
+  for (; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    else if (src[i] === '}') {
+      depth--;
+      if (depth === 0) return src.slice(start, i + 1);
+    }
+  }
+  throw new Error(`Unterminated function ${fnName}`);
+}
+
+console.log('=== Fee-Aware Order Entry & Net TP/SL Tests ===');
+
+// 1. Settings UI & config normalization
+{
+  const fnNorm = extractFunction(isolatedSrc, 'normalizeFeeGuardConfig');
+  const fnParse = extractFunction(isolatedSrc, 'parseOrderTicketFeeSnapshot');
+  const sandbox = {
+    DEFAULT_FEE_GUARD: {
+      enabled: true,
+      showTicketBanner: true,
+      maxFeeUsd: 1.0,
+      fallbackFeePct: 0.035,
+      adjustChartPnl: true
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext([fnNorm, fnParse].join('\n\n'), sandbox);
+
+  const def = sandbox.normalizeFeeGuardConfig({});
+  assert.strictEqual(def.enabled, true);
+  assert.strictEqual(def.maxFeeUsd, 1.0);
+  assert.strictEqual(def.fallbackFeePct, 0.035);
+  assert.strictEqual(def.adjustChartPnl, true);
+  assert.strictEqual(def.showTicketBanner, true);
+
+  const vestSnap = sandbox.parseOrderTicketFeeSnapshot('Order Value $1,000.00\nFee $0.50 / 0.05%', 0.035);
+  assert.strictEqual(vestSnap.orderValueUsd, 1000);
+  assert.strictEqual(vestSnap.entryFeeUsd, 0.5);
+  assert.strictEqual(vestSnap.roundTripFeeUsd, 1.0);
+  assert.strictEqual(vestSnap.feeRate, 0.0005);
+
+  const fallbackSnap = sandbox.parseOrderTicketFeeSnapshot('Order Value $2,000.00', 0.05);
+  assert.strictEqual(fallbackSnap.entryFeeUsd, 1.0);
+  assert.strictEqual(fallbackSnap.roundTripFeeUsd, 2.0);
+
+  ['vest-fee-enabled', 'vest-fee-max-usd', 'vest-fee-fallback-pct', 'vest-fee-adjust-chart', 'vest-fee-show-banner'].forEach(id => {
+    assert.ok(isolatedSrc.includes(`id="${id}"`), `Settings UI must include #${id}`);
+  });
+  console.log('  [PASS] Config normalization, Order Ticket fee scraping & Settings UI controls');
+}
+
+// 2. Net-after-fees calculation for Entry, TP & SL
+{
+  const fnCalc = extractFunction(mainSrc, 'computeFeeAdjustedPnl');
+  const sandbox = {
+    liveOrderEntryFee: { enabled: true, adjustChartPnl: true, fallbackFeePct: 0.05, feeRate: 0.0005, roundTripFeeUsd: 1.0 },
+    getActiveFeeGuardConfigMainWorld: () => ({ enabled: true, adjustChartPnl: true, fallbackFeePct: 0.05, maxFeeUsd: 1.0 })
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fnCalc, sandbox);
+
+  // User's exact example: -$5.00 SL price move + $0.50 fee each way ($1.00 round-trip) = -$6.00 net
+  const slRes = sandbox.computeFeeAdjustedPnl({
+    grossPnlUsd: -5.0,
+    entryPrice: 100,
+    targetPrice: 100,
+    sizeQty: 10, // $1,000 notional * 0.0005 = $0.50 each way = $1.00 round-trip
+    feeConfig: { enabled: true, adjustChartPnl: true, fallbackFeePct: 0.05 },
+    liveFee: { feeRate: 0.0005 }
+  });
+  assert.strictEqual(slRes.roundTripFeeUsd, 1.0);
+  assert.strictEqual(slRes.netPnlUsd, -6.0, '-$5.00 SL with $1.00 round-trip fee must equal -$6.00 net');
+
+  // Take Profit: +$10.00 gross with $1.00 round-trip fee = +$9.00 net
+  const tpRes = sandbox.computeFeeAdjustedPnl({
+    grossPnlUsd: 10.0,
+    entryPrice: 100,
+    targetPrice: 100,
+    sizeQty: 10,
+    feeConfig: { enabled: true, adjustChartPnl: true, fallbackFeePct: 0.05 },
+    liveFee: { feeRate: 0.0005 }
+  });
+  assert.strictEqual(tpRes.netPnlUsd, 9.0, '+$10.00 TP with $1.00 round-trip fee must equal +$9.00 net');
+
+  // Disabled returns unmodified gross
+  const offRes = sandbox.computeFeeAdjustedPnl({
+    grossPnlUsd: -5.0,
+    entryPrice: 100,
+    targetPrice: 100,
+    sizeQty: 10,
+    feeConfig: { enabled: false, adjustChartPnl: true, fallbackFeePct: 0.05 },
+    liveFee: { feeRate: 0.0005 }
+  });
+  assert.strictEqual(offRes.netPnlUsd, -5.0);
+  assert.strictEqual(offRes.adjusted, false);
+
+  console.log('  [PASS] Net-after-fees math verified (-$5 SL + $1 RT fee = -$6 net, +$10 TP - $1 RT fee = +$9 net)');
+}
+
+console.log('ALL FEE-AWARE ORDER ENTRY TESTS PASSED!');

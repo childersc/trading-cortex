@@ -1028,6 +1028,29 @@
     voiceAlert: true
   };
 
+  const DEFAULT_FEE_GUARD = {
+    enabled: true,
+    showTicketBanner: true,
+    maxFeeUsd: 1.0,
+    fallbackFeePct: 0.035,
+    adjustChartPnl: true
+  };
+
+  function normalizeFeeGuardConfig(rawCfg) {
+    const src = rawCfg && typeof rawCfg === 'object' ? rawCfg : {};
+    const clamp = (v, min, max, fallback) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+    return {
+      enabled: src.enabled !== false,
+      showTicketBanner: src.showTicketBanner !== false,
+      maxFeeUsd: Math.round(clamp(src.maxFeeUsd, 0, 10000, DEFAULT_FEE_GUARD.maxFeeUsd) * 100) / 100,
+      fallbackFeePct: Math.round(clamp(src.fallbackFeePct, 0, 5, DEFAULT_FEE_GUARD.fallbackFeePct) * 10000) / 10000,
+      adjustChartPnl: src.adjustChartPnl !== false
+    };
+  }
+
   function normalizeFloorGuardConfig(rawCfg) {
     const src = rawCfg && typeof rawCfg === 'object' ? rawCfg : {};
     const clamp = (v, min, max, fallback) => {
@@ -1952,12 +1975,150 @@
     lastSentFailPrices = signature;
     postToMainWorlds({ type: 'VEST_TV_FAIL_PRICES_UPDATE', payload: nextPrices });
   }
+  const ORDER_FEE_BANNER_ID = 'vest-cortex-order-fee-banner';
+  let lastSentOrderEntryFeeSig = '';
+
+  function parseOrderTicketFeeSnapshot(panelText, fallbackFeePct = 0.035) {
+    const text = String(panelText || '');
+    const orderValMatch = text.match(/Order\s+Value\s*[:\s]*\$\s*([\d,]+(?:\.\d+)?)/i)
+      || text.match(/Position\s+Value\s*[:\s]*\$\s*([\d,]+(?:\.\d+)?)/i)
+      || text.match(/Notional\s*[:\s]*\$\s*([\d,]+(?:\.\d+)?)/i);
+    const orderValueUsd = orderValMatch ? Number(orderValMatch[1].replace(/,/g, '')) : null;
+
+    // Match patterns like: "Fee  $0.0100 / 0.01%", "Fees  $0.87 · 0.035%", "Fee  $0.50", "Est. Fee  0.035%"
+    const feeLineMatch = text.match(/(?:Est\.?\s*)?Fees?\b[^\n]{0,80}/i);
+    let entryFeeUsd = null;
+    let feePct = null;
+    if (feeLineMatch) {
+      const feeLine = feeLineMatch[0];
+      const usdMatch = feeLine.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+      const pctMatch = feeLine.match(/([\d]+(?:\.\d+)?)\s*%/);
+      if (usdMatch) {
+        const v = Number(usdMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v >= 0) entryFeeUsd = v;
+      }
+      if (pctMatch) {
+        const p = Number(pctMatch[1]);
+        if (Number.isFinite(p) && p >= 0 && p <= 5) feePct = p;
+      }
+    }
+
+    const fallbackRate = (Number.isFinite(Number(fallbackFeePct)) && Number(fallbackFeePct) >= 0)
+      ? Number(fallbackFeePct) / 100
+      : 0.00035;
+    let feeRate = feePct !== null ? (feePct / 100) : null;
+    if (feeRate === null && entryFeeUsd !== null && orderValueUsd && orderValueUsd > 0) {
+      const inferred = entryFeeUsd / orderValueUsd;
+      if (Number.isFinite(inferred) && inferred >= 0 && inferred <= 0.05) feeRate = inferred;
+    }
+    if (feeRate === null) feeRate = fallbackRate;
+
+    if (entryFeeUsd === null && orderValueUsd && orderValueUsd > 0 && feeRate > 0) {
+      entryFeeUsd = orderValueUsd * feeRate;
+    }
+    const roundTripFeeUsd = (entryFeeUsd !== null && Number.isFinite(entryFeeUsd)) ? entryFeeUsd * 2 : null;
+
+    return {
+      orderValueUsd: (orderValueUsd !== null && Number.isFinite(orderValueUsd) && orderValueUsd > 0) ? orderValueUsd : null,
+      entryFeeUsd: (entryFeeUsd !== null && Number.isFinite(entryFeeUsd)) ? Number(entryFeeUsd.toFixed(4)) : null,
+      roundTripFeeUsd: (roundTripFeeUsd !== null && Number.isFinite(roundTripFeeUsd)) ? Number(roundTripFeeUsd.toFixed(4)) : null,
+      feeRate: Number.isFinite(feeRate) ? feeRate : fallbackRate,
+      feePct: Number.isFinite(feeRate) ? Number((feeRate * 100).toFixed(4)) : Number((fallbackRate * 100).toFixed(4))
+    };
+  }
+
+  function removeOrderEntryFeeBanner() {
+    const existing = document.getElementById(ORDER_FEE_BANNER_ID);
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+  }
+
+  function updateOrderEntryFeeBanner() {
+    if (!isTopWindow) return;
+    const cfg = normalizeFeeGuardConfig(settings && settings.feeGuard);
+    if (!cfg.enabled) {
+      removeOrderEntryFeeBanner();
+      if (lastSentOrderEntryFeeSig !== 'off') {
+        lastSentOrderEntryFeeSig = 'off';
+        postToMainWorlds({ type: 'VEST_TV_ORDER_ENTRY_FEE_UPDATE', payload: { enabled: false } });
+      }
+      return;
+    }
+
+    const panel = typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null;
+    const panelText = panel ? (panel.innerText || panel.textContent || '') : '';
+    const snap = parseOrderTicketFeeSnapshot(panelText, cfg.fallbackFeePct);
+    const isOverThreshold = Boolean(
+      cfg.maxFeeUsd > 0 &&
+      snap.roundTripFeeUsd !== null &&
+      snap.roundTripFeeUsd > cfg.maxFeeUsd
+    );
+
+    const payload = {
+      enabled: true,
+      adjustChartPnl: cfg.adjustChartPnl,
+      fallbackFeePct: cfg.fallbackFeePct,
+      maxFeeUsd: cfg.maxFeeUsd,
+      orderValueUsd: snap.orderValueUsd,
+      entryFeeUsd: snap.entryFeeUsd,
+      roundTripFeeUsd: snap.roundTripFeeUsd,
+      feeRate: snap.feeRate,
+      isOverThreshold
+    };
+    const sig = JSON.stringify(payload);
+    if (sig !== lastSentOrderEntryFeeSig) {
+      lastSentOrderEntryFeeSig = sig;
+      postToMainWorlds({ type: 'VEST_TV_ORDER_ENTRY_FEE_UPDATE', payload });
+    }
+
+    if (!cfg.showTicketBanner || !panel || snap.roundTripFeeUsd === null || snap.roundTripFeeUsd <= 0) {
+      removeOrderEntryFeeBanner();
+      return;
+    }
+
+    let banner = document.getElementById(ORDER_FEE_BANNER_ID);
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = ORDER_FEE_BANNER_ID;
+      banner.style.cssText = 'margin:6px 0;padding:7px 10px;border-radius:8px;font-size:11px;line-height:1.35;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;box-sizing:border-box;transition:all 0.15s ease;';
+    }
+    const fmtUsd = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: Number(n) < 0.1 ? 4 : 2 })}`;
+    const rtStr = fmtUsd(snap.roundTripFeeUsd);
+    const entryStr = fmtUsd(snap.entryFeeUsd);
+    const pctStr = `${(snap.feePct * 2).toFixed(3).replace(/\.?0+$/, '')}% RT`;
+
+    if (isOverThreshold) {
+      banner.style.background = 'rgba(239, 68, 68, 0.18)';
+      banner.style.border = '1px solid rgba(248, 113, 113, 0.72)';
+      banner.style.color = '#fecaca';
+      banner.innerHTML = `<span>⚠ HIGH FEE: <strong>${rtStr}</strong> round-trip (${entryStr}/side)</span><span style="font-size:10px;opacity:0.9;white-space:nowrap;">Limit $${cfg.maxFeeUsd.toFixed(2)}</span>`;
+    } else {
+      banner.style.background = 'rgba(15, 23, 42, 0.72)';
+      banner.style.border = '1px solid rgba(56, 189, 248, 0.35)';
+      banner.style.color = '#cbd5e1';
+      banner.innerHTML = `<span>Est. Fee: <strong style="color:#f8fafc;">${entryStr}</strong> entry · <strong style="color:#38bdf8;">${rtStr}</strong> RT</span><span style="font-size:10px;color:#94a3b8;white-space:nowrap;">${pctStr}</span>`;
+    }
+
+    if (!panel.contains(banner)) {
+      const submitBtn = Array.from(panel.querySelectorAll('button')).find(b =>
+        /^(buy\s*\/\s*long|sell\s*\/\s*short|buy\s+long|sell\s+short|long\b|short\b|place\s+order)/i.test((b.innerText || b.textContent || '').trim())
+      );
+      if (submitBtn && submitBtn.parentElement && submitBtn.parentElement.parentElement && panel.contains(submitBtn.parentElement.parentElement)) {
+        submitBtn.parentElement.parentElement.insertBefore(banner, submitBtn.parentElement);
+      } else if (submitBtn && submitBtn.parentElement && panel.contains(submitBtn.parentElement)) {
+        submitBtn.parentElement.insertBefore(banner, submitBtn);
+      } else {
+        panel.appendChild(banner);
+      }
+    }
+  }
+
   const failPricesInterval = setInterval(() => {
     if (!isExtensionValid()) {
       clearInterval(failPricesInterval);
       return;
     }
     readAndBroadcastFailPrices();
+    updateOrderEntryFeeBanner();
   }, 500);
 
   function readAndBroadcastEstimatedPnl() {
@@ -3109,6 +3270,7 @@
     autoTrailRecords: {},
     spikeGuard: JSON.parse(JSON.stringify(DEFAULT_SPIKE_GUARD)),
     floorGuard: JSON.parse(JSON.stringify(DEFAULT_FLOOR_GUARD)),
+    feeGuard: JSON.parse(JSON.stringify(DEFAULT_FEE_GUARD)),
     tradeTimer: JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER)),
     tradeTimerTally: JSON.parse(JSON.stringify(DEFAULT_TRADE_TIMER_TALLY)),
     orderTicketTpSlPreview: JSON.parse(JSON.stringify(DEFAULT_ORDER_TICKET_TPSL_PREVIEW)),
@@ -20412,6 +20574,7 @@
     draftSettings.autoTrail = normalizeAutoTrailConfig(draftSettings.autoTrail);
     draftSettings.spikeGuard = normalizeSpikeGuardConfig(draftSettings.spikeGuard);
     draftSettings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
+    draftSettings.feeGuard = normalizeFeeGuardConfig(draftSettings.feeGuard);
     draftSettings.tradeTimer = normalizeTradeTimerConfig(draftSettings.tradeTimer);
     draftSettings.orderTicketTpSlPreview = normalizeOrderTicketTpSlPreviewConfig(draftSettings.orderTicketTpSlPreview);
     draftSettings.pineScripts = normalizePineScriptsConfig(draftSettings.pineScripts);
@@ -20614,6 +20777,9 @@
       if (draftSettings.floorGuard) {
         settings.floorGuard = normalizeFloorGuardConfig(draftSettings.floorGuard);
       }
+      if (draftSettings.feeGuard) {
+        settings.feeGuard = normalizeFeeGuardConfig(draftSettings.feeGuard);
+      }
       if (draftSettings.tradeTimer) {
         settings.tradeTimer = normalizeTradeTimerConfig(draftSettings.tradeTimer);
       }
@@ -20638,6 +20804,7 @@
         autoTrail: settings.autoTrail,
         spikeGuard: settings.spikeGuard,
         floorGuard: settings.floorGuard,
+        feeGuard: settings.feeGuard,
         tradeTimer: settings.tradeTimer,
         orderTicketTpSlPreview: settings.orderTicketTpSlPreview,
         breachPassZones: settings.breachPassZones,
@@ -22820,9 +22987,59 @@
       if (activeTab === 'floorguard') {
         const fg = normalizeFloorGuardConfig(draftSettings.floorGuard);
         draftSettings.floorGuard = fg;
+        const feeCfg = normalizeFeeGuardConfig(draftSettings.feeGuard);
+        draftSettings.feeGuard = feeCfg;
         const dimStyle = fg.enabled ? '' : 'opacity:0.45; pointer-events:none;';
+        const feeDimStyle = feeCfg.enabled ? '' : 'opacity:0.45; pointer-events:none;';
 
         return `
+          <div class="vest-tvs-section-title">FEE-AWARE ORDER ENTRY &amp; NET-AFTER-FEES TP / SL</div>
+          <p style="font-size:12px;color:#a1a1aa;line-height:1.55;margin:0 0 12px;">
+            Displays live entry &amp; round-trip fees in your Order Entry ticket, alerts when fees exceed your dollar threshold, and adjusts chart <strong style="color:#e2e8f0;">Entry, Take Profit, and Stop Loss</strong> PnL to show your exact <strong style="color:#e2e8f0;">net profit/loss after round-trip fees</strong>.
+          </p>
+          <div class="vest-ed-section" style="padding:12px 14px; background:#111827; border:1px solid rgba(56,189,248,0.4); border-radius:10px; margin-bottom:18px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;">
+              <div>
+                <div style="font-size:13px; font-weight:700; color:#f8fafc;">Enable Fee-Aware Order Entry &amp; Net TP/SL</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Tracks entry + exit fees across Vest Markets, Hypernova, My Funded Perps, and Kalshi Pro (Desktop &amp; Mobile).</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-fee-enabled" ${feeCfg.enabled ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07); margin-bottom:10px; ${feeDimStyle}">
+              <div>
+                <label style="display:block; font-size:11px; font-weight:600; color:#cbd5e1; margin-bottom:4px;">High Fee Alert Threshold ($ Round-Trip)</label>
+                <input type="number" id="vest-fee-max-usd" min="0" max="10000" step="0.1" value="${feeCfg.maxFeeUsd}" style="width:100%; background:#0f172a; border:1px solid rgba(255,255,255,0.14); color:#f8fafc; border-radius:6px; padding:6px 8px; font-size:12px;" />
+              </div>
+              <div>
+                <label style="display:block; font-size:11px; font-weight:600; color:#cbd5e1; margin-bottom:4px;">Fallback Fee Rate (% Per Side)</label>
+                <input type="number" id="vest-fee-fallback-pct" min="0" max="5" step="0.005" value="${feeCfg.fallbackFeePct}" style="width:100%; background:#0f172a; border:1px solid rgba(255,255,255,0.14); color:#f8fafc; border-radius:6px; padding:6px 8px; font-size:12px;" />
+              </div>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07); margin-bottom:10px; ${feeDimStyle}">
+              <div>
+                <div style="font-size:12px; font-weight:600; color:#f1f5f9;">Adjust Chart Entry, TP &amp; SL PnL for Round-Trip Fees</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Shows exact net profit/loss after entry + exit fees (e.g. a -$5.00 SL with $1.00 round-trip fee displays -$6.00 net).</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-fee-adjust-chart" ${feeCfg.adjustChartPnl ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07); ${feeDimStyle}">
+              <div>
+                <div style="font-size:12px; font-weight:600; color:#f1f5f9;">Show Live Fee &amp; Alert Banner in Order Entry</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">Displays entry + round-trip fees in the order ticket and flashes a warning when above your dollar limit.</div>
+              </div>
+              <label class="vest-tvs-switch">
+                <input type="checkbox" id="vest-fee-show-banner" ${feeCfg.showTicketBanner ? 'checked' : ''} />
+                <span class="vest-tvs-switch-slider"></span>
+              </label>
+            </div>
+          </div>
+
           <div class="vest-tvs-section-title">FLOOR PROTECTION GUARD (PRE-TRADE BREACH WARNING)</div>
           <p style="font-size:12px;color:#a1a1aa;line-height:1.55;margin:0 0 14px;">
             Protects your funded or evaluation account on <strong style="color:#e2e8f0;">Desktop &amp; Mobile</strong> before an oversized trade gets executed. Warns live inside the order ticket and pops up a pre-submit confirmation dialog if submitting the trade could breach your Daily Floor or Fail/Breach Price quickly.
@@ -26333,6 +26550,19 @@
         }
         if (q('#vest-fg-voice-alert')) fg.voiceAlert = Boolean(q('#vest-fg-voice-alert').checked);
         draftSettings.floorGuard = normalizeFloorGuardConfig(fg);
+      }
+
+      // Sync Fee-Aware Order Entry & Net TP/SL
+      const feeEnabledEl = overlay.querySelector('#vest-fee-enabled');
+      if (feeEnabledEl || overlay.querySelector('#vest-fee-max-usd')) {
+        const feeCfg = normalizeFeeGuardConfig(draftSettings.feeGuard);
+        const q = (sel) => overlay.querySelector(sel);
+        if (feeEnabledEl) feeCfg.enabled = Boolean(feeEnabledEl.checked);
+        if (q('#vest-fee-max-usd')) feeCfg.maxFeeUsd = Number(q('#vest-fee-max-usd').value);
+        if (q('#vest-fee-fallback-pct')) feeCfg.fallbackFeePct = Number(q('#vest-fee-fallback-pct').value);
+        if (q('#vest-fee-adjust-chart')) feeCfg.adjustChartPnl = Boolean(q('#vest-fee-adjust-chart').checked);
+        if (q('#vest-fee-show-banner')) feeCfg.showTicketBanner = Boolean(q('#vest-fee-show-banner').checked);
+        draftSettings.feeGuard = normalizeFeeGuardConfig(feeCfg);
       }
 
       // Sync Trade Timer (Auto-Flatten Countdown)

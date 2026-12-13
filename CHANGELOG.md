@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.223`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.224`) are documented in this file.
+
+---
+
+## [v1.1.224] — 2026-12-13
+
+### 💰 Fee-Aware Order Entry, High-Fee Threshold Alerts & Net-After-Fees Chart Entry / TP / SL
+- **Live Order Entry Fee Visibility & Threshold Alert (`content/content-isolated.js`)**:
+  - Added `DEFAULT_FEE_GUARD`, `normalizeFeeGuardConfig()`, `parseOrderTicketFeeSnapshot()`, and `updateOrderEntryFeeBanner()` across **Vest Markets, Hypernova, My Funded Perps, and Kalshi Pro** (Desktop & Mobile).
+  - Displays a live **Est. Fee** banner right inside the Order Entry ticket showing both 1-way entry fee and round-trip (`entry + exit`) fee, and highlights in warning red (`⚠ HIGH FEE`) whenever round-trip fees exceed your configured **High Fee Alert Threshold (\$)** (default `\$1.00`).
+- **Net-After-Fees Chart Entry, Take Profit & Stop Loss (`content/content-main.js`)**:
+  - Added `computeFeeAdjustedPnl()` and `VEST_TV_ORDER_ENTRY_FEE_UPDATE` bridge so chart **Order Entry / Position boxes**, **Active TP / SL boxes**, and **Order-Ticket TP / SL preview pills** automatically subtract round-trip fees (entry fee paid + estimated exit fee) — e.g., a `-\$5.00` SL price move with `\$0.50` fee each way (`\$1.00` round-trip) clearly displays **`-\$6.00 net`** (with `fee -\$1.00` breakdown), and a `+\$10.00` TP displays **`+\$9.00 net`**.
+- **Settings UI (`Settings → Floor Protection`)**:
+  - Added **Fee-Aware Order Entry & Net-After-Fees TP / SL** controls: master enable, High Fee Alert Threshold (\$), Fallback Fee Rate (% per side), Chart Net-PnL toggle, and Order Entry Fee Banner toggle.
+- **Automated Regression Tests (`tests/fee-aware-order-entry.test.js`)**:
+  - Added unit tests verifying config normalization, ticket fee scraping, Settings UI controls, and net-after-fees TP/SL math.
 
 ---
 
