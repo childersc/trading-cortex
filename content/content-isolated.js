@@ -1914,7 +1914,7 @@
     // 2. Single-account fail prices ("Est. Fail Price: Long $X / Short $Y")
     let searchFrom = 0;
     let bestPrices = null;
-    if (!isMultiAccountMode) {
+    if (!hasShowPricesControl && parsedMulti.length === 0) {
       while (searchFrom < lowerText.length) {
         const failIndex = lowerText.indexOf('fail price', searchFrom);
         if (failIndex < 0) break;
@@ -1936,7 +1936,8 @@
     }
 
     const activeMulti = isMultiAccountMode && cachedMultiAccountFailPrices.length > 0 ? cachedMultiAccountFailPrices : [];
-    const nextPrices = isMultiAccountMode
+    const useMulti = Boolean(activeMulti.length > 0 || (isMultiAccountMode && (!bestPrices || (bestPrices.long === null && bestPrices.short === null))));
+    const nextPrices = useMulti
       ? { long: null, short: null, multiAccount: true, accounts: activeMulti }
       : {
           long: bestPrices ? bestPrices.long : null,

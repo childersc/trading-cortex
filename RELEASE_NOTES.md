@@ -1,3 +1,8 @@
+Trading Cortex v1.1.223 — Fix Missing Long Fail Price
+
+- **Restored Long Fail Price Reliability (`v1.1.223`)**:
+  - Fixed single-account `Long` / `Short` fail price scraping being skipped when `Show Prices` wasn't present, and normalized open-position side matching case-insensitively on Desktop and Mobile.
+
 Trading Cortex v1.1.222 — Remove Synthetic Click on `Show Prices` (Fix Cortex Pill & Menu Dismissal)
 
 - **Zero Click-Outside Interference (`v1.1.222`)**:

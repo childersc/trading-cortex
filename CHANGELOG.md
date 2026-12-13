@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.222`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.223`) are documented in this file.
+
+---
+
+## [v1.1.223] — 2026-12-13
+
+### 🔧 Fixed Long Fail Price Missing When Multi-Account Banner Appears Without `Show Prices`
+- **Resilient Single-Account Fallback & Case-Insensitive Side Check (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Normalized `pos.side` case-insensitively in `collectActiveBreachPassFlags()` and ensured single-account `Long $X / Short $Y` fail prices are still scraped whenever `Show Prices` is not present (preventing false suppression of Long/Short fail prices).
 
 ---
 

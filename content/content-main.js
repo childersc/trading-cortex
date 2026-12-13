@@ -16722,7 +16722,8 @@
       }
     }
     if (failLinesEnabled && liveFailPrices) {
-      const activePosSide = (pos && (pos.side === 'long' || pos.side === 'short')) ? pos.side : null;
+      const rawPosSide = pos && typeof pos.side === 'string' ? pos.side.trim().toLowerCase() : '';
+      const activePosSide = (rawPosSide === 'long' || rawPosSide === 'short') ? rawPosSide : null;
       const multiAccounts = Array.isArray(liveFailPrices.accounts) ? liveFailPrices.accounts : [];
       if (isVestMultiAccountActive) {
         const multiFlags = buildVestMultiAccountFailFlags(multiAccounts, plausible, computeFillDir, priceToY, activePosSide);
