@@ -539,7 +539,10 @@ function runTests() {
     assert.strictEqual(extractedHidden.length, 0, 'Hidden/destroyed native TradingView lines must never produce breach bars');
 
     // Verify isolated-world & main-world account-switch reset + fail-price clearing contracts
-    assert.ok(isoSrc.includes('const nextPrices = bestPrices || { long: null, short: null };'), 'readAndBroadcastFailPrices must clear fail prices when none are on page');
+    assert.ok(
+      isoSrc.includes('long: bestPrices ? bestPrices.long : null') && isoSrc.includes('accounts: []'),
+      'readAndBroadcastFailPrices must clear fail prices when none are on page'
+    );
     assert.ok(isoSrc.includes("type: 'VEST_TV_ACCOUNT_SWITCH_RESET'"), 'content-isolated.js must broadcast VEST_TV_ACCOUNT_SWITCH_RESET on switch');
     assert.ok(mainSrc.includes("case 'VEST_TV_ACCOUNT_SWITCH_RESET':"), 'content-main.js must handle VEST_TV_ACCOUNT_SWITCH_RESET');
     assert.ok(mainSrc.includes('removeAnimatedBreachPassZones();\n      removeHypernovaPriceAlertWidgets();'), 'handleInstrumentOrChartSwitch must clear animated breach/pass zones');

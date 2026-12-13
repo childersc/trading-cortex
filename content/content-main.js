@@ -5169,9 +5169,24 @@
         const next = payload || {};
         const longPrice = Number(next.long);
         const shortPrice = Number(next.short);
+        const rawAccounts = Array.isArray(next.accounts) ? next.accounts : [];
+        const normalizedAccounts = rawAccounts
+          .filter(a => a && typeof a === 'object')
+          .map(a => {
+            const l = Number(a.long);
+            const s = Number(a.short);
+            return {
+              account: String(a.account || '').trim(),
+              shortLabel: String(a.shortLabel || a.account || '').trim() || 'Acct',
+              long: Number.isFinite(l) && l > 0 ? l : null,
+              short: Number.isFinite(s) && s > 0 ? s : null
+            };
+          })
+          .filter(a => a.long !== null || a.short !== null);
         liveFailPrices = {
           long: Number.isFinite(longPrice) && longPrice > 0 ? longPrice : null,
-          short: Number.isFinite(shortPrice) && shortPrice > 0 ? shortPrice : null
+          short: Number.isFinite(shortPrice) && shortPrice > 0 ? shortPrice : null,
+          accounts: normalizedAccounts
         };
         scheduleIctSessionsRender(false);
         break;
@@ -16534,6 +16549,79 @@
     }
   }
 
+  function buildVestMultiAccountFailFlags(accounts, plausible, computeFillDir, priceToY) {
+    const out = [];
+    if (!Array.isArray(accounts) || accounts.length === 0) return out;
+    const isPlausible = typeof plausible === 'function' ? plausible : (px => Number.isFinite(Number(px)) && Number(px) > 0);
+    const getFillDir = typeof computeFillDir === 'function' ? computeFillDir : ((_, d) => d || 'down');
+
+    const buildSide = (side) => {
+      const sideLabel = side === 'short' ? 'Short Fail' : 'Long Fail';
+      const defaultDir = side === 'short' ? 'up' : 'down';
+      const byPrice = new Map();
+
+      for (const item of accounts) {
+        if (!item || typeof item !== 'object') continue;
+        const px = Number(item[side]);
+        if (!isPlausible(px)) continue;
+        const key = px.toFixed(8);
+        let group = byPrice.get(key);
+        if (!group) {
+          group = { price: px, labels: [] };
+          byPrice.set(key, group);
+        }
+        const lbl = String(item.shortLabel || item.account || '').trim() || 'Acct';
+        if (!group.labels.includes(lbl)) {
+          group.labels.push(lbl);
+        }
+      }
+
+      const groups = Array.from(byPrice.values()).sort((a, b) => a.price - b.price);
+      let prevKind = 'breach';
+      let prevPrice = null;
+      let prevY = null;
+
+      groups.forEach((grp, idx) => {
+        const curY = typeof priceToY === 'function' ? priceToY(grp.price) : null;
+        let isCloseToPrev = false;
+        if (prevPrice !== null) {
+          if (Number.isFinite(curY) && Number.isFinite(prevY)) {
+            isCloseToPrev = Math.abs(curY - prevY) <= 28;
+          } else {
+            isCloseToPrev = (Math.abs(grp.price - prevPrice) / Math.max(grp.price, prevPrice)) <= 0.0035;
+          }
+        }
+        const kind = isCloseToPrev
+          ? (prevKind === 'breach' ? 'breach-trade' : 'breach')
+          : 'breach';
+
+        prevKind = kind;
+        prevPrice = grp.price;
+        prevY = Number.isFinite(curY) ? curY : null;
+
+        out.push({
+          id: `vest-fail-multi-${side}-${idx}-${grp.price.toFixed(4)}`,
+          kind,
+          label: `${sideLabel} (${grp.labels.join(', ')})`,
+          price: grp.price,
+          decimals: null,
+          fillDir: getFillDir(grp.price, defaultDir),
+          showZone: false,
+          showLabel: true,
+          showPrice: true,
+          align: 'right',
+          failButtonSide: side,
+          isComputed: false,
+          source: 'vest-fail-multi'
+        });
+      });
+    };
+
+    buildSide('short');
+    buildSide('long');
+    return out;
+  }
+
   function collectActiveBreachPassFlags({ model, symbolKey, pos, livePrice, hnCfg, bpCfg, failLinesEnabled, ownerDoc, priceToY, yToPrice, paneRect } = {}) {
     const flags = [];
     const refPx = (Number.isFinite(Number(livePrice)) && Number(livePrice) > 0)
@@ -16617,41 +16705,49 @@
 
     // 2. Vest Markets Fail Price lines (upgraded in-place with clickable Add Stop Loss preserved!)
     if (failLinesEnabled && liveFailPrices) {
-      const safeFailShort = plausible(liveFailPrices.short) ? Number(liveFailPrices.short) : null;
-      const safeFailLong = plausible(liveFailPrices.long) ? Number(liveFailPrices.long) : null;
-      if (safeFailShort !== null && !hasSimilar('breach', safeFailShort)) {
-        flags.push({
-          id: 'vest-fail-short',
-          kind: 'breach',
-          label: 'Short Fail Price',
-          price: safeFailShort,
-          decimals: null,
-          fillDir: computeFillDir(safeFailShort, 'up'),
-          showZone: true,
-          showLabel: true,
-          showPrice: true,
-          align: 'right',
-          failButtonSide: 'short',
-          isComputed: false,
-          source: 'vest-fail'
-        });
-      }
-      if (safeFailLong !== null && !hasSimilar('breach', safeFailLong)) {
-        flags.push({
-          id: 'vest-fail-long',
-          kind: 'breach',
-          label: 'Long Fail Price',
-          price: safeFailLong,
-          decimals: null,
-          fillDir: computeFillDir(safeFailLong, 'down'),
-          showZone: true,
-          showLabel: true,
-          showPrice: true,
-          align: 'right',
-          failButtonSide: 'long',
-          isComputed: false,
-          source: 'vest-fail'
-        });
+      const multiAccounts = Array.isArray(liveFailPrices.accounts) ? liveFailPrices.accounts : [];
+      if (multiAccounts.length > 0) {
+        const multiFlags = buildVestMultiAccountFailFlags(multiAccounts, plausible, computeFillDir, priceToY);
+        for (const mf of multiFlags) {
+          flags.push(mf);
+        }
+      } else {
+        const safeFailShort = plausible(liveFailPrices.short) ? Number(liveFailPrices.short) : null;
+        const safeFailLong = plausible(liveFailPrices.long) ? Number(liveFailPrices.long) : null;
+        if (safeFailShort !== null && !hasSimilar('breach', safeFailShort)) {
+          flags.push({
+            id: 'vest-fail-short',
+            kind: 'breach',
+            label: 'Short Fail Price',
+            price: safeFailShort,
+            decimals: null,
+            fillDir: computeFillDir(safeFailShort, 'up'),
+            showZone: true,
+            showLabel: true,
+            showPrice: true,
+            align: 'right',
+            failButtonSide: 'short',
+            isComputed: false,
+            source: 'vest-fail'
+          });
+        }
+        if (safeFailLong !== null && !hasSimilar('breach', safeFailLong)) {
+          flags.push({
+            id: 'vest-fail-long',
+            kind: 'breach',
+            label: 'Long Fail Price',
+            price: safeFailLong,
+            decimals: null,
+            fillDir: computeFillDir(safeFailLong, 'down'),
+            showZone: true,
+            showLabel: true,
+            showPrice: true,
+            align: 'right',
+            failButtonSide: 'long',
+            isComputed: false,
+            source: 'vest-fail'
+          });
+        }
       }
     }
 

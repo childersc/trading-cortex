@@ -1707,9 +1707,102 @@
     syncPendingStopLoss();
   }, 500);
 
+  function formatVestFailAccountShortLabel(rawName) {
+    const clean = String(rawName || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return 'Acct';
+    const acctNum = clean.match(/^Account\s*#?\s*(\d+)$/i);
+    if (acctNum) return acctNum[1];
+    return clean;
+  }
+
+  function parseMultiAccountFailPricesFromText(pageText) {
+    const text = String(pageText || '');
+    if (!text) return [];
+    const headerMatch = text.match(/Est\.?\s*Fail\s*\/\s*Liq\.?\s*Prices/i) || text.match(/Fail\s*\/\s*Liq\.?\s*Prices/i);
+    if (!headerMatch) return [];
+    const startIdx = headerMatch.index + headerMatch[0].length;
+    const block = text.slice(startIdx, startIdx + 1400);
+    const lines = block.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const results = [];
+    const seen = new Set();
+
+    const parsePriceToken = (tok) => {
+      if (!tok || /^[-–—]+$|^n\/?a$/i.test(tok.trim())) return null;
+      const m = tok.match(/\$?\s*([\d,]+(?:\.\d+)?)/);
+      if (!m) return null;
+      const v = Number(m[1].replace(/,/g, ''));
+      return Number.isFinite(v) && v > 0 ? v : null;
+    };
+
+    const pairRe = /(\$\s*[\d,]+(?:\.\d+)?|-|N\/A)\s*\/\s*(\$\s*[\d,]+(?:\.\d+)?|-|N\/A)/i;
+    const stopRe = /^(Buy\/Long|Sell\/Short|Account Management|Order Value|Est\.?\s*Slippage|Outside Regular Hours|Positions|Open Orders)/i;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (stopRe.test(line)) break;
+
+      // Case A: "Account 130  $48,468.5 / $48,638.7" on a single line
+      const inlineMatch = line.match(/^(.+?)\s+(\$\s*[\d,]+(?:\.\d+)?|-|N\/A)\s*\/\s*(\$\s*[\d,]+(?:\.\d+)?|-|N\/A)\s*$/i);
+      if (inlineMatch) {
+        const acctName = inlineMatch[1].trim();
+        const longP = parsePriceToken(inlineMatch[2]);
+        const shortP = parsePriceToken(inlineMatch[3]);
+        if (acctName && (longP !== null || shortP !== null)) {
+          const key = acctName.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            results.push({
+              account: acctName,
+              shortLabel: formatVestFailAccountShortLabel(acctName),
+              long: longP,
+              short: shortP
+            });
+          }
+        }
+        continue;
+      }
+
+      // Case B: Account name on line i, "$48,468.5 / $48,638.7" on line i+1
+      if (i + 1 < lines.length && pairRe.test(lines[i + 1]) && !pairRe.test(line) && !/^\$/.test(line)) {
+        const m = lines[i + 1].match(pairRe);
+        const acctName = line.trim();
+        const longP = m ? parsePriceToken(m[1]) : null;
+        const shortP = m ? parsePriceToken(m[2]) : null;
+        if (acctName && (longP !== null || shortP !== null)) {
+          const key = acctName.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            results.push({
+              account: acctName,
+              shortLabel: formatVestFailAccountShortLabel(acctName),
+              long: longP,
+              short: shortP
+            });
+          }
+          i++;
+        }
+      }
+    }
+    return results;
+  }
+
+  let cachedMultiAccountFailPrices = [];
+
   function readAndBroadcastFailPrices() {
     const pageText = (document.body && document.body.innerText) || '';
     const lowerText = pageText.toLowerCase();
+
+    // 1. Check for Vest multi-account fail prices ("Est. Fail / Liq. Prices")
+    const parsedMulti = parseMultiAccountFailPricesFromText(pageText);
+    const hasShowPricesControl = /est\.?\s*fail\s*price[\s\S]{0,60}show\s*prices/i.test(pageText);
+
+    if (parsedMulti.length > 0) {
+      cachedMultiAccountFailPrices = parsedMulti;
+    } else if (!hasShowPricesControl) {
+      cachedMultiAccountFailPrices = [];
+    }
+
+    // 2. Single-account fail prices ("Est. Fail Price: Long $X / Short $Y")
     let searchFrom = 0;
     let bestPrices = null;
     while (searchFrom < lowerText.length) {
@@ -1730,7 +1823,15 @@
         if (prices.long !== null && prices.short !== null) break;
       }
     }
-    const nextPrices = bestPrices || { long: null, short: null };
+
+    const activeMulti = cachedMultiAccountFailPrices.length > 0 ? cachedMultiAccountFailPrices : [];
+    const nextPrices = activeMulti.length > 0
+      ? { long: null, short: null, accounts: activeMulti }
+      : {
+          long: bestPrices ? bestPrices.long : null,
+          short: bestPrices ? bestPrices.short : null,
+          accounts: []
+        };
     latestFailPrices = nextPrices;
     if (!settings || !normalizeFailLinesConfig(settings.failLines).enabled) return;
     const signature = JSON.stringify(nextPrices);

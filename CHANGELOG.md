@@ -1,6 +1,21 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.215`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.216`) are documented in this file.
+
+---
+
+## [v1.1.216] — 2026-12-13
+
+### 🎯 Vest Markets Multi-Account Per-Account Fail Price Lines (Desktop & Mobile)
+- **Multi-Account Fail Price Scraper (`content/content-isolated.js`)**:
+  - Updated `readAndBroadcastFailPrices()` with `parseMultiAccountFailPricesFromText()` and `formatVestFailAccountShortLabel()` to support Vest's new **`Est. Fail / Liq. Prices`** multi-account panel on both **Desktop** and **Mobile** (inline and stacked layouts), caching the per-account prices while `Show Prices` is active.
+- **Deduplicated Animated Lines with Red/Blue Close-Line Offsetting & No Warzone Cover (`content/content-main.js`)**:
+  - Added `buildVestMultiAccountFailFlags()`:
+    - Combines accounts with identical Long or Short fail prices onto a single line listing all affected account numbers/names (e.g., `Long Fail (130, 128)`).
+    - Automatically alternates **Red** (`is-breach`) and **Blue** (`is-breach-trade`) animated marching-ants lines & pills when adjacent fail prices are close to each other (`≤ 28px` vertically or `≤ 0.35%`).
+    - Renders **animated lines + pills only** (`showZone: false`) with **no warzone cover** in multi-account mode, while preserving single-account warzone cover behavior.
+- **Automated Regression Tests (`tests/vest-multi-account-fail-prices.test.js`)**:
+  - Added tests verifying Desktop & Mobile multi-account parsing, identical-price combining, Red/Blue close-line offsetting, and `showZone: false`.
 
 ---
 

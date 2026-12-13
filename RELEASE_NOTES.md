@@ -1,3 +1,11 @@
+Trading Cortex v1.1.216 — Vest Multi-Account Per-Account Fail Price Lines (Desktop & Mobile)
+
+- **Vest Multi-Account Fail Prices on Chart (`v1.1.216`)**:
+  - Updated Vest Markets fail price scraping (Desktop & Mobile) to read Vest's new **`Est. Fail / Liq. Prices`** multi-account breakdown.
+  - **Combined Identical Prices**: When two or more accounts share the exact same fail price, they are combined onto a single line showing all affected account numbers (e.g., `Long Fail (130, 128)`).
+  - **Red / Blue Offset for Close Lines**: Adjacent fail prices that sit close together automatically alternate between **Red** and **Blue** animated lines & pills so every level stays clearly readable.
+  - **Animated Line Only (No Warzone Cover)**: Multi-account fail prices render as clean animated marching-ants lines without the warzone fill cover.
+
 Trading Cortex v1.1.215 — Per-Perp Option to Hide Marks on Bars
 
 - **Hide Marks on Bars Per Perp (`v1.1.215`)**:
