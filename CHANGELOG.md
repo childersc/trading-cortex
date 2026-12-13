@@ -1,6 +1,15 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.225`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.226`) are documented in this file.
+
+---
+
+## [v1.1.226] — 2026-12-13
+
+### 📋 One-Tap `Paste SL · 50% Risk` Button in Order Entry (Desktop & Mobile)
+- **Clipboard SL Paste + 50% Available Balance Risk Sizing (`content/content-isolated.js`)**:
+  - Added **`📋 Paste SL · 50% Risk`** (`#vest-cortex-paste-sl-half-btn`) directly inside the Order Entry panel on both **Mobile** and **Desktop**.
+  - Tapping it reads the copied Stop Loss price from your clipboard (with a `prompt()` fallback if clipboard access is blocked), pastes it into the `SL` price field, and automatically calculates and fills the `Amount (USD)` field so your total trade risk equals **50% of your `Available` account balance** (accounting for round-trip fees and clamping safely to max buying power `Available × Leverage`).
 
 ---
 

@@ -121,4 +121,41 @@ console.log('=== Fee-Aware Order Entry & Net TP/SL Tests ===');
   console.log('  [PASS] Net-after-fees math verified (-$5 SL + $1 RT fee = -$6 net, +$10 TP - $1 RT fee = +$9 net)');
 }
 
+// 3. Paste SL & 50% Available Balance Risk sizing
+{
+  const fnClip = extractFunction(isolatedSrc, 'parseClipboardPriceValue');
+  const fnSize = extractFunction(isolatedSrc, 'computeHalfBalanceRiskAmountUsd');
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext([fnClip, fnSize].join('\n\n'), sandbox);
+
+  const p = sandbox.parseClipboardPriceValue(' $0.03810 ');
+  assert.strictEqual(p.value, 0.0381);
+  assert.strictEqual(p.raw, '0.03810');
+
+  // Available $1,000 -> target risk $500; entry $100, SL $90 (10% move), 0% fee, 10x lev -> $5,000 notional
+  const res = sandbox.computeHalfBalanceRiskAmountUsd({
+    availableUsd: 1000,
+    entryPrice: 100,
+    slPrice: 90,
+    leverage: 10,
+    feeRate: 0
+  });
+  assert.strictEqual(res.targetRiskUsd, 500);
+  assert.strictEqual(res.amountUsd, 5000);
+  assert.strictEqual(res.clamped, false);
+
+  // Tight SL exceeding max buying power clamps safely to Available * Leverage * 0.995
+  const clampedRes = sandbox.computeHalfBalanceRiskAmountUsd({
+    availableUsd: 4846.48,
+    entryPrice: 0.0387,
+    slPrice: 0.0385,
+    leverage: 2,
+    feeRate: 0.0003
+  });
+  assert.strictEqual(clampedRes.clamped, true);
+  assert.ok(clampedRes.amountUsd <= 4846.48 * 2);
+  console.log('  [PASS] Paste SL clipboard parsing & 50% Available Balance risk sizing verified');
+}
+
 console.log('ALL FEE-AWARE ORDER ENTRY TESTS PASSED!');

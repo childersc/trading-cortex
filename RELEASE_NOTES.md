@@ -1,3 +1,8 @@
+Trading Cortex v1.1.226 — One-Tap `Paste SL · 50% Risk` Button in Order Entry (Mobile & Desktop)
+
+- **Paste Copied SL & Auto-Size to 50% Available Balance Risk (`v1.1.226`)**:
+  - Added a **`📋 Paste SL · 50% Risk`** button right inside the Order Entry panel (Mobile & Desktop) that pastes your clipboard Stop Loss price into the SL field and automatically sizes `Amount (USD)` so your risk equals **50% of your `Available` balance** (clamped safely to max buying power).
+
 Trading Cortex v1.1.225 — Fix Hypernova Multiline Fee Scraping (`$0.30` → `$0.60` RT)
 
 - **Exact Live Exchange Fee Parsing (`v1.1.225`)**:

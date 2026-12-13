@@ -2116,6 +2116,217 @@
     }
   }
 
+  const ORDER_PASTE_SL_BTN_ID = 'vest-cortex-paste-sl-half-btn';
+
+  function setReactControlledInputValue(inputEl, valueStr) {
+    if (!inputEl) return false;
+    try {
+      const proto = Object.getPrototypeOf(inputEl);
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value')
+        || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+      if (desc && typeof desc.set === 'function') {
+        desc.set.call(inputEl, String(valueStr));
+      } else {
+        inputEl.value = String(valueStr);
+      }
+      inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function parseClipboardPriceValue(rawText) {
+    const clean = String(rawText || '').trim();
+    const m = clean.match(/\$?\s*([\d,]+(?:\.\d+)?)/);
+    if (!m) return null;
+    const val = Number(m[1].replace(/,/g, ''));
+    return Number.isFinite(val) && val > 0 ? { value: val, raw: m[1].replace(/,/g, '') } : null;
+  }
+
+  function computeHalfBalanceRiskAmountUsd({ availableUsd, entryPrice, slPrice, leverage = 1, feeRate = 0 } = {}) {
+    const avail = Number(availableUsd);
+    const entry = Number(entryPrice);
+    const sl = Number(slPrice);
+    const lev = Number.isFinite(Number(leverage)) && Number(leverage) > 0 ? Number(leverage) : 1;
+    const fRate = Number.isFinite(Number(feeRate)) && Number(feeRate) >= 0 ? Number(feeRate) : 0;
+    if (!Number.isFinite(avail) || avail <= 0 || !Number.isFinite(entry) || entry <= 0 || !Number.isFinite(sl) || sl <= 0) {
+      return null;
+    }
+    const distPct = Math.abs(entry - sl) / entry;
+    if (!Number.isFinite(distPct) || distPct <= 0) return null;
+    const targetRiskUsd = avail / 2;
+    const effectiveLossPct = distPct + (fRate * 2);
+    let amountUsd = targetRiskUsd / effectiveLossPct;
+    const maxBuyingPower = avail * lev * 0.995;
+    let clamped = false;
+    if (Number.isFinite(maxBuyingPower) && maxBuyingPower > 0 && amountUsd > maxBuyingPower) {
+      amountUsd = maxBuyingPower;
+      clamped = true;
+    }
+    return {
+      targetRiskUsd: Number(targetRiskUsd.toFixed(2)),
+      amountUsd: Number(amountUsd.toFixed(2)),
+      distPct: Number((distPct * 100).toFixed(4)),
+      clamped
+    };
+  }
+
+  function findOrderPanelSlPriceInput(panel) {
+    if (!panel) return null;
+    const inputs = Array.from(panel.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])'));
+    // Prefer an input inside a row labeled "SL" that is the price input (typically the last input in that row, or has placeholder "--" / "Price")
+    for (const el of inputs) {
+      const row = el.closest ? el.closest('div') : null;
+      const parentRow = row && row.parentElement ? row.parentElement : row;
+      const rowText = (parentRow && (parentRow.innerText || parentRow.textContent) || '').trim();
+      if (/^SL\b/i.test(rowText) || /\bStop\s*Loss\b/i.test(rowText)) {
+        const rowInputs = parentRow ? Array.from(parentRow.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])')) : [el];
+        // Pick the price input (usually the last input in the SL row, after the % input)
+        if (rowInputs.length > 0) return rowInputs[rowInputs.length - 1];
+      }
+    }
+    // Fallback by placeholder / aria-label
+    return inputs.find(el => /stop\s*loss|\bsl\b/i.test(`${el.placeholder || ''} ${el.getAttribute('aria-label') || ''} ${el.name || ''}`)) || null;
+  }
+
+  function findOrderPanelAmountInput(panel) {
+    if (!panel) return null;
+    const inputs = Array.from(panel.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])'));
+    for (const el of inputs) {
+      const wrap = el.closest ? el.closest('div') : null;
+      const outer = wrap && wrap.parentElement ? wrap.parentElement : wrap;
+      const txt = (outer && (outer.innerText || outer.textContent) || '').trim();
+      if (/^Amount\b|^Size\b/i.test(txt) || /\bUSD\b/i.test(txt)) {
+        if (!/^SL\b|^TP\b|^Price\b/i.test(txt)) return el;
+      }
+    }
+    return inputs[0] || null;
+  }
+
+  function scrapeOrderPanelAvailableAndEntry(panel) {
+    const panelText = (panel && (panel.innerText || panel.textContent)) || '';
+    const pageText = (document.body && document.body.innerText) || '';
+
+    // Available balance: "Available $4,846.48"
+    const availMatch = panelText.match(/Available[\s:\r\n]*\$\s*([\d,]+(?:\.\d+)?)/i)
+      || pageText.match(/Available[\s:\r\n]*\$\s*([\d,]+(?:\.\d+)?)/i);
+    const availableUsd = availMatch ? Number(availMatch[1].replace(/,/g, '')) : null;
+
+    // Leverage: "2x", "25x"
+    const levMatch = panelText.match(/Leverage[\s:\r\n]*(\d+(?:\.\d+)?)\s*x/i)
+      || panelText.match(/\b(\d+(?:\.\d+)?)\s*x\b/i);
+    const leverage = levMatch ? Number(levMatch[1]) : 1;
+
+    // Entry price: Limit price input if present & positive, else Mark price / live telemetry
+    let entryPrice = null;
+    if (panel) {
+      const inputs = Array.from(panel.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])'));
+      for (const el of inputs) {
+        const outer = el.closest && el.closest('div') && el.closest('div').parentElement;
+        const txt = (outer && (outer.innerText || outer.textContent) || '').trim();
+        if (/^Price\b/i.test(txt)) {
+          const v = Number(String(el.value || '').replace(/,/g, ''));
+          if (Number.isFinite(v) && v > 0) { entryPrice = v; break; }
+        }
+      }
+    }
+    if (!entryPrice) {
+      const markMatch = pageText.match(/Mark[\s:\r\n]*\$\s*([\d,]+(?:\.\d+)?)/i);
+      if (markMatch) {
+        const v = Number(markMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v > 0) entryPrice = v;
+      }
+    }
+    if (!entryPrice && typeof latestChartMarketTelemetry === 'object' && latestChartMarketTelemetry && Number.isFinite(Number(latestChartMarketTelemetry.price))) {
+      entryPrice = Number(latestChartMarketTelemetry.price);
+    }
+
+    return { availableUsd, leverage, entryPrice };
+  }
+
+  function updateOrderEntryPasteSlButton() {
+    if (!isTopWindow) return;
+    const panel = typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null;
+    const existing = document.getElementById(ORDER_PASTE_SL_BTN_ID);
+    if (!panel) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+    if (existing && panel.contains(existing)) return;
+
+    const btn = existing || document.createElement('button');
+    btn.id = ORDER_PASTE_SL_BTN_ID;
+    btn.type = 'button';
+    btn.textContent = '📋 Paste SL · 50% Risk';
+    btn.title = 'Paste copied Stop Loss price from clipboard and size position so Risk = 50% of Available Balance';
+    btn.style.cssText = 'width:100%;margin:6px 0;padding:7px 10px;border-radius:8px;border:1px solid rgba(168,85,247,0.55);background:rgba(168,85,247,0.16);color:#e9d5ff;font-size:11.5px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.15s ease;';
+
+    btn.onclick = async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const origLabel = '📋 Paste SL · 50% Risk';
+      let rawClip = '';
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+          rawClip = await navigator.clipboard.readText();
+        }
+      } catch (e) {}
+      if (!rawClip) {
+        try { rawClip = window.prompt('Paste Stop Loss price:', '') || ''; } catch (e) {}
+      }
+      const parsed = parseClipboardPriceValue(rawClip);
+      if (!parsed) {
+        btn.textContent = '⚠ No valid price in clipboard';
+        setTimeout(() => { btn.textContent = origLabel; }, 2200);
+        return;
+      }
+
+      const slInput = findOrderPanelSlPriceInput(panel);
+      if (slInput) {
+        setReactControlledInputValue(slInput, parsed.raw);
+      }
+
+      const { availableUsd, leverage, entryPrice } = scrapeOrderPanelAvailableAndEntry(panel);
+      const feeCfg = normalizeFeeGuardConfig(settings && settings.feeGuard);
+      const feeSnap = parseOrderTicketFeeSnapshot(panel.innerText || panel.textContent || '', feeCfg.fallbackFeePct);
+      const sizing = computeHalfBalanceRiskAmountUsd({
+        availableUsd,
+        entryPrice,
+        slPrice: parsed.value,
+        leverage,
+        feeRate: feeCfg.enabled ? feeSnap.feeRate : 0
+      });
+
+      if (sizing) {
+        const amtInput = findOrderPanelAmountInput(panel);
+        if (amtInput) {
+          setReactControlledInputValue(amtInput, sizing.amountUsd.toFixed(2));
+        }
+        btn.textContent = `✓ SL $${parsed.raw} · Amt $${sizing.amountUsd.toLocaleString('en-US')}${sizing.clamped ? ' (Max)' : ''}`;
+      } else {
+        btn.textContent = slInput ? `✓ Pasted SL $${parsed.raw}` : '⚠ Open TP/SL first';
+      }
+      setTimeout(() => { btn.textContent = origLabel; }, 2600);
+    };
+
+    // Mount right above the Submit button (or right below the Fee banner)
+    const feeBanner = document.getElementById(ORDER_FEE_BANNER_ID);
+    if (feeBanner && feeBanner.parentElement && panel.contains(feeBanner)) {
+      feeBanner.parentElement.insertBefore(btn, feeBanner.nextSibling);
+    } else {
+      const submitBtn = Array.from(panel.querySelectorAll('button')).find(b =>
+        /^(buy\s*\/\s*long|sell\s*\/\s*short|buy\s+long|sell\s+short|long\b|short\b|place\s+order)/i.test((b.innerText || b.textContent || '').trim())
+      );
+      if (submitBtn && submitBtn.parentElement && panel.contains(submitBtn.parentElement)) {
+        submitBtn.parentElement.insertBefore(btn, submitBtn);
+      } else {
+        panel.appendChild(btn);
+      }
+    }
+  }
+
   const failPricesInterval = setInterval(() => {
     if (!isExtensionValid()) {
       clearInterval(failPricesInterval);
@@ -2123,6 +2334,7 @@
     }
     readAndBroadcastFailPrices();
     updateOrderEntryFeeBanner();
+    updateOrderEntryPasteSlButton();
   }, 500);
 
   function readAndBroadcastEstimatedPnl() {
