@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.218`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.219`) are documented in this file.
+
+---
+
+## [v1.1.219] — 2026-12-13
+
+### 📌 Keep Vest Multi-Account `Show Prices` (`Est. Fail / Liq. Prices`) Toggled Open
+- **Auto-Open & Stay-Open Guard (`content/content-isolated.js`)**:
+  - Added `findVestShowPricesTrigger()` and `keepVestShowPricesOpen()` to automatically open Vest's `Show Prices` (`Est. Fail / Liq. Prices`) panel on both **Desktop** and **Mobile** (via hover events + click fallback) and block `mouseleave`/`pointerleave`/`blur` close events while it is open so per-account fail prices stay visible and continuously updated at all times.
 
 ---
 

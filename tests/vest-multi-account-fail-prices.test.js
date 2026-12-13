@@ -61,6 +61,11 @@ console.log('=== Vest Multi-Account Fail Prices Tests ===');
   assert.strictEqual(parsedMobile[1].long, 48468.5);
   assert.strictEqual(parsedMobile[1].short, null);
   console.log('  [PASS] Desktop & Mobile Est. Fail / Liq. Prices text parsing');
+
+  // Verify Show Prices auto-keep-open helper is present and wired
+  assert.ok(isolatedSrc.includes('function keepVestShowPricesOpen('), 'keepVestShowPricesOpen helper must be defined');
+  assert.ok(isolatedSrc.includes('keepVestShowPricesOpen(parsedMulti.length > 0)'), 'readAndBroadcastFailPrices must keep Show Prices open');
+  console.log('  [PASS] Show Prices auto-keep-open wiring verified');
 }
 
 // 2. Test main-world deduplication, Red/Blue close-line offsetting, and no-warzone cover

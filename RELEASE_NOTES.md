@@ -1,3 +1,8 @@
+Trading Cortex v1.1.219 — Keep Vest `Show Prices` (`Est. Fail / Liq. Prices`) Toggled Open
+
+- **Always-Open Multi-Account Fail Prices (`v1.1.219`)**:
+  - Automatically opens Vest's **`Show Prices`** (`Est. Fail / Liq. Prices`) popover on both **Desktop** and **Mobile** and prevents hover-leave/blur from closing it, keeping every account's live fail price visible in the order ticket and continuously synced to the chart.
+
 Trading Cortex v1.1.218 — Position-Side Fail Price Filtering (Desktop & Mobile)
 
 - **Only Show Your Open Position's Fail Price (`v1.1.218`)**:

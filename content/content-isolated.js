@@ -1787,6 +1787,76 @@
   }
 
   let cachedMultiAccountFailPrices = [];
+  let lastVestShowPricesTriggerAt = 0;
+
+  function findVestShowPricesTrigger() {
+    try {
+      const candidates = document.querySelectorAll('button, span, div, a, [role="button"]');
+      for (const el of candidates) {
+        if (!el || el.childElementCount > 2) continue;
+        const txt = (el.textContent || '').trim();
+        if (!/^show\s+prices$/i.test(txt)) continue;
+        const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          return el;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function keepVestShowPricesOpen(isAlreadyOpen) {
+    const trigger = findVestShowPricesTrigger();
+    if (!trigger) return false;
+
+    // Install one-time hover-leave/blur guard so Radix HoverCard/Tooltip/Popover stays open
+    if (!trigger.__cortexKeepShowPricesGuarded) {
+      trigger.__cortexKeepShowPricesGuarded = true;
+      const blockClose = (ev) => {
+        try {
+          const textNow = (document.body && document.body.innerText) || '';
+          if (/est\.?\s*fail\s*\/\s*liq\.?\s*prices/i.test(textNow)) {
+            ev.stopImmediatePropagation();
+          }
+        } catch (e) {}
+      };
+      ['mouseleave', 'pointerleave', 'mouseout', 'pointerout', 'blur'].forEach(evtName => {
+        try { trigger.addEventListener(evtName, blockClose, true); } catch (e) {}
+      });
+    }
+
+    if (isAlreadyOpen) return true;
+
+    const now = Date.now();
+    if (now - lastVestShowPricesTriggerAt < 1200) return false;
+    lastVestShowPricesTriggerAt = now;
+
+    // 1. Dispatch hover events (opens Radix HoverCard / Tooltip on Desktop)
+    try {
+      const rect = trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : { left: 0, top: 0, width: 10, height: 10 };
+      const cx = Math.round(rect.left + rect.width / 2);
+      const cy = Math.round(rect.top + rect.height / 2);
+      ['pointerover', 'pointerenter', 'mouseover', 'mouseenter'].forEach(type => {
+        try {
+          const Ctor = type.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+          trigger.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+        } catch (e) {}
+      });
+    } catch (e) {}
+
+    // 2. Fallback click after 120ms if hover alone didn't open it (Popovers & Mobile tap)
+    try {
+      setTimeout(() => {
+        try {
+          const textAfter = (document.body && document.body.innerText) || '';
+          if (/est\.?\s*fail\s*\/\s*liq\.?\s*prices/i.test(textAfter)) return;
+          if (typeof trigger.click === 'function') trigger.click();
+        } catch (e) {}
+      }, 120);
+    } catch (e) {}
+
+    return true;
+  }
 
   function readAndBroadcastFailPrices() {
     const pageText = (document.body && document.body.innerText) || '';
@@ -1797,6 +1867,10 @@
     const hasShowPricesControl = /est\.?\s*fail\s*price[\s\S]{0,60}show\s*prices/i.test(pageText);
     const hasUsingMultiAccounts = /using\s+[2-9]\d*\s+accounts/i.test(pageText);
     const isMultiAccountMode = Boolean(parsedMulti.length > 0 || hasShowPricesControl || hasUsingMultiAccounts);
+
+    if (hasShowPricesControl) {
+      keepVestShowPricesOpen(parsedMulti.length > 0);
+    }
 
     if (parsedMulti.length > 0) {
       cachedMultiAccountFailPrices = parsedMulti;
