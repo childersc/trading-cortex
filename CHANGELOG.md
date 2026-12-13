@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.221`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.222`) are documented in this file.
+
+---
+
+## [v1.1.222] — 2026-12-13
+
+### 🛡️ Removed Synthetic Click from `Show Prices` Auto-Open (Zero Menu Dismissal)
+- **Hover-Only `keepVestShowPricesOpen()` (`content/content-isolated.js`)**:
+  - Removed the synthetic `trigger.click()` fallback so `keepVestShowPricesOpen()` never dispatches document-level click events that could close the Cortex pill dropdown, Market Selector, or any other menu/popover.
 
 ---
 

@@ -1,3 +1,8 @@
+Trading Cortex v1.1.222 — Remove Synthetic Click on `Show Prices` (Fix Cortex Pill & Menu Dismissal)
+
+- **Zero Click-Outside Interference (`v1.1.222`)**:
+  - Removed the synthetic `trigger.click()` fallback from `keepVestShowPricesOpen()` so it uses hover events only and can never close the Cortex pill menu, Market Selector, or any other dropdown.
+
 Trading Cortex v1.1.221 — Fix Cortex Pill Menu Closing While Keeping `Show Prices` Open
 
 - **Never Dismiss the Cortex Pill Dropdown (`v1.1.221`)**:

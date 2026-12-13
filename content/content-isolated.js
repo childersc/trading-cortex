@@ -1875,7 +1875,7 @@
     if (now - lastVestShowPricesTriggerAt < 1200) return false;
     lastVestShowPricesTriggerAt = now;
 
-    // 1. Dispatch hover events (opens Radix HoverCard / Tooltip on Desktop without dismissing menus)
+    // Dispatch hover events ONLY (opens Radix HoverCard / Tooltip without EVER firing a click-outside event!)
     try {
       const rect = trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : { left: 0, top: 0, width: 10, height: 10 };
       const cx = Math.round(rect.left + rect.width / 2);
@@ -1886,18 +1886,6 @@
           trigger.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
         } catch (e) {}
       });
-    } catch (e) {}
-
-    // 2. Fallback click after 120ms ONLY if still no other overlay/input is active (Popovers & Mobile tap)
-    try {
-      setTimeout(() => {
-        try {
-          if (isAnotherUiOverlayOrInputActive()) return;
-          const textAfter = (document.body && document.body.innerText) || '';
-          if (/est\.?\s*fail\s*\/\s*liq\.?\s*prices/i.test(textAfter)) return;
-          if (typeof trigger.click === 'function') trigger.click();
-        } catch (e) {}
-      }, 120);
     } catch (e) {}
 
     return true;
