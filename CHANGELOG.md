@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.219`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.220`) are documented in this file.
+
+---
+
+## [v1.1.220] — 2026-12-13
+
+### 🛡️ Fixed `Show Prices` Auto-Open Dismissing Market Selector & Dropdowns
+- **Active Overlay & Input Guard (`content/content-isolated.js`)**:
+  - Added `isAnotherUiOverlayOrInputActive()` inside `keepVestShowPricesOpen()` so Cortex never dispatches hover/click triggers on `Show Prices` while any input/search box is focused or any other dropdown, market selector, menu, or modal is open.
 
 ---
 

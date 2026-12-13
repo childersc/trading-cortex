@@ -1,3 +1,8 @@
+Trading Cortex v1.1.220 — Fix Market Selector / Dropdowns Closing While Keeping `Show Prices` Open
+
+- **Never Dismiss Active Menus or Search Boxes (`v1.1.220`)**:
+  - `keepVestShowPricesOpen()` now pauses whenever an input/search field is focused or any other dropdown/popover/modal (such as Vest's Market Selector) is open, preventing accidental dismissal on Desktop and Mobile.
+
 Trading Cortex v1.1.219 — Keep Vest `Show Prices` (`Est. Fail / Liq. Prices`) Toggled Open
 
 - **Always-Open Multi-Account Fail Prices (`v1.1.219`)**:

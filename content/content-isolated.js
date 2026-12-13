@@ -1805,6 +1805,29 @@
     return null;
   }
 
+  function isAnotherUiOverlayOrInputActive() {
+    try {
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+        return true;
+      }
+      const overlays = document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-state="open"]');
+      for (const el of overlays) {
+        if (!el || el.closest && el.closest('#vest-cortex-settings-modal, #vest-cortex-dropdown-menu')) return true;
+        const txt = (el.textContent || '').trim();
+        if (/est\.?\s*fail\s*\/\s*liq\.?\s*prices/i.test(txt) || /^show\s+prices$/i.test(txt)) continue;
+        // Skip small inline pills/switches/tabs; only treat real popovers/menus/search boxes as active overlays
+        const role = el.getAttribute && el.getAttribute('role');
+        const isPopper = el.hasAttribute && el.hasAttribute('data-radix-popper-content-wrapper');
+        if (role === 'dialog' || role === 'menu' || role === 'listbox' || isPopper) {
+          const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          if (r && r.width > 80 && r.height > 60) return true;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function keepVestShowPricesOpen(isAlreadyOpen) {
     const trigger = findVestShowPricesTrigger();
     if (!trigger) return false;
@@ -1827,11 +1850,14 @@
 
     if (isAlreadyOpen) return true;
 
+    // Never interfere with the user's open Market Selector, dropdowns, modals, or focused inputs!
+    if (isAnotherUiOverlayOrInputActive()) return false;
+
     const now = Date.now();
     if (now - lastVestShowPricesTriggerAt < 1200) return false;
     lastVestShowPricesTriggerAt = now;
 
-    // 1. Dispatch hover events (opens Radix HoverCard / Tooltip on Desktop)
+    // 1. Dispatch hover events (opens Radix HoverCard / Tooltip on Desktop without dismissing menus)
     try {
       const rect = trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : { left: 0, top: 0, width: 10, height: 10 };
       const cx = Math.round(rect.left + rect.width / 2);
@@ -1844,10 +1870,11 @@
       });
     } catch (e) {}
 
-    // 2. Fallback click after 120ms if hover alone didn't open it (Popovers & Mobile tap)
+    // 2. Fallback click after 120ms ONLY if still no other overlay/input is active (Popovers & Mobile tap)
     try {
       setTimeout(() => {
         try {
+          if (isAnotherUiOverlayOrInputActive()) return;
           const textAfter = (document.body && document.body.innerText) || '';
           if (/est\.?\s*fail\s*\/\s*liq\.?\s*prices/i.test(textAfter)) return;
           if (typeof trigger.click === 'function') trigger.click();
