@@ -1979,18 +1979,22 @@
   let lastSentOrderEntryFeeSig = '';
 
   function parseOrderTicketFeeSnapshot(panelText, fallbackFeePct = 0.035) {
-    const text = String(panelText || '');
-    const orderValMatch = text.match(/Order\s+Value\s*[:\s]*\$\s*([\d,]+(?:\.\d+)?)/i)
-      || text.match(/Position\s+Value\s*[:\s]*\$\s*([\d,]+(?:\.\d+)?)/i)
-      || text.match(/Notional\s*[:\s]*\$\s*([\d,]+(?:\.\d+)?)/i);
+    // Strip our own injected banner text if present so we never self-scrape
+    const text = String(panelText || '')
+      .replace(/Est\.?\s*Fee:\s*\$[\d,.]+\s*entry\s*·\s*\$[\d,.]+\s*RT[^\n]*/gi, '')
+      .replace(/⚠\s*HIGH\s*FEE:[^\n]*/gi, '');
+    const orderValMatch = text.match(/Order\s+Value[\s:\r\n]*\$\s*([\d,]+(?:\.\d+)?)/i)
+      || text.match(/Position\s+Value[\s:\r\n]*\$\s*([\d,]+(?:\.\d+)?)/i)
+      || text.match(/Notional[\s:\r\n]*\$\s*([\d,]+(?:\.\d+)?)/i);
     const orderValueUsd = orderValMatch ? Number(orderValMatch[1].replace(/,/g, '')) : null;
 
-    // Match patterns like: "Fee  $0.0100 / 0.01%", "Fees  $0.87 · 0.035%", "Fee  $0.50", "Est. Fee  0.035%"
-    const feeLineMatch = text.match(/(?:Est\.?\s*)?Fees?\b[^\n]{0,80}/i);
+    // Match single-line ("Fee $0.0100 / 0.01%", "Fees $0.87 · 0.035%") AND multi-line ("Fee\n$0.30")
     let entryFeeUsd = null;
     let feePct = null;
-    if (feeLineMatch) {
-      const feeLine = feeLineMatch[0];
+    const feeBlockMatch = text.match(/(?:^|[\r\n])\s*(?:Est\.?\s*)?Fees?\b[\s:\r\n]*([^\r\n]{0,60})/i)
+      || text.match(/(?:Est\.?\s*)?Fees?\b[\s:\r\n]*([^\r\n]{0,60})/i);
+    if (feeBlockMatch) {
+      const feeLine = feeBlockMatch[1] || feeBlockMatch[0];
       const usdMatch = feeLine.match(/\$\s*([\d,]+(?:\.\d+)?)/);
       const pctMatch = feeLine.match(/([\d]+(?:\.\d+)?)\s*%/);
       if (usdMatch) {

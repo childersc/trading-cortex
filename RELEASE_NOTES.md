@@ -1,3 +1,8 @@
+Trading Cortex v1.1.225 — Fix Hypernova Multiline Fee Scraping (`$0.30` → `$0.60` RT)
+
+- **Exact Live Exchange Fee Parsing (`v1.1.225`)**:
+  - Fixed `parseOrderTicketFeeSnapshot()` to read Hypernova's multiline `Fee\n$0.30` row accurately and ignore Cortex's own fee banner text, so both the Order Entry banner and chart Entry/TP/SL net PnL reflect the exact exchange fee.
+
 Trading Cortex v1.1.224 — Fee-Aware Order Entry, High-Fee Alerts & Net-After-Fees Entry / TP / SL
 
 - **Order Entry Fee Banner & High-Fee Alert (`v1.1.224`)**:

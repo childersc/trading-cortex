@@ -54,6 +54,15 @@ console.log('=== Fee-Aware Order Entry & Net TP/SL Tests ===');
   assert.strictEqual(vestSnap.roundTripFeeUsd, 1.0);
   assert.strictEqual(vestSnap.feeRate, 0.0005);
 
+  // Hypernova multiline layout ("Fee\n$0.30") with our own banner present above it
+  const hnSnap = sandbox.parseOrderTicketFeeSnapshot(
+    'Est. Fee: $0.37 entry · $0.74 RT 0.074% RT\nOrder Value\n$1,005.76\nMargin Req.\n$335.25\nFee\n$0.30',
+    0.035
+  );
+  assert.strictEqual(hnSnap.orderValueUsd, 1005.76);
+  assert.strictEqual(hnSnap.entryFeeUsd, 0.3, 'Must read Hypernova multiline Fee $0.30 and ignore our own banner');
+  assert.strictEqual(hnSnap.roundTripFeeUsd, 0.6, 'Round-trip fee must be $0.60');
+
   const fallbackSnap = sandbox.parseOrderTicketFeeSnapshot('Order Value $2,000.00', 0.05);
   assert.strictEqual(fallbackSnap.entryFeeUsd, 1.0);
   assert.strictEqual(fallbackSnap.roundTripFeeUsd, 2.0);

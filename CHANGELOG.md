@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.224`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.225`) are documented in this file.
+
+---
+
+## [v1.1.225] — 2026-12-13
+
+### 🔧 Fixed Hypernova Multiline `Fee` Scraping & Banner Self-Scraping
+- **Exact Live Exchange Fee Extraction (`content/content-isolated.js`)**:
+  - Updated `parseOrderTicketFeeSnapshot()` to strip Cortex's own injected `#vest-cortex-order-fee-banner` text and match multiline `Fee\n$0.30` / `Order Value\n$1,005.76` rows (Hypernova flex-between layout), ensuring exact `$0.30 entry · $0.60 RT` fees on both the Order Entry banner and chart Entry/TP/SL net PnL.
 
 ---
 
