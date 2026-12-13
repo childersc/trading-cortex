@@ -1,3 +1,8 @@
+Trading Cortex v1.1.221 — Fix Cortex Pill Menu Closing While Keeping `Show Prices` Open
+
+- **Never Dismiss the Cortex Pill Dropdown (`v1.1.221`)**:
+  - `isAnotherUiOverlayOrInputActive()` now also detects `#vest-studio-dropdown-menu`, Cortex settings, and account switcher menus so the Cortex pill dropdown stays open cleanly on both Desktop and Mobile.
+
 Trading Cortex v1.1.220 — Fix Market Selector / Dropdowns Closing While Keeping `Show Prices` Open
 
 - **Never Dismiss Active Menus or Search Boxes (`v1.1.220`)**:

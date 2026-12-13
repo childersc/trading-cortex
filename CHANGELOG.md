@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.220`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.221`) are documented in this file.
+
+---
+
+## [v1.1.221] — 2026-12-13
+
+### 🛡️ Fixed `Show Prices` Auto-Open Closing Cortex Pill Dropdown & Menus
+- **Cortex Pill & Menu Guard (`content/content-isolated.js`)**:
+  - Extended `isAnotherUiOverlayOrInputActive()` to detect Cortex's own open menus and modals (`#vest-studio-dropdown-menu`, `#vest-cortex-settings-modal`, account switcher menus, modal backdrops) so the Cortex pill dropdown never closes while `Show Prices` auto-open is active.
 
 ---
 

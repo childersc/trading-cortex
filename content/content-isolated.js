@@ -1811,9 +1811,27 @@
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
         return true;
       }
+      // Check Cortex's own open menus/modals/dropdowns (Cortex pill menu, settings, account switcher)
+      const cortexOpenSelectors = [
+        '#vest-studio-dropdown-menu',
+        '#vest-cortex-settings-modal',
+        '#vest-cortex-dropdown-menu',
+        '#vest-mobile-acct-menu',
+        '#vest-desktop-acct-menu',
+        '#vest-hn-desktop-acct-menu',
+        '.vest-modal-backdrop',
+        '.vest-studio-dropdown-menu'
+      ];
+      for (const sel of cortexOpenSelectors) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const st = window.getComputedStyle ? window.getComputedStyle(el) : null;
+        if (st && (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0')) continue;
+        const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (r && r.width > 10 && r.height > 10) return true;
+      }
       const overlays = document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-state="open"]');
       for (const el of overlays) {
-        if (!el || el.closest && el.closest('#vest-cortex-settings-modal, #vest-cortex-dropdown-menu')) return true;
         const txt = (el.textContent || '').trim();
         if (/est\.?\s*fail\s*\/\s*liq\.?\s*prices/i.test(txt) || /^show\s+prices$/i.test(txt)) continue;
         // Skip small inline pills/switches/tabs; only treat real popovers/menus/search boxes as active overlays
