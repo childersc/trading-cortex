@@ -16550,7 +16550,7 @@
     }
   }
 
-  function buildVestMultiAccountFailFlags(accounts, plausible, computeFillDir, priceToY) {
+  function buildVestMultiAccountFailFlags(accounts, plausible, computeFillDir, priceToY, activePosSide = null) {
     const out = [];
     if (!Array.isArray(accounts) || accounts.length === 0) return out;
     const isPlausible = typeof plausible === 'function' ? plausible : (px => Number.isFinite(Number(px)) && Number(px) > 0);
@@ -16619,8 +16619,14 @@
       });
     };
 
-    buildSide('short');
-    buildSide('long');
+    if (activePosSide === 'long') {
+      buildSide('long');
+    } else if (activePosSide === 'short') {
+      buildSide('short');
+    } else {
+      buildSide('short');
+      buildSide('long');
+    }
     return out;
   }
 
@@ -16716,15 +16722,16 @@
       }
     }
     if (failLinesEnabled && liveFailPrices) {
+      const activePosSide = (pos && (pos.side === 'long' || pos.side === 'short')) ? pos.side : null;
       const multiAccounts = Array.isArray(liveFailPrices.accounts) ? liveFailPrices.accounts : [];
       if (isVestMultiAccountActive) {
-        const multiFlags = buildVestMultiAccountFailFlags(multiAccounts, plausible, computeFillDir, priceToY);
+        const multiFlags = buildVestMultiAccountFailFlags(multiAccounts, plausible, computeFillDir, priceToY, activePosSide);
         for (const mf of multiFlags) {
           flags.push(mf);
         }
       } else {
-        const safeFailShort = plausible(liveFailPrices.short) ? Number(liveFailPrices.short) : null;
-        const safeFailLong = plausible(liveFailPrices.long) ? Number(liveFailPrices.long) : null;
+        const safeFailShort = (activePosSide !== 'long' && plausible(liveFailPrices.short)) ? Number(liveFailPrices.short) : null;
+        const safeFailLong = (activePosSide !== 'short' && plausible(liveFailPrices.long)) ? Number(liveFailPrices.long) : null;
         if (safeFailShort !== null && !hasSimilar('breach', safeFailShort)) {
           flags.push({
             id: 'vest-fail-short',

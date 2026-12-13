@@ -1,3 +1,8 @@
+Trading Cortex v1.1.218 — Position-Side Fail Price Filtering (Desktop & Mobile)
+
+- **Only Show Your Open Position's Fail Price (`v1.1.218`)**:
+  - When you are **Long**, Cortex now shows only the **Long** fail price(s); when you are **Short**, it shows only the **Short** fail price(s) — across both single-account and multi-account modes on Desktop and Mobile. When flat, both sides display as before.
+
 Trading Cortex v1.1.217 — Vest Multi-Account Fail Lines Cleanup (Desktop & Mobile)
 
 - **No `Add Stop Loss` on Multi-Account Fail Lines (`v1.1.217`)**:

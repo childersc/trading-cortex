@@ -103,6 +103,13 @@ console.log('=== Vest Multi-Account Fail Prices Tests ===');
   assert.strictEqual(shortFlags[2].kind, 'breach', 'Farther Short line resets to Red (breach)');
 
   console.log('  [PASS] Identical price deduplication, Red/Blue close-line offsetting & showZone: false');
+
+  // Open position side filtering: LONG shows only Long fail prices; SHORT shows only Short fail prices
+  const longOnlyFlags = sandbox.buildVestMultiAccountFailFlags(accounts, () => true, (_, d) => d, priceToY, 'long');
+  assert.ok(longOnlyFlags.length === 2 && longOnlyFlags.every(f => f.multiFailSide === 'long'), 'Open LONG position must only show Long fail prices');
+  const shortOnlyFlags = sandbox.buildVestMultiAccountFailFlags(accounts, () => true, (_, d) => d, priceToY, 'short');
+  assert.ok(shortOnlyFlags.length === 3 && shortOnlyFlags.every(f => f.multiFailSide === 'short'), 'Open SHORT position must only show Short fail prices');
+  console.log('  [PASS] Open position side filtering (LONG -> Long fail only, SHORT -> Short fail only)');
 }
 
 console.log('ALL VEST MULTI-ACCOUNT FAIL PRICE TESTS PASSED!');

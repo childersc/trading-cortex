@@ -1,6 +1,16 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.217`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.218`) are documented in this file.
+
+---
+
+## [v1.1.218] — 2026-12-13
+
+### 🎯 Show Only Active Position Side's Fail Price When In a Trade
+- **Position-Side Fail Price Filtering (`content/content-main.js`)**:
+  - When an open **Long** position is active, only the **Long** fail price(s) are shown on the chart (both single-account and multi-account).
+  - When an open **Short** position is active, only the **Short** fail price(s) are shown on the chart (both single-account and multi-account).
+  - When flat (no open position), both Long and Short fail prices continue to display.
 
 ---
 
