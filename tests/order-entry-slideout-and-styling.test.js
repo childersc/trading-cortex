@@ -39,7 +39,7 @@ function extractRange(src, startMarker, endMarker) {
 
   assert.deepStrictEqual(
     Array.from(ctx.WORKSPACE_PANELS_SUPPORTED_FIRM_IDS),
-    ['hypernova', 'myfundedperpetuals', 'vestmarkets', 'kalshipro']
+    ['hypernova', 'myfundedperpetuals', 'goatfundedperpetuals', 'vestmarkets', 'kalshipro']
   );
 
   const normalized = ctx.normalizePerpFirmsConfig([

@@ -204,7 +204,7 @@ function extractBlock(src, startMarker, endMarker) {
   assert.strictEqual(fmtCtx.formatHypernovaOrderPrice(0.642, 2, 'kalshipro'), '0.64');
 
   // Verify rollout to Hypernova, My Funded Perpetuals, and Kalshi Pro (with Vest Markets excluded)
-  assert.strictEqual(isolatedSrc.includes("const CHART_VISUALS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'kalshipro'];"), true);
+  assert.strictEqual(isolatedSrc.includes("const CHART_VISUALS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'goatfundedperpetuals', 'kalshipro'];"), true);
   assert.strictEqual(isolatedSrc.includes('#take-profit-price'), true);
   assert.strictEqual(isolatedSrc.includes('#stop-loss-price'), true);
   assert.strictEqual(isolatedSrc.includes('isChartVisualsHost()'), true);
@@ -2498,7 +2498,7 @@ function extractBlock(src, startMarker, endMarker) {
       }
 
       // Structural UI, main-world & CSS checks
-      assert.strictEqual(isolatedSrc.includes("const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets', 'kalshipro']"), true);
+      assert.strictEqual(isolatedSrc.includes("const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'goatfundedperpetuals', 'vestmarkets', 'kalshipro']"), true);
       assert.strictEqual(isolatedSrc.includes('let isApplyingWorkspaceLayout = false;'), true, 'Workspace layout must have re-entrancy guard');
       assert.strictEqual(isolatedSrc.includes('let isDispatchingSyntheticResize = false;'), true, 'Synthetic resize dispatch must be guarded against feedback loops');
       assert.strictEqual(isolatedSrc.includes('id="vest-pf-hn-show-orderbook"'), true);

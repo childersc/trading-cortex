@@ -2842,7 +2842,7 @@
     };
   }
 
-  const CHART_VISUALS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'kalshipro'];
+  const CHART_VISUALS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'goatfundedperpetuals', 'kalshipro'];
 
   const DEFAULT_HYPERNOVA_VISUALS = {
     enabled: true,
@@ -3150,9 +3150,40 @@
     return activeCount > 0 ? `${activeCount} ON` : 'IDE';
   }
 
-  const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'vestmarkets', 'kalshipro'];
+  const WORKSPACE_PANELS_SUPPORTED_FIRM_IDS = ['hypernova', 'myfundedperpetuals', 'goatfundedperpetuals', 'vestmarkets', 'kalshipro'];
 
   const DEFAULT_PERP_FIRMS = [
+    {
+      id: "goatfundedperpetuals",
+      name: "Goat Funded Perpetuals",
+      url: "https://trade.goatfundedperpetuals.com/terminal",
+      matchPatterns: ["goatfundedperpetuals.com", "trade.goatfundedperpetuals.com"],
+      enabled: true,
+      isBuiltin: true,
+      enableTimeframeFavorites: false,
+      accountTier: "Evaluation / Funded",
+      topBarMode: "auto",
+      customTopBarOffsetPx: 0,
+      barMarginBottom: 8,
+      headerHeightPx: 48,
+      rememberOrderAmount: true,
+      restoreSelectedAccount: false,
+      managePositionsPanel: true,
+      showOrderBookColumn: true,
+      orderEntryPulloutTab: false,
+      orderEntryPulloutSide: "left",
+      orderEntryCustomStyleEnabled: false,
+      orderEntryBgColor: "#0b111e",
+      orderEntryBgOpacity: 92,
+      showTvBottomBar: true,
+      hideMarksOnBars: false,
+      showTopBarAccountPnl: true,
+      showTopBarDailyFloor: true,
+      showTopBarProfitTargetRemaining: true,
+      defaultLeverage: "5x",
+      notes: "Goat Funded Perpetuals terminal",
+      chartVisuals: { ...DEFAULT_HYPERNOVA_VISUALS }
+    },
     {
       id: "myfundedperpetuals",
       name: "My Funded Perpetuals",
@@ -6819,6 +6850,7 @@
       const host = String((window.location && window.location.hostname) || '').toLowerCase();
       if (host.includes('hypernova')) return 'hypernova';
       if (host.includes('myfundedperpetuals') || host.includes('myfundedperps')) return 'myfundedperpetuals';
+      if (host.includes('goatfundedperpetuals')) return 'goatfundedperpetuals';
       if (host.includes('kalshi')) return 'kalshipro';
     } catch (e) {}
     return null;
@@ -6846,6 +6878,7 @@
     const id = getAutoTrailHostFirmId();
     if (id === 'hypernova') return 'Hypernova';
     if (id === 'myfundedperpetuals') return 'My Funded Perps';
+    if (id === 'goatfundedperpetuals') return 'Goat Funded Perps';
     if (id === 'kalshipro') return 'Kalshi Pro';
     if (id === 'vestmarkets') return 'Vest Markets';
     return 'Exchange';

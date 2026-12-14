@@ -10019,6 +10019,7 @@
       if (!low) return null;
       if (low.includes('hypernova')) return 'hypernova';
       if (low.includes('myfundedperpetuals') || low.includes('myfundedperps')) return 'myfundedperpetuals';
+      if (low.includes('goatfundedperpetuals')) return 'goatfundedperpetuals';
       if (low.includes('kalshi')) return 'kalshipro';
       return null;
     };
@@ -10067,6 +10068,7 @@
       if (!low) return null;
       if (low.includes('hypernova')) return 'hypernova';
       if (low.includes('myfundedperpetuals') || low.includes('myfundedperps')) return 'myfundedperpetuals';
+      if (low.includes('goatfundedperpetuals')) return 'goatfundedperpetuals';
       if (low.includes('vestmarkets')) return 'vestmarkets';
       if (low.includes('kalshi')) return 'kalshipro';
       return null;

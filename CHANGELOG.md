@@ -1,6 +1,15 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.229`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.230`) are documented in this file.
+
+---
+
+## [v1.1.230] — 2026-12-14
+
+### 🐐 Added Goat Funded Perpetuals (`trade.goatfundedperpetuals.com/terminal`)
+- **Full Built-In Perp Firm Support (`manifest.json`, `scripts/build-userscript.ps1`, `content/content-isolated.js`, `content/content-main.js`)**:
+  - Added `https://goatfundedperpetuals.com/*` and `https://*.goatfundedperpetuals.com/*` to Chrome Extension `host_permissions`, all `content_scripts` matches, and Safari Mobile Userscript `@match` headers.
+  - Added **Goat Funded Perpetuals** (`goatfundedperpetuals`) to `DEFAULT_PERP_FIRMS`, `CHART_VISUALS_SUPPORTED_FIRM_IDS`, `WORKSPACE_PANELS_SUPPORTED_FIRM_IDS`, and main-world/isolated-world firm resolvers so all Cortex features (Chart Visuals, Auto-Trail, Breach & Pass Zones, Fee-Aware Order Entry, Hide Marks on Bars, Slide-Out Order Entry, Trade Timer, and Bottom-Left Action Bar) work seamlessly on Desktop & Mobile.
 
 ---
 

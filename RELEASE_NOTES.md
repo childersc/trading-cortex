@@ -1,3 +1,8 @@
+Trading Cortex v1.1.230 — Added Goat Funded Perpetuals (`trade.goatfundedperpetuals.com/terminal`)
+
+- **Goat Funded Perpetuals Integration (`v1.1.230`)**:
+  - Added **Goat Funded Perpetuals** (`https://trade.goatfundedperpetuals.com/terminal`) as a built-in perp firm across Chrome Extension, Chrome Web Store zip, and Safari Mobile Userscript with full Chart Visuals, Workspace Panels, Auto-Trail, Fee-Aware Order Entry, and Hide Marks on Bars support.
+
 Trading Cortex v1.1.229 — Bottom-Left `BE +$1.50`, `50%`, `FLAT` on Desktop & Mobile (Double-Tap Guard on Mobile)
 
 - **All Charts (Desktop & Mobile) (`v1.1.229`)**:
