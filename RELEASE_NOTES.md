@@ -1,3 +1,10 @@
+Trading Cortex v1.1.233 — Bulletproof GOAT Close/TP-SL Row Finder & Instant SL Card Dismiss
+
+- **GOAT `Close` & `Add` Row Finder (`v1.1.233`)**:
+  - Added a DOM-agnostic `Close`-button row finder so `FLAT`, `×`, and `Add` TP/SL work reliably on GOAT Funded Perpetuals regardless of table/grid nesting.
+- **Instant SL/TP Card Clear (`v1.1.233`)**:
+  - Clicking `×` on an unsubmitted/optimistic SL or TP card now clears both normalized and raw symbol keys immediately.
+
 Trading Cortex v1.1.232 — Fix GOAT Flex-Grid Positions Table, TP/SL `Add` & Close
 
 - **GOAT Funded Perpetuals Positions & TP/SL Fix (`v1.1.232`)**:

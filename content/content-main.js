@@ -18767,12 +18767,15 @@
           ev.preventDefault();
           const normKey = normalizeHypernovaMainSymbol(pos.symbol) || pos.symbol;
           const field = isTp ? 'tpPrice' : 'slPrice';
-          const prev = hypernovaManualTpSlBySymbol[normKey] || { entryPrice: pos.entryPrice };
-          hypernovaManualTpSlBySymbol[normKey] = {
-            ...prev,
+          const clearedPayload = {
+            ...(hypernovaManualTpSlBySymbol[normKey] || { entryPrice: pos.entryPrice }),
             entryPrice: pos.entryPrice,
             ...(isTp ? { tpPrice: null, tpSetAt: Date.now() } : { slPrice: null, slSetAt: Date.now() })
           };
+          hypernovaManualTpSlBySymbol[normKey] = clearedPayload;
+          if (pos.symbol && pos.symbol !== normKey) {
+            hypernovaManualTpSlBySymbol[pos.symbol] = clearedPayload;
+          }
           if (Array.isArray(liveHypernovaPositions)) {
             liveHypernovaPositions = liveHypernovaPositions.map(p => (
               p && normalizeHypernovaMainSymbol(p.symbol) === normKey

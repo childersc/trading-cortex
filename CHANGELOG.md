@@ -1,6 +1,16 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.232`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.233`) are documented in this file.
+
+---
+
+## [v1.1.233] — 2026-12-14
+
+### 🐐 Bulletproof GOAT `Close` & `Add` Row Finder + Instant Optimistic SL/TP Clear
+- **`Close`-Button-Anchored Row Finder (`content/content-isolated.js`)**:
+  - Added a DOM-structure-agnostic fallback in `findHypernovaPositionRowBySymbol()` that locates visible row-level `Close` buttons (excluding `Close All`) and walks up to the matching symbol row (`GOLD`, `XYZ100`, etc.) to bind both `Close` and `Add` TP/SL buttons reliably on GOAT Funded Perpetuals.
+- **Instant Optimistic SL/TP Clear (`content/content-main.js`)**:
+  - Clicking `×` on a TP or SL card now clears both `normKey` and raw `pos.symbol` entries in `hypernovaManualTpSlBySymbol` so unsubmitted/optimistic SL cards dismiss immediately.
 
 ---
 
