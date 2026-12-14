@@ -1,3 +1,10 @@
+Trading Cortex v1.1.231 — Fix GOAT `.xyz` Qty/Fees/Close & Add Vest Bottom-Left Quick Action Bar
+
+- **GOAT Funded Perpetuals Fixes (`v1.1.231`)**:
+  - Fixed `XYZ100.xyz` → `XYZ100` symbol matching so GOAT's Positions table (`0.008 XYZ100`) properly binds to the chart — fixing Entry/TP/SL net PnL & fee calculations (including GOAT's `0.0225%` commission) and making both **`FLAT`** and **`×`** close buttons work reliably.
+- **Vest Markets Bottom-Left Action Bar (`v1.1.231`)**:
+  - Added the **`BE +$1.50`**, **`50% CLOSE`**, and **`FLAT MKT`** quick action buttons to **Vest Markets** on both Desktop (single-click) and Mobile (double-tap guard).
+
 Trading Cortex v1.1.230 — Added Goat Funded Perpetuals (`trade.goatfundedperpetuals.com/terminal`)
 
 - **Goat Funded Perpetuals Integration (`v1.1.230`)**:

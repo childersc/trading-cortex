@@ -1,6 +1,16 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.230`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.231`) are documented in this file.
+
+---
+
+## [v1.1.231] — 2026-12-14
+
+### 🐐 Fixed GOAT `.xyz` Symbol Matching (`sizeQty`, Fees, `FLAT` & `×` Close) + Vest Bottom-Left Action Bar
+- **GOAT `.xyz` Symbol Normalization (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Stripped trailing `.xyz` suffix (`XYZ100.xyz` → `XYZ100`) in `normalizeHypernovaBaseSymbol()` and `normalizeHypernovaMainSymbol()` so GOAT's chart symbols match GOAT's Positions table rows — fixing `sizeQty` (`0.008` instead of native PnL), Entry/TP/SL net fee calculations (plus GOAT's `0.0225%` commission fallback), and both `FLAT` and `×` close buttons.
+- **Vest Markets Bottom-Left Quick Action Bar (`content/content-main.js`)**:
+  - Added the bottom-left 3-button quick action bar (`BE +$1.50`, `50% CLOSE`, `FLAT MKT`) to **Vest Markets** (Desktop single-click + Mobile double-tap guard) whenever a position is open.
 
 ---
 

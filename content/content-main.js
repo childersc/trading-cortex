@@ -11070,10 +11070,12 @@
     const raw = (currentSettings && currentSettings.feeGuard && typeof currentSettings.feeGuard === 'object')
       ? currentSettings.feeGuard
       : liveOrderEntryFee;
+    const isGoat = typeof getWorkspacePanelsMainWorldFirmId === 'function' && getWorkspacePanelsMainWorldFirmId() === 'goatfundedperpetuals';
+    const defaultFallbackPct = isGoat ? 0.0225 : 0.035;
     return {
       enabled: raw.enabled !== false,
       adjustChartPnl: raw.adjustChartPnl !== false,
-      fallbackFeePct: Number.isFinite(Number(raw.fallbackFeePct)) ? Math.max(0, Number(raw.fallbackFeePct)) : 0.035,
+      fallbackFeePct: Number.isFinite(Number(raw.fallbackFeePct)) ? Math.max(0, Number(raw.fallbackFeePct)) : defaultFallbackPct,
       maxFeeUsd: Number.isFinite(Number(raw.maxFeeUsd)) ? Math.max(0, Number(raw.maxFeeUsd)) : 1.0
     };
   }
@@ -12865,7 +12867,7 @@
     }
     let rawStr = rawInput.toUpperCase().trim();
     if (!rawStr) return '';
-    rawStr = rawStr.replace(/^.*:/, '').trim();
+    rawStr = rawStr.replace(/^.*:/, '').replace(/\.XYZ\b/gi, '').trim();
     const hadPairTag = /\b(PAIR|PAIRS)\b/i.test(rawStr);
     rawStr = rawStr
       .replace(/\b(PAIR|PAIRS|PERP|PERPETUAL|FUTURE|FUTURES|SPOT|MARGIN|CROSS|ISOLATED|NEUTRAL)\b/gi, ' ')
@@ -17388,6 +17390,109 @@
       syncMfpNativeChartLabelSuppression(earlyOwnerDoc, { enabled: false });
       removeHypernovaOverlayWidgets();
       removeHypernovaPriceAlertWidgets();
+      // Render bottom-left quick action bar (BE +$1.50, 50% CLOSE, FLAT MKT) on Vest Markets when a position is open
+      try {
+        const vestParent = ictSessionsCanvas && ictSessionsCanvas.parentElement;
+        const vestPos = (typeof latestResolvedActiveChartPos === 'object' && latestResolvedActiveChartPos && Number.isFinite(latestResolvedActiveChartPos.entryPrice) && latestResolvedActiveChartPos.entryPrice > 0)
+          ? latestResolvedActiveChartPos
+          : null;
+        let vestThumbBar = earlyOwnerDoc.getElementById('vest-cortex-mobile-thumb-bar');
+        if (vestParent && vestPos) {
+          let topW = cssWidth;
+          try { if (window.top && window.top.innerWidth > 0) topW = window.top.innerWidth; } catch (e) {}
+          const isCoarse = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+          const isMob = Boolean(cssWidth <= 560 || (topW <= 900 && cssWidth <= 700) || (isCoarse && cssWidth <= 640));
+          const btnSz = isMob ? 54 : 48;
+          if (!vestThumbBar) {
+            vestThumbBar = earlyOwnerDoc.createElement('div');
+            vestThumbBar.id = 'vest-cortex-mobile-thumb-bar';
+            vestThumbBar.style.cssText = 'position:absolute;left:10px;bottom:12px;z-index:65;display:flex;align-items:center;gap:8px;pointer-events:auto;touch-action:manipulation;';
+            vestThumbBar.innerHTML = `
+              <button type="button" class="vest-mob-thumb-btn is-be" style="width:${btnSz}px;height:${btnSz}px;border-radius:12px;border:1px solid rgba(16,185,129,0.75);background:rgba(6,78,59,0.92);color:#ecfdf5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
+                <span class="vest-thumb-main" style="font-size:14px;line-height:1;">BE</span>
+                <span class="vest-thumb-sub" style="font-size:9px;line-height:1;color:#6ee7b7;font-weight:700;">+$1.50</span>
+              </button>
+              <button type="button" class="vest-mob-thumb-btn is-half" style="width:${btnSz}px;height:${btnSz}px;border-radius:12px;border:1px solid rgba(56,189,248,0.75);background:rgba(12,74,110,0.92);color:#f0f9ff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
+                <span class="vest-thumb-main" style="font-size:14px;line-height:1;">50%</span>
+                <span class="vest-thumb-sub" style="font-size:9px;line-height:1;color:#7dd3fc;font-weight:700;">CLOSE</span>
+              </button>
+              <button type="button" class="vest-mob-thumb-btn is-flat" style="width:${btnSz}px;height:${btnSz}px;border-radius:12px;border:1px solid rgba(244,63,94,0.8);background:rgba(136,19,55,0.92);color:#fff1f2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
+                <span class="vest-thumb-main" style="font-size:13px;line-height:1;">FLAT</span>
+                <span class="vest-thumb-sub" style="font-size:9px;line-height:1;color:#fda4af;font-weight:700;">MKT</span>
+              </button>
+            `;
+            ['mousedown', 'pointerdown', 'touchstart'].forEach(evt => {
+              vestThumbBar.addEventListener(evt, ev => ev.stopPropagation(), { passive: true });
+            });
+            vestParent.appendChild(vestThumbBar);
+          } else if (vestThumbBar.parentElement !== vestParent) {
+            vestParent.appendChild(vestThumbBar);
+          }
+          vestThumbBar.style.display = 'flex';
+          const bindVestThumb = (btn, defaultSub, fn) => {
+            if (!btn) return;
+            btn.onclick = (ev) => {
+              ev.stopPropagation();
+              ev.preventDefault();
+              if (isMob) {
+                const now = Date.now();
+                const subEl = btn.querySelector('.vest-thumb-sub');
+                if (!btn.__armedUntil || now > btn.__armedUntil) {
+                  btn.__armedUntil = now + 2200;
+                  btn.style.boxShadow = '0 0 0 2px #facc15, 0 4px 14px rgba(0,0,0,0.55)';
+                  if (subEl) subEl.textContent = 'TAP 2×';
+                  if (btn.__armTimer) clearTimeout(btn.__armTimer);
+                  btn.__armTimer = setTimeout(() => {
+                    btn.__armedUntil = 0;
+                    btn.style.boxShadow = '0 4px 12px rgba(0,0,0,0.45)';
+                    if (subEl) subEl.textContent = defaultSub;
+                  }, 2200);
+                  return;
+                }
+                btn.__armedUntil = 0;
+                if (btn.__armTimer) clearTimeout(btn.__armTimer);
+                btn.style.boxShadow = '0 4px 12px rgba(0,0,0,0.45)';
+                if (subEl) subEl.textContent = defaultSub;
+              }
+              fn(ev);
+            };
+          };
+          bindVestThumb(vestThumbBar.querySelector('.is-be'), '+$1.50', () => {
+            const feeCfg = typeof getActiveFeeGuardConfigMainWorld === 'function' ? getActiveFeeGuardConfigMainWorld() : { fallbackFeePct: 0.035 };
+            const fRate = (liveOrderEntryFee && Number.isFinite(Number(liveOrderEntryFee.feeRate)) && Number(liveOrderEntryFee.feeRate) > 0)
+              ? Number(liveOrderEntryFee.feeRate)
+              : ((feeCfg.fallbackFeePct || 0.035) / 100);
+            const tick = typeof resolveChartTickSizeForTpSl === 'function' ? resolveChartTickSizeForTpSl(mainSeries, vestPos, vestPos.entryPrice) : null;
+            const targetPrice = (typeof computeBreakevenPlusNetPrice === 'function'
+              ? computeBreakevenPlusNetPrice({ entryPrice: vestPos.entryPrice, sizeQty: vestPos.sizeQty, side: vestPos.side, netProfitUsd: 1.5, feeRate: fRate, tickSize: tick })
+              : null) || vestPos.entryPrice;
+            try {
+              window.top.postMessage({
+                type: 'VEST_TV_HYPERNOVA_SET_TP_SL',
+                payload: { symbol: vestPos.symbol || symbolKey, side: vestPos.side, type: 'sl', price: targetPrice, entryPrice: vestPos.entryPrice, pnlText: '+$1.50 net' }
+              }, '*');
+            } catch (err) {}
+          });
+          bindVestThumb(vestThumbBar.querySelector('.is-half'), 'CLOSE', () => {
+            try {
+              window.top.postMessage({
+                type: 'VEST_TV_MOBILE_CLOSE_PARTIAL',
+                payload: { symbol: vestPos.symbol || symbolKey, side: vestPos.side, pct: 50 }
+              }, '*');
+            } catch (err) {}
+          });
+          bindVestThumb(vestThumbBar.querySelector('.is-flat'), 'MKT', () => {
+            try {
+              window.top.postMessage({
+                type: 'VEST_TV_HYPERNOVA_CLOSE_POSITION',
+                payload: { symbol: vestPos.symbol || symbolKey, side: vestPos.side }
+              }, '*');
+            } catch (err) {}
+          });
+        } else if (vestThumbBar) {
+          vestThumbBar.style.display = 'none';
+        }
+      } catch (e) {}
       return;
     }
     const hnCfg = getHypernovaVisualsConfig();
