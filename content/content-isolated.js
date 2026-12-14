@@ -2246,10 +2246,54 @@
     return { availableUsd, leverage, entryPrice };
   }
 
+  function isMobileOrderEntryViewport() {
+    try {
+      const w = (window.top && window.top.innerWidth) || window.innerWidth || 1200;
+      const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      return Boolean(w <= 900 || coarse);
+    } catch (e) {
+      return Boolean((window.innerWidth || 1200) <= 900);
+    }
+  }
+
+  function findMobileOrderEntrySheet() {
+    if (typeof findActiveOrderTicketPanel === 'function') {
+      const p = findActiveOrderTicketPanel();
+      if (p) return p;
+    }
+    try {
+      // Fallback for Hypernova/Vest mobile bottom-sheet order entry modals
+      const candidates = document.querySelectorAll('[role="dialog"], [data-radix-dialog-content], form, section, div');
+      let best = null;
+      let bestArea = Infinity;
+      for (const el of candidates) {
+        if (!el || el.id === 'vest-cortex-settings-modal') continue;
+        const txt = (el.innerText || '');
+        if (!/\bAvailable\b/i.test(txt) || !/\bAmount\b/i.test(txt)) continue;
+        if (!/\b(?:TP\/SL|Reduce\s*Only|Long|Short)\b/i.test(txt)) continue;
+        const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (!r || r.width < 220 || r.height < 180) continue;
+        const area = r.width * r.height;
+        if (area < bestArea) {
+          bestArea = area;
+          best = el;
+        }
+      }
+      return best;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function updateOrderEntryPasteSlButton() {
     if (!isTopWindow) return;
-    const panel = typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null;
     const existing = document.getElementById(ORDER_PASTE_SL_BTN_ID);
+    // Strictly Mobile ONLY — never show on Desktop
+    if (!isMobileOrderEntryViewport()) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+    const panel = findMobileOrderEntrySheet();
     if (!panel) {
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
       return;

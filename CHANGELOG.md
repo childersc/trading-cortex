@@ -1,6 +1,15 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.227`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.228`) are documented in this file.
+
+---
+
+## [v1.1.228] — 2026-12-14
+
+### 📱 Strictly Mobile `Paste SL · 50% Risk` Button + Mobile Bottom-Sheet Detection
+- **Mobile-Only Gating & Bottom-Sheet Detection (`content/content-isolated.js`)**:
+  - Restricted **`📋 Paste SL · 50% Risk`** (`#vest-cortex-paste-sl-half-btn`) strictly to **Mobile** viewports (`isMobileOrderEntryViewport()` — never shown on Desktop).
+  - Added `findMobileOrderEntrySheet()` fallback so the button reliably mounts inside Hypernova & Vest mobile bottom-sheet order entry drawers (`Available` + `Amount` + `TP/SL`).
 
 ---
 

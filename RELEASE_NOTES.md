@@ -1,3 +1,8 @@
+Trading Cortex v1.1.228 — Strictly Mobile `Paste SL · 50% Risk` Button Fix
+
+- **Mobile-Only & Reliably Mounted on Mobile Bottom Sheet (`v1.1.228`)**:
+  - Removed `📋 Paste SL · 50% Risk` from Desktop and added mobile bottom-sheet detection (`findMobileOrderEntrySheet`) so it appears cleanly inside the mobile Order Entry drawer on iPhone/iPad.
+
 Trading Cortex v1.1.227 — Mobile Bottom-Left Thumb Action Bar (`BE +$1.50`, `50%`, `FLAT`)
 
 - **3 Square Thumb Buttons When a Position Is Open on Mobile (`v1.1.227`)**:
