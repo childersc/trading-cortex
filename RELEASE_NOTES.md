@@ -1,3 +1,8 @@
+Trading Cortex v1.1.232 — Fix GOAT Flex-Grid Positions Table, TP/SL `Add` & Close
+
+- **GOAT Funded Perpetuals Positions & TP/SL Fix (`v1.1.232`)**:
+  - Added flex/grid Positions table detection (`div` rows without `<table>`) and matched GOAT's **`Add`** TP/SL button so setting TP/SL, clicking **`FLAT`** / **`×`**, and reading exact contract `Size` (`0.136 GOLD`, `0.008 XYZ100`) work cleanly on Desktop and Mobile.
+
 Trading Cortex v1.1.231 — Fix GOAT `.xyz` Qty/Fees/Close & Add Vest Bottom-Left Quick Action Bar
 
 - **GOAT Funded Perpetuals Fixes (`v1.1.231`)**:

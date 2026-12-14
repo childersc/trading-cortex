@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.231`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.232`) are documented in this file.
+
+---
+
+## [v1.1.232] — 2026-12-14
+
+### 🐐 Fixed GOAT Flex-Grid Positions Table Scraping, TP/SL `Add` Trigger & `Close` Button
+- **Flex-Grid Positions Table Support (`content/content-isolated.js`)**:
+  - Added a flex/grid Positions table fallback in `findHypernovaPositionsTableAndRows()` (for venues like Goat Funded Perpetuals that use `div` rows instead of `<table>`) and matched GOAT's **`Add`** button in the `TP / SL` column so TP/SL submission, `FLAT`/`×` closing, and exact `sizeQty` (`0.136 GOLD`, `0.008 XYZ100`) all bind cleanly.
 
 ---
 

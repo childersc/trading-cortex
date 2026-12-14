@@ -7402,6 +7402,40 @@
       }
     }
     if (hiddenVestCandidate) return hiddenVestCandidate;
+
+    // Fallback: Flex/Grid Positions panel (e.g. Goat Funded Perpetuals — div rows without <table> or role="table")
+    try {
+      const headerCandidates = Array.from(document.querySelectorAll('div, header')).filter(el => {
+        if (!el || el.children.length < 4 || el.children.length > 16) return false;
+        const r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (!r || r.width < 300 || r.height < 14 || r.height > 64) return false;
+        const txt = (el.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        return txt.includes('market') && txt.includes('size') && txt.includes('entry') && (txt.includes('mark') || txt.includes('pnl'));
+      });
+      for (const hdr of headerCandidates) {
+        const container = hdr.parentElement;
+        if (!container) continue;
+        const headers = Array.from(hdr.children).map(c => (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase());
+        const bodyRows = [];
+        const walkRows = (root) => {
+          for (const child of Array.from(root.children)) {
+            if (child === hdr) continue;
+            const r = child.getBoundingClientRect ? child.getBoundingClientRect() : null;
+            if (!r || r.width < 300 || r.height < 20) continue;
+            if (child.children.length >= 4 && child.querySelector('button, [role="button"]')) {
+              bodyRows.push(child);
+            } else if (child.children.length > 0 && child.children.length <= 50) {
+              walkRows(child);
+            }
+          }
+        };
+        walkRows(container);
+        if (bodyRows.length > 0) {
+          return { table: container, headers, rows: bodyRows, isNativeHypernova: false, isFlexGrid: true };
+        }
+      }
+    } catch (e) {}
+
     return null;
   }
 
@@ -8589,7 +8623,10 @@
     const idxTpSl = headers.findIndex(h => /tp\s*\/?\s*sl|take\s*profit|stop\s*loss/.test(h));
     for (const row of rows) {
       if (row.querySelector('[data-slot="empty"]')) continue;
-      const cells = Array.from(row.querySelectorAll('td, [role="cell"]'));
+      let cells = Array.from(row.querySelectorAll('td, [role="cell"]'));
+      if (cells.length < 3 && found.isFlexGrid) {
+        cells = Array.from(row.children);
+      }
       if (cells.length < 3) continue;
       const symTextEl = row.querySelector('[data-testid="symbol-text"]');
       const symCellText = (cells[idxSym] ? (cells[idxSym].innerText || cells[idxSym].textContent) : (row.innerText || '')).trim();
@@ -8619,8 +8656,8 @@
             ? (cells[idxTpSl].querySelector('button, [role="button"], span') || cells[idxTpSl])
             : null) ||
           rowButtons.find(b => {
-            const t = `${b.innerText || b.textContent || ''} ${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`;
-            return /tp\s*\/?\s*sl|take\s*profit|stop\s*loss|edit.*tp|set\s*tp/i.test(t);
+            const t = `${b.innerText || b.textContent || ''} ${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''}`.trim();
+            return /^(add|edit)$/i.test((b.innerText || b.textContent || '').trim()) || /tp\s*\/?\s*sl|take\s*profit|stop\s*loss|edit.*tp|set\s*tp/i.test(t);
           }) ||
           rowButtons.find(b => Boolean(b.querySelector('svg.lucide-pencil, svg.lucide-pen, svg.lucide-edit, svg[class*="pencil" i], svg[class*="edit" i]'))) ||
           null;
