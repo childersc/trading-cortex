@@ -6898,7 +6898,7 @@
   function normalizeHypernovaBaseSymbol(raw) {
     let rawStr = String(raw || '').toUpperCase().trim();
     if (!rawStr) return '';
-    rawStr = rawStr.replace(/^.*:/, '').replace(/\.XYZ\b/gi, '').trim();
+    rawStr = rawStr.replace(/^.*:/, '').replace(/\.(?:XYZ|CORE|HIP3|PERP|USDC|USD|USDT)\b/gi, '').trim();
     const hadPairTag = /\b(PAIR|PAIRS)\b/i.test(rawStr);
     rawStr = rawStr
       .replace(/\b(PAIR|PAIRS|PERP|PERPETUAL|SPOT|MARGIN|CROSS|ISOLATED|NEUTRAL)\b/gi, ' ')

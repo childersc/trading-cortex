@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.233`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.234`) are documented in this file.
+
+---
+
+## [v1.1.234] — 2026-12-14
+
+### 🐐 Fixed GOAT `.CORE` / `.XYZ` / `.HIP3` Dot-Suffix Symbol Normalization
+- **Universal Dot-Suffix Stripping (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Updated `normalizeHypernovaBaseSymbol()` and `normalizeHypernovaMainSymbol()` to strip GOAT's `.CORE`, `.XYZ`, `.HIP3`, `.PERP`, `.USDC`, `.USD`, `.USDT` suffixes (e.g. `TRUMP.CORE` → `TRUMP`) so every GOAT instrument matches its Positions table row for exact `Size`, TP/SL `Add`, and `Close`/`FLAT`.
 
 ---
 

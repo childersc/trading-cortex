@@ -1,3 +1,8 @@
+Trading Cortex v1.1.234 — Fix GOAT `.CORE` / `.XYZ` Symbol Matching (`TRUMP.CORE` → `TRUMP`)
+
+- **GOAT `.CORE` / `.XYZ` / `.HIP3` Suffix Stripping (`v1.1.234`)**:
+  - Stripped GOAT's `.CORE` and other dot-suffixes from TradingView ticker names so `TRUMP.CORE` cleanly matches `TRUMP` in GOAT's Positions table for exact `Size`, TP/SL `Add`, and `Close`/`FLAT`.
+
 Trading Cortex v1.1.233 — Bulletproof GOAT Close/TP-SL Row Finder & Instant SL Card Dismiss
 
 - **GOAT `Close` & `Add` Row Finder (`v1.1.233`)**:
