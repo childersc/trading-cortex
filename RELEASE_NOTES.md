@@ -1,3 +1,11 @@
+Trading Cortex v1.1.227 — Mobile Bottom-Left Thumb Action Bar (`BE +$1.50`, `50%`, `FLAT`)
+
+- **3 Square Thumb Buttons When a Position Is Open on Mobile (`v1.1.227`)**:
+  - Appears at the bottom-left of the chart on mobile whenever you have an open position:
+    - **`BE (+$1.50)`**: Moves Stop Loss to lock in **+$1.50 net profit after round-trip fees**.
+    - **`50% (CLOSE)`**: Closes 50% of the open position.
+    - **`FLAT (MKT)`**: Immediately market-closes 100% of the position.
+
 Trading Cortex v1.1.226 — One-Tap `Paste SL · 50% Risk` Button in Order Entry (Mobile & Desktop)
 
 - **Paste Copied SL & Auto-Size to 50% Available Balance Risk (`v1.1.226`)**:

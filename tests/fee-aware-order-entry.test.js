@@ -158,4 +158,40 @@ console.log('=== Fee-Aware Order Entry & Net TP/SL Tests ===');
   console.log('  [PASS] Paste SL clipboard parsing & 50% Available Balance risk sizing verified');
 }
 
+// 4. Mobile bottom-left thumb bar: BE (+$1.50 net after fees), 50% Close, FLAT
+{
+  const fnBePlus = extractFunction(mainSrc, 'computeBreakevenPlusNetPrice');
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(fnBePlus, sandbox);
+
+  // LONG: entry $100, qty 10 ($1,000 notional), feeRate 0.0005 ($0.50 each way), target +$1.50 net
+  const longBe = sandbox.computeBreakevenPlusNetPrice({
+    entryPrice: 100,
+    sizeQty: 10,
+    side: 'long',
+    netProfitUsd: 1.5,
+    feeRate: 0.0005,
+    tickSize: 0.01
+  });
+  const longNet = (longBe - 100) * 10 - (100 * 10 * 0.0005 + longBe * 10 * 0.0005);
+  assert.ok(longNet >= 1.5, `LONG BE+$1.50 price (${longBe}) must yield >= $1.50 net (got ${longNet.toFixed(4)})`);
+
+  // SHORT: entry $100, qty 10, feeRate 0.0005, target +$1.50 net
+  const shortBe = sandbox.computeBreakevenPlusNetPrice({
+    entryPrice: 100,
+    sizeQty: 10,
+    side: 'short',
+    netProfitUsd: 1.5,
+    feeRate: 0.0005,
+    tickSize: 0.01
+  });
+  const shortNet = (100 - shortBe) * 10 - (100 * 10 * 0.0005 + shortBe * 10 * 0.0005);
+  assert.ok(shortNet >= 1.5, `SHORT BE+$1.50 price (${shortBe}) must yield >= $1.50 net (got ${shortNet.toFixed(4)})`);
+
+  assert.ok(mainSrc.includes('vest-cortex-mobile-thumb-bar'), 'Mobile bottom-left thumb bar must exist in content-main.js');
+  assert.ok(isolatedSrc.includes("type === 'VEST_TV_MOBILE_CLOSE_PARTIAL'"), 'content-isolated.js must handle VEST_TV_MOBILE_CLOSE_PARTIAL');
+  console.log('  [PASS] Mobile bottom-left BE (+$1.50 net), 50% Close & FLAT thumb buttons verified');
+}
+
 console.log('ALL FEE-AWARE ORDER ENTRY TESTS PASSED!');

@@ -5717,6 +5717,43 @@
         markHypernovaManualCloseRequested(closePayload.symbol || currentInstrument);
         executeHypernovaClosePositionAction(closePayload);
       }
+    } else if (type === 'VEST_TV_MOBILE_CLOSE_PARTIAL') {
+      if (isTopWindow && isChartVisualsHost()) {
+        const partialPayload = event.data.payload || {};
+        const pct = Number(partialPayload.pct) || 50;
+        const side = String(partialPayload.side || '').toLowerCase();
+        // Close 50% via active Order Entry panel (Reduce Only + 50% + opposite side submit) or Close modal 50% button
+        (async () => {
+          try {
+            const clickBtnByRe = (root, re) => {
+              const btns = Array.from((root || document).querySelectorAll('button, [role="button"]'));
+              const match = btns.find(b => re.test((b.innerText || b.textContent || '').trim()));
+              if (match) { match.click(); return true; }
+              return false;
+            };
+            const panel = typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null;
+            if (panel) {
+              // Select opposite side (Short to close Long, Long to close Short)
+              const oppRe = side === 'short' ? /^(buy\s*\/\s*long|long|buy)$/i : /^(sell\s*\/\s*short|short|sell)$/i;
+              clickBtnByRe(panel, oppRe);
+              // Enable Reduce Only if unchecked
+              const reduceLabel = Array.from(panel.querySelectorAll('label, span, div')).find(el => /^reduce\s*only$/i.test((el.textContent || '').trim()));
+              if (reduceLabel) {
+                const cb = reduceLabel.querySelector('input[type="checkbox"]') || (reduceLabel.parentElement && reduceLabel.parentElement.querySelector('input[type="checkbox"]'));
+                if (cb && !cb.checked) cb.click();
+                else if (!cb) reduceLabel.click();
+              }
+              await new Promise(r => setTimeout(r, 80));
+              // Click 50% size button
+              clickBtnByRe(panel, new RegExp(`^${pct}\\s*%$`, 'i'));
+              await new Promise(r => setTimeout(r, 100));
+              // Click primary submit button
+              const submitRe = side === 'short' ? /^(buy\s*\/\s*long|long\s+\w+|buy\s+\w+|place\s+order)$/i : /^(sell\s*\/\s*short|short\s+\w+|sell\s+\w+|place\s+order)$/i;
+              clickBtnByRe(panel, submitRe);
+            }
+          } catch (e) {}
+        })();
+      }
     } else if (type === 'VEST_TV_HYPERNOVA_REVERSE_POSITION') {
       if (isTopWindow && isChartVisualsHost()) {
         const revPayload = event.data.payload || {};

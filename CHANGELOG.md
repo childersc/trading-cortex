@@ -1,6 +1,17 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.226`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.227`) are documented in this file.
+
+---
+
+## [v1.1.227] — 2026-12-14
+
+### 📱 Mobile Bottom-Left 3-Button Thumb Bar (`BE +$1.50`, `50%`, `FLAT`)
+- **Thumb-Friendly Square Action Buttons on Mobile (`content/content-main.js`, `content/content-isolated.js`)**:
+  - Automatically appears at the **bottom-left of the chart** on mobile whenever a position is open (and hides when flat), with three `54×54px` square buttons:
+    1. **`BE` (`+$1.50`)**: Calculates the exact Stop Loss price that locks in **`+$1.50` net profit after round-trip fees** (`computeBreakevenPlusNetPrice`) and moves your SL there in one tap.
+    2. **`50%` (`CLOSE`)**: Triggers a 50% partial reduce-only market close (`VEST_TV_MOBILE_CLOSE_PARTIAL`).
+    3. **`FLAT` (`MKT`)**: Immediately market-closes 100% of the open position.
 
 ---
 
