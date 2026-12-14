@@ -1,6 +1,14 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.234`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.235`) are documented in this file.
+
+---
+
+## [v1.1.235] — 2026-12-14
+
+### 🐐 Fixed Concatenated GOAT `CORE`/`XYZ` Suffixes (`TRUMPCORE` → `TRUMP`, `GOLDXYZ` → `GOLD`)
+- **Dot-less Suffix Stripping (`content/content-isolated.js`, `content/content-main.js`)**:
+  - Updated `normalizeHypernovaBaseSymbol()` and `normalizeHypernovaMainSymbol()` to also strip concatenated `CORE` and `XYZ` suffixes (`TRUMPCORE` → `TRUMP`, `XYZ100XYZ` → `XYZ100`, `GOLDXYZ` → `GOLD`) when TradingView passes pre-sanitized symbols without dots, so `FLAT`, `×` Close, and `Add` TP/SL locate GOAT's Positions row reliably.
 
 ---
 

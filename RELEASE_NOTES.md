@@ -1,3 +1,8 @@
+Trading Cortex v1.1.235 — Fix Concatenated GOAT `TRUMPCORE` / `GOLDXYZ` Symbol Matching
+
+- **Dot-less GOAT Suffix Fix (`v1.1.235`)**:
+  - Stripped concatenated `CORE`/`XYZ` suffixes (`TRUMPCORE` → `TRUMP`, `GOLDXYZ` → `GOLD`, `XYZ100XYZ` → `XYZ100`) so `FLAT`, `×` Close, and `Add` TP/SL locate GOAT's Positions row even when TradingView strips dots first.
+
 Trading Cortex v1.1.234 — Fix GOAT `.CORE` / `.XYZ` Symbol Matching (`TRUMP.CORE` → `TRUMP`)
 
 - **GOAT `.CORE` / `.XYZ` / `.HIP3` Suffix Stripping (`v1.1.234`)**:
