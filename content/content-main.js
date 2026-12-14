@@ -18314,94 +18314,111 @@
           };
         }
 
-        // Mobile bottom-left 3-button thumb action bar (BE +$1.50 net, 50% Close, FLAT) when a position is open
+        // Bottom-left 3-button quick action bar (BE +$1.50 net, 50% Close, FLAT) on BOTH Desktop & Mobile when a position is open
+        // Desktop: single-click. Mobile: double-tap within 2.2s to prevent accidental thumb taps!
         let mobileThumbBar = ownerDoc.getElementById('vest-cortex-mobile-thumb-bar');
-        if (isCompactMobileChart) {
-          if (!mobileThumbBar) {
-            mobileThumbBar = ownerDoc.createElement('div');
-            mobileThumbBar.id = 'vest-cortex-mobile-thumb-bar';
-            mobileThumbBar.style.cssText = 'position:absolute;left:10px;bottom:12px;z-index:65;display:flex;align-items:center;gap:8px;pointer-events:auto;touch-action:manipulation;';
-            mobileThumbBar.innerHTML = `
-              <button type="button" class="vest-mob-thumb-btn is-be" style="width:54px;height:54px;border-radius:12px;border:1px solid rgba(16,185,129,0.75);background:rgba(6,78,59,0.92);color:#ecfdf5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
-                <span style="font-size:14px;line-height:1;">BE</span>
-                <span style="font-size:9.5px;line-height:1;color:#6ee7b7;font-weight:700;">+$1.50</span>
-              </button>
-              <button type="button" class="vest-mob-thumb-btn is-half" style="width:54px;height:54px;border-radius:12px;border:1px solid rgba(56,189,248,0.75);background:rgba(12,74,110,0.92);color:#f0f9ff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
-                <span style="font-size:14px;line-height:1;">50%</span>
-                <span style="font-size:9px;line-height:1;color:#7dd3fc;font-weight:700;">CLOSE</span>
-              </button>
-              <button type="button" class="vest-mob-thumb-btn is-flat" style="width:54px;height:54px;border-radius:12px;border:1px solid rgba(244,63,94,0.8);background:rgba(136,19,55,0.92);color:#fff1f2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
-                <span style="font-size:13px;line-height:1;">FLAT</span>
-                <span style="font-size:9px;line-height:1;color:#fda4af;font-weight:700;">MKT</span>
-              </button>
-            `;
-            ['mousedown', 'pointerdown', 'touchstart'].forEach(evt => {
-              mobileThumbBar.addEventListener(evt, ev => ev.stopPropagation(), { passive: true });
-            });
-            parentEl.appendChild(mobileThumbBar);
-          } else if (mobileThumbBar.parentElement !== parentEl) {
-            parentEl.appendChild(mobileThumbBar);
-          }
-          hypernovaOverlayEls.mobileThumbBar = mobileThumbBar;
-          mobileThumbBar.style.display = 'flex';
-
-          const mobBeBtn = mobileThumbBar.querySelector('.is-be');
-          if (mobBeBtn) {
-            mobBeBtn.onclick = (ev) => {
-              ev.stopPropagation();
-              ev.preventDefault();
-              const feeCfg = typeof getActiveFeeGuardConfigMainWorld === 'function' ? getActiveFeeGuardConfigMainWorld() : { fallbackFeePct: 0.035 };
-              const fRate = (liveOrderEntryFee && Number.isFinite(Number(liveOrderEntryFee.feeRate)) && Number(liveOrderEntryFee.feeRate) > 0)
-                ? Number(liveOrderEntryFee.feeRate)
-                : ((feeCfg.fallbackFeePct || 0.035) / 100);
-              const tick = typeof resolveChartTickSizeForTpSl === 'function'
-                ? resolveChartTickSizeForTpSl(mainSeries, pos, pos.entryPrice)
-                : null;
-              const targetPrice = (typeof computeBreakevenPlusNetPrice === 'function'
-                ? computeBreakevenPlusNetPrice({ entryPrice: pos.entryPrice, sizeQty: pos.sizeQty, side: pos.side, netProfitUsd: 1.5, feeRate: fRate, tickSize: tick })
-                : null) || pos.entryPrice;
-              const prev = hypernovaManualTpSlBySymbol[pos.symbol] || {};
-              hypernovaManualTpSlBySymbol[pos.symbol] = {
-                ...prev,
-                entryPrice: pos.entryPrice,
-                slPrice: targetPrice,
-                slSetAt: Date.now()
-              };
-              try {
-                window.top.postMessage({
-                  type: 'VEST_TV_HYPERNOVA_SET_TP_SL',
-                  payload: { symbol: pos.symbol, side: pos.side, type: 'sl', price: targetPrice, entryPrice: pos.entryPrice, pnlText: '+$1.50 net' }
-                }, '*');
-              } catch (err) {}
-              scheduleIctSessionsRender(false);
-            };
-          }
-          const mobHalfBtn = mobileThumbBar.querySelector('.is-half');
-          if (mobHalfBtn) {
-            mobHalfBtn.onclick = (ev) => {
-              ev.stopPropagation();
-              ev.preventDefault();
-              try {
-                window.top.postMessage({
-                  type: 'VEST_TV_MOBILE_CLOSE_PARTIAL',
-                  payload: { symbol: pos.symbol, side: pos.side, pct: 50 }
-                }, '*');
-              } catch (err) {}
-            };
-          }
-          const mobFlatBtn = mobileThumbBar.querySelector('.is-flat');
-          if (mobFlatBtn) {
-            mobFlatBtn.onclick = (ev) => {
-              ev.stopPropagation();
-              ev.preventDefault();
-              if (closeBtn && typeof closeBtn.onclick === 'function') {
-                closeBtn.onclick(ev);
-              }
-            };
-          }
-        } else if (mobileThumbBar) {
-          mobileThumbBar.style.display = 'none';
+        const btnSz = isCompactMobileChart ? 54 : 48;
+        if (!mobileThumbBar) {
+          mobileThumbBar = ownerDoc.createElement('div');
+          mobileThumbBar.id = 'vest-cortex-mobile-thumb-bar';
+          mobileThumbBar.style.cssText = 'position:absolute;left:10px;bottom:12px;z-index:65;display:flex;align-items:center;gap:8px;pointer-events:auto;touch-action:manipulation;';
+          mobileThumbBar.innerHTML = `
+            <button type="button" class="vest-mob-thumb-btn is-be" style="width:${btnSz}px;height:${btnSz}px;border-radius:12px;border:1px solid rgba(16,185,129,0.75);background:rgba(6,78,59,0.92);color:#ecfdf5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
+              <span class="vest-thumb-main" style="font-size:14px;line-height:1;">BE</span>
+              <span class="vest-thumb-sub" style="font-size:9px;line-height:1;color:#6ee7b7;font-weight:700;">+$1.50</span>
+            </button>
+            <button type="button" class="vest-mob-thumb-btn is-half" style="width:${btnSz}px;height:${btnSz}px;border-radius:12px;border:1px solid rgba(56,189,248,0.75);background:rgba(12,74,110,0.92);color:#f0f9ff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
+              <span class="vest-thumb-main" style="font-size:14px;line-height:1;">50%</span>
+              <span class="vest-thumb-sub" style="font-size:9px;line-height:1;color:#7dd3fc;font-weight:700;">CLOSE</span>
+            </button>
+            <button type="button" class="vest-mob-thumb-btn is-flat" style="width:${btnSz}px;height:${btnSz}px;border-radius:12px;border:1px solid rgba(244,63,94,0.8);background:rgba(136,19,55,0.92);color:#fff1f2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-weight:800;box-shadow:0 4px 12px rgba(0,0,0,0.45);cursor:pointer;touch-action:manipulation;">
+              <span class="vest-thumb-main" style="font-size:13px;line-height:1;">FLAT</span>
+              <span class="vest-thumb-sub" style="font-size:9px;line-height:1;color:#fda4af;font-weight:700;">MKT</span>
+            </button>
+          `;
+          ['mousedown', 'pointerdown', 'touchstart'].forEach(evt => {
+            mobileThumbBar.addEventListener(evt, ev => ev.stopPropagation(), { passive: true });
+          });
+          parentEl.appendChild(mobileThumbBar);
+        } else if (mobileThumbBar.parentElement !== parentEl) {
+          parentEl.appendChild(mobileThumbBar);
         }
+        hypernovaOverlayEls.mobileThumbBar = mobileThumbBar;
+        mobileThumbBar.style.display = 'flex';
+
+        const bindThumbAction = (btn, defaultSub, actionFn) => {
+          if (!btn) return;
+          btn.onclick = (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            if (isCompactMobileChart) {
+              const now = Date.now();
+              const subEl = btn.querySelector('.vest-thumb-sub');
+              if (!btn.__armedUntil || now > btn.__armedUntil) {
+                btn.__armedUntil = now + 2200;
+                btn.style.boxShadow = '0 0 0 2px #facc15, 0 4px 14px rgba(0,0,0,0.55)';
+                if (subEl) subEl.textContent = 'TAP 2×';
+                if (btn.__armTimer) clearTimeout(btn.__armTimer);
+                btn.__armTimer = setTimeout(() => {
+                  btn.__armedUntil = 0;
+                  btn.style.boxShadow = '0 4px 12px rgba(0,0,0,0.45)';
+                  if (subEl) subEl.textContent = defaultSub;
+                }, 2200);
+                return;
+              }
+              btn.__armedUntil = 0;
+              if (btn.__armTimer) clearTimeout(btn.__armTimer);
+              btn.style.boxShadow = '0 4px 12px rgba(0,0,0,0.45)';
+              if (subEl) subEl.textContent = defaultSub;
+            }
+            actionFn(ev);
+          };
+        };
+
+        const mobBeBtn = mobileThumbBar.querySelector('.is-be');
+        bindThumbAction(mobBeBtn, '+$1.50', () => {
+          const feeCfg = typeof getActiveFeeGuardConfigMainWorld === 'function' ? getActiveFeeGuardConfigMainWorld() : { fallbackFeePct: 0.035 };
+          const fRate = (liveOrderEntryFee && Number.isFinite(Number(liveOrderEntryFee.feeRate)) && Number(liveOrderEntryFee.feeRate) > 0)
+            ? Number(liveOrderEntryFee.feeRate)
+            : ((feeCfg.fallbackFeePct || 0.035) / 100);
+          const tick = typeof resolveChartTickSizeForTpSl === 'function'
+            ? resolveChartTickSizeForTpSl(mainSeries, pos, pos.entryPrice)
+            : null;
+          const targetPrice = (typeof computeBreakevenPlusNetPrice === 'function'
+            ? computeBreakevenPlusNetPrice({ entryPrice: pos.entryPrice, sizeQty: pos.sizeQty, side: pos.side, netProfitUsd: 1.5, feeRate: fRate, tickSize: tick })
+            : null) || pos.entryPrice;
+          const prev = hypernovaManualTpSlBySymbol[pos.symbol] || {};
+          hypernovaManualTpSlBySymbol[pos.symbol] = {
+            ...prev,
+            entryPrice: pos.entryPrice,
+            slPrice: targetPrice,
+            slSetAt: Date.now()
+          };
+          try {
+            window.top.postMessage({
+              type: 'VEST_TV_HYPERNOVA_SET_TP_SL',
+              payload: { symbol: pos.symbol, side: pos.side, type: 'sl', price: targetPrice, entryPrice: pos.entryPrice, pnlText: '+$1.50 net' }
+            }, '*');
+          } catch (err) {}
+          scheduleIctSessionsRender(false);
+        });
+
+        const mobHalfBtn = mobileThumbBar.querySelector('.is-half');
+        bindThumbAction(mobHalfBtn, 'CLOSE', () => {
+          try {
+            window.top.postMessage({
+              type: 'VEST_TV_MOBILE_CLOSE_PARTIAL',
+              payload: { symbol: pos.symbol, side: pos.side, pct: 50 }
+            }, '*');
+          } catch (err) {}
+        });
+
+        const mobFlatBtn = mobileThumbBar.querySelector('.is-flat');
+        bindThumbAction(mobFlatBtn, 'MKT', (ev) => {
+          if (closeBtn && typeof closeBtn.onclick === 'function') {
+            closeBtn.onclick(ev);
+          }
+        });
 
         const boxH = entryBox.offsetHeight || (isEntryPullout ? (isEntryExpanded ? 34 : 21) : 44);
         const boxW = entryBox.offsetWidth || (isEntryPullout ? (isEntryExpanded ? 142 : 58) : 196);

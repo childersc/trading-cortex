@@ -1,6 +1,16 @@
 # Trading Cortex — Changelog & Version History
 
-All notable changes, new features, and bug fixes through the current release (`v1.1.228`) are documented in this file.
+All notable changes, new features, and bug fixes through the current release (`v1.1.229`) are documented in this file.
+
+---
+
+## [v1.1.229] — 2026-12-14
+
+### 🎯 Bottom-Left Quick Action Bar (`BE +$1.50`, `50%`, `FLAT`) on Desktop & Mobile + Mobile Double-Tap Guard
+- **All Charts (Desktop & Mobile) (`content/content-main.js`)**:
+  - Enabled the bottom-left 3-button quick action bar (`BE +$1.50`, `50% CLOSE`, `FLAT MKT`) on **all charts (Desktop & Mobile)** whenever a position is open.
+  - **Desktop**: Instant single-click execution (`48×48px` square buttons).
+  - **Mobile**: Double-tap confirmation guard (`54×54px` square buttons) — first tap arms the button with a yellow ring and `TAP 2×` indicator for `2.2s`, and the second tap executes, preventing accidental thumb taps.
 
 ---
 

@@ -1,3 +1,9 @@
+Trading Cortex v1.1.229 — Bottom-Left `BE +$1.50`, `50%`, `FLAT` on Desktop & Mobile (Double-Tap Guard on Mobile)
+
+- **All Charts (Desktop & Mobile) (`v1.1.229`)**:
+  - The bottom-left 3-button quick action bar (`BE +$1.50`, `50% CLOSE`, `FLAT MKT`) now appears on **both Desktop and Mobile** whenever a position is open.
+  - **Mobile Double-Tap Guard**: On Mobile, the first tap arms the button (`TAP 2×` with a gold highlight ring for `2.2s`) and the second tap executes — preventing accidental thumb taps while Desktop remains instant single-click.
+
 Trading Cortex v1.1.228 — Strictly Mobile `Paste SL · 50% Risk` Button Fix
 
 - **Mobile-Only & Reliably Mounted on Mobile Bottom Sheet (`v1.1.228`)**:
