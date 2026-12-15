@@ -8618,6 +8618,50 @@
           };
         }
       }
+      // Bulletproof fallback (e.g. GOAT Funded Perpetuals): locate visible row-level "Close" buttons (excluding "Close All")
+      // and walk up to the row containing targetSym — runs ONLY on user click (zero background reflows!)
+      try {
+        const closeBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => {
+          const t = (b.textContent || '').trim();
+          if (!/^close$/i.test(t)) return false;
+          const r = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+          return Boolean(r && r.width > 16 && r.height > 12);
+        });
+        for (const cBtn of closeBtns) {
+          let rowEl = cBtn.parentElement;
+          for (let depth = 0; depth < 6 && rowEl && rowEl !== document.body; depth++) {
+            const rr = rowEl.getBoundingClientRect ? rowEl.getBoundingClientRect() : null;
+            if (rr && rr.height > 120) break;
+            if (rr && rr.width >= 300 && rr.height >= 24) {
+              const rowText = (rowEl.textContent || '').trim();
+              const upper = rowText.toUpperCase();
+              const symMatched = !targetSym || new RegExp(`\\b${targetSym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(upper);
+              if (symMatched && (/\b(LONG|SHORT)\b/i.test(upper) || /\$[\d,]+/.test(rowText))) {
+                const rowButtons = Array.from(rowEl.querySelectorAll('button, [role="button"]'));
+                const tpSlTrigger = rowButtons.find(b => {
+                  const t = (b.textContent || '').trim();
+                  return /^(add|edit)$/i.test(t) || /tp\s*\/?\s*sl/i.test(t);
+                }) || null;
+                return {
+                  row: rowEl,
+                  cells: Array.from(rowEl.children),
+                  headers: [],
+                  idxTpSl: -1,
+                  tpSlTrigger,
+                  closeTrigger: cBtn,
+                  reverseTrigger: null,
+                  moreTrigger: null,
+                  priceDecimals: null,
+                  existingTpPrice: null,
+                  existingSlPrice: null,
+                  isKalshiPro: false
+                };
+              }
+            }
+            rowEl = rowEl.parentElement;
+          }
+        }
+      } catch (e) {}
       return null;
     }
     const { headers, rows } = found;
@@ -8688,51 +8732,6 @@
         return { row, cells, headers, idxTpSl, tpSlTrigger, closeTrigger, reverseTrigger, moreTrigger, priceDecimals, existingTpPrice: null, existingSlPrice: null, isKalshiPro: false };
       }
     }
-
-    // Bulletproof fallback: locate visible row-level "Close" buttons (excluding "Close All") and walk up to the row containing targetSym
-    try {
-      const closeBtns = Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => {
-        const t = (b.innerText || b.textContent || '').trim();
-        if (!/^close$/i.test(t)) return false;
-        const r = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
-        return Boolean(r && r.width > 16 && r.height > 12);
-      });
-      for (const cBtn of closeBtns) {
-        let rowEl = cBtn.parentElement;
-        for (let depth = 0; depth < 6 && rowEl && rowEl !== document.body; depth++) {
-          const rr = rowEl.getBoundingClientRect ? rowEl.getBoundingClientRect() : null;
-          if (rr && rr.height > 120) break;
-          if (rr && rr.width >= 300 && rr.height >= 24) {
-            const rowText = (rowEl.innerText || rowEl.textContent || '').trim();
-            const upper = rowText.toUpperCase();
-            const symMatched = !targetSym || new RegExp(`\\b${targetSym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(upper);
-            if (symMatched && (/\b(LONG|SHORT)\b/i.test(upper) || /\$[\d,]+/.test(rowText))) {
-              const rowButtons = Array.from(rowEl.querySelectorAll('button, [role="button"]'));
-              const tpSlTrigger = rowButtons.find(b => {
-                const t = (b.innerText || b.textContent || '').trim();
-                return /^(add|edit)$/i.test(t) || /tp\s*\/?\s*sl/i.test(t);
-              }) || null;
-              return {
-                row: rowEl,
-                cells: Array.from(rowEl.children),
-                headers: [],
-                idxTpSl: -1,
-                tpSlTrigger,
-                closeTrigger: cBtn,
-                reverseTrigger: null,
-                moreTrigger: null,
-                priceDecimals: null,
-                existingTpPrice: null,
-                existingSlPrice: null,
-                isKalshiPro: false
-              };
-            }
-          }
-          rowEl = rowEl.parentElement;
-        }
-      }
-    } catch (e) {}
-
     return null;
   }
 
