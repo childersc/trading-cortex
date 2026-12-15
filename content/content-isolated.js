@@ -3157,7 +3157,7 @@
       id: "goatfundedperpetuals",
       name: "Goat Funded Perpetuals",
       url: "https://trade.goatfundedperpetuals.com/terminal",
-      matchPatterns: ["goatfundedperpetuals.com", "trade.goatfundedperpetuals.com"],
+      matchPatterns: ["goatfundedperpetuals.com", "trade.goatfundedperpetuals.com", "goatfundedtrader.com", "app.goatfundedtrader.com"],
       enabled: true,
       isBuiltin: true,
       enableTimeframeFavorites: false,
@@ -5756,7 +5756,7 @@
     } else if (type === 'VEST_TV_FAIL_PRICES_UPDATE') {
       // Price stream is consumed by the MAIN-world chart canvas renderer.
     } else if (type === 'VEST_TV_HYPERNOVA_SET_TP_SL') {
-      if (isTopWindow && isAutoTrailSupportedHost()) {
+      if ((isTopWindow || getChartVisualsHostFirmId() === 'goatfundedperpetuals') && (isAutoTrailSupportedHost() || isChartVisualsHost())) {
         const tpSlPayload = event.data.payload || {};
         const hintSym = normalizeHypernovaBaseSymbol(tpSlPayload.symbol || currentInstrument);
         const hintPrice = Number(tpSlPayload.price);
@@ -5771,7 +5771,7 @@
         executeHypernovaTpSlAction(tpSlPayload);
       }
     } else if (type === 'VEST_TV_HYPERNOVA_CLEAR_TP_SL') {
-      if (isTopWindow && isAutoTrailSupportedHost()) {
+      if ((isTopWindow || getChartVisualsHostFirmId() === 'goatfundedperpetuals') && (isAutoTrailSupportedHost() || isChartVisualsHost())) {
         const clearPayload = event.data.payload || {};
         const hintSym = normalizeHypernovaBaseSymbol(clearPayload.symbol || currentInstrument);
         if (hintSym) {
@@ -5787,13 +5787,13 @@
         }
       }
     } else if (type === 'VEST_TV_HYPERNOVA_CLOSE_POSITION') {
-      if (isTopWindow && isChartVisualsHost()) {
+      if ((isTopWindow || getChartVisualsHostFirmId() === 'goatfundedperpetuals') && isChartVisualsHost()) {
         const closePayload = event.data.payload || {};
         markHypernovaManualCloseRequested(closePayload.symbol || currentInstrument);
         executeHypernovaClosePositionAction(closePayload);
       }
     } else if (type === 'VEST_TV_MOBILE_CLOSE_PARTIAL') {
-      if (isTopWindow && isChartVisualsHost()) {
+      if ((isTopWindow || getChartVisualsHostFirmId() === 'goatfundedperpetuals') && isChartVisualsHost()) {
         const partialPayload = event.data.payload || {};
         const pct = Number(partialPayload.pct) || 50;
         const side = String(partialPayload.side || '').toLowerCase();
@@ -6850,7 +6850,7 @@
       const host = String((window.location && window.location.hostname) || '').toLowerCase();
       if (host.includes('hypernova')) return 'hypernova';
       if (host.includes('myfundedperpetuals') || host.includes('myfundedperps')) return 'myfundedperpetuals';
-      if (host.includes('goatfundedperpetuals')) return 'goatfundedperpetuals';
+      if (host.includes('goatfundedperpetuals') || host.includes('goatfundedtrader')) return 'goatfundedperpetuals';
       if (host.includes('kalshi')) return 'kalshipro';
     } catch (e) {}
     return null;

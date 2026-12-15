@@ -98,6 +98,8 @@ $MetaBlock = @"
 // @match        https://myfundedperpetuals.com/*
 // @match        https://*.goatfundedperpetuals.com/*
 // @match        https://goatfundedperpetuals.com/*
+// @match        https://*.goatfundedtrader.com/*
+// @match        https://goatfundedtrader.com/*
 // @match        https://*.myfundedperps.com/*
 // @match        https://myfundedperps.com/*
 // @match        https://*.kalshi.com/*

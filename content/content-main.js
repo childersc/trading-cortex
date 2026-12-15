@@ -10019,7 +10019,7 @@
       if (!low) return null;
       if (low.includes('hypernova')) return 'hypernova';
       if (low.includes('myfundedperpetuals') || low.includes('myfundedperps')) return 'myfundedperpetuals';
-      if (low.includes('goatfundedperpetuals')) return 'goatfundedperpetuals';
+      if (low.includes('goatfundedperpetuals') || low.includes('goatfundedtrader')) return 'goatfundedperpetuals';
       if (low.includes('kalshi')) return 'kalshipro';
       return null;
     };
@@ -10068,7 +10068,7 @@
       if (!low) return null;
       if (low.includes('hypernova')) return 'hypernova';
       if (low.includes('myfundedperpetuals') || low.includes('myfundedperps')) return 'myfundedperpetuals';
-      if (low.includes('goatfundedperpetuals')) return 'goatfundedperpetuals';
+      if (low.includes('goatfundedperpetuals') || low.includes('goatfundedtrader')) return 'goatfundedperpetuals';
       if (low.includes('vestmarkets')) return 'vestmarkets';
       if (low.includes('kalshi')) return 'kalshipro';
       return null;
@@ -17388,6 +17388,15 @@
   }
   // === END CORTEX ANIMATED BREACH & PASS ZONES ENGINE ===
 
+  function postToTerminalHost(msg) {
+    try { window.top.postMessage(msg, '*'); } catch (e) {}
+    try {
+      if (window.parent && window.parent !== window.top && window.parent !== window) {
+        window.parent.postMessage(msg, '*');
+      }
+    } catch (e) {}
+  }
+
   function renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, model, mainSeries, priceToY, yToPrice, cssWidth, cssHeight) {
     const earlyOwnerDoc = (ictSessionsCanvas && ictSessionsCanvas.ownerDocument) || (targetCanvas && targetCanvas.ownerDocument) || document;
     if (!isHypernovaMainWorldHost()) {
@@ -18412,7 +18421,7 @@
             // Always notify isolated world so Hypernova's [data-testid="close-position-modal"] gets auto-confirmed
             // AND if TradingView's adapter callback was a silent no-op, the Positions-table Close → Market flow takes over!
             try {
-              window.top.postMessage({
+              postToTerminalHost({
                 type: 'VEST_TV_HYPERNOVA_CLOSE_POSITION',
                 payload: {
                   symbol: pos.symbol,
@@ -18420,7 +18429,7 @@
                   closedViaNative: closedNative,
                   directDomClose: isDirectDomClose
                 }
-              }, '*');
+              });
             } catch (err) {}
           };
         }
@@ -18506,10 +18515,10 @@
             slSetAt: Date.now()
           };
           try {
-            window.top.postMessage({
+            postToTerminalHost({
               type: 'VEST_TV_HYPERNOVA_SET_TP_SL',
               payload: { symbol: pos.symbol, side: pos.side, type: 'sl', price: targetPrice, entryPrice: pos.entryPrice, pnlText: '+$1.50 net' }
-            }, '*');
+            });
           } catch (err) {}
           scheduleIctSessionsRender(false);
         });
@@ -18517,10 +18526,10 @@
         const mobHalfBtn = mobileThumbBar.querySelector('.is-half');
         bindThumbAction(mobHalfBtn, 'CLOSE', () => {
           try {
-            window.top.postMessage({
+            postToTerminalHost({
               type: 'VEST_TV_MOBILE_CLOSE_PARTIAL',
               payload: { symbol: pos.symbol, side: pos.side, pct: 50 }
-            }, '*');
+            });
           } catch (err) {}
         });
 
