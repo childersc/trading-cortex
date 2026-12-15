@@ -3158,7 +3158,7 @@
       name: "Goat Funded Perpetuals",
       url: "https://trade.goatfundedperpetuals.com/terminal",
       matchPatterns: ["goatfundedperpetuals.com", "trade.goatfundedperpetuals.com", "goatfundedtrader.com", "app.goatfundedtrader.com"],
-      enabled: true,
+      enabled: false,
       isBuiltin: true,
       enableTimeframeFavorites: false,
       accountTier: "Evaluation / Funded",
