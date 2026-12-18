@@ -1842,6 +1842,7 @@
         '#vest-mobile-acct-menu',
         '#vest-desktop-acct-menu',
         '#vest-hn-desktop-acct-menu',
+        '#vest-cortex-risk-calc',
         '.vest-modal-backdrop',
         '.vest-studio-dropdown-menu'
       ];
@@ -2114,6 +2115,269 @@
         panel.appendChild(banner);
       }
     }
+  }
+
+  const RISK_CALC_WIDGET_ID = 'vest-cortex-risk-calc';
+
+  function computeRiskCalculatorPosition({ side = 'long', entryPrice, slPrice, riskUsd, feePctPerSide = 0.035, includeFees = true, leverage = 1 } = {}) {
+    const entry = Number(entryPrice);
+    const sl = Number(slPrice);
+    const risk = Number(riskUsd);
+    const lev = Number.isFinite(Number(leverage)) && Number(leverage) > 0 ? Number(leverage) : 1;
+    const fPct = Number.isFinite(Number(feePctPerSide)) && Number(feePctPerSide) >= 0 ? Number(feePctPerSide) : 0;
+    const fRate = fPct / 100;
+    if (!Number.isFinite(entry) || entry <= 0 || !Number.isFinite(sl) || sl <= 0 || !Number.isFinite(risk) || risk <= 0) {
+      return null;
+    }
+    const isShort = String(side || '').toLowerCase() === 'short';
+    const rawDist = Math.abs(entry - sl);
+    if (!Number.isFinite(rawDist) || rawDist <= 0) return null;
+    const distPct = rawDist / entry;
+    const roundTripFeeRate = fRate * 2;
+    const denom = includeFees ? (distPct + roundTripFeeRate) : distPct;
+    if (!Number.isFinite(denom) || denom <= 0) return null;
+
+    const notionalUsd = risk / denom;
+    const qty = notionalUsd / entry;
+    const priceLossUsd = qty * rawDist;
+    const estFeeUsd = (entry * qty * fRate) + (sl * qty * fRate);
+    const totalRiskWithFeesUsd = priceLossUsd + estFeeUsd;
+    const marginUsd = notionalUsd / lev;
+    const wrongSide = isShort ? (sl <= entry) : (sl >= entry);
+
+    return {
+      side: isShort ? 'short' : 'long',
+      entryPrice: entry,
+      slPrice: sl,
+      stopDistPts: Number(rawDist.toFixed(rawDist < 1 ? 6 : 4)),
+      stopDistPct: Number((distPct * 100).toFixed(4)),
+      notionalUsd: Number(notionalUsd.toFixed(2)),
+      qty: Number(qty.toFixed(qty >= 10 ? 3 : 5)),
+      priceLossUsd: Number(priceLossUsd.toFixed(2)),
+      estFeeUsd: Number(estFeeUsd.toFixed(2)),
+      totalRiskWithFeesUsd: Number(totalRiskWithFeesUsd.toFixed(2)),
+      marginUsd: Number(marginUsd.toFixed(2)),
+      wrongSide
+    };
+  }
+
+  function openRiskCalculatorWidget() {
+    let el = document.getElementById(RISK_CALC_WIDGET_ID);
+    if (el) {
+      el.remove();
+      return;
+    }
+
+    const panel = typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null;
+    const availInfo = typeof scrapeOrderPanelAvailableAndEntry === 'function'
+      ? scrapeOrderPanelAvailableAndEntry(panel)
+      : { leverage: 1, entryPrice: null };
+    const feeCfg = normalizeFeeGuardConfig(settings && settings.feeGuard);
+    const feeSnap = panel && typeof parseOrderTicketFeeSnapshot === 'function'
+      ? parseOrderTicketFeeSnapshot(panel.innerText || panel.textContent || '', feeCfg.fallbackFeePct)
+      : { feePct: feeCfg.fallbackFeePct };
+
+    const initEntry = (availInfo && Number.isFinite(availInfo.entryPrice) && availInfo.entryPrice > 0)
+      ? availInfo.entryPrice
+      : '';
+    const initLev = (availInfo && Number.isFinite(availInfo.leverage) && availInfo.leverage > 0)
+      ? availInfo.leverage
+      : 1;
+    const initFeePct = (feeSnap && Number.isFinite(feeSnap.feePct) && feeSnap.feePct >= 0)
+      ? feeSnap.feePct
+      : feeCfg.fallbackFeePct;
+
+    el = document.createElement('div');
+    el.id = RISK_CALC_WIDGET_ID;
+    el.style.cssText = 'position:fixed;top:96px;right:24px;width:276px;max-width:calc(100vw - 24px);background:rgba(11,17,30,0.96);backdrop-filter:blur(12px);border:1px solid rgba(192,132,252,0.5);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,0.65);color:#f8fafc;font-family:Inter,system-ui,-apple-system,sans-serif;font-size:12px;z-index:2147483000;overflow:hidden;user-select:none;';
+
+    el.innerHTML = `
+      <div id="vest-rc-drag-hdr" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:linear-gradient(135deg,rgba(168,85,247,0.24),rgba(15,23,42,0.9));border-bottom:1px solid rgba(255,255,255,0.08);cursor:grab;">
+        <span style="font-weight:800;font-size:12px;color:#f3e8ff;letter-spacing:0.02em;">⚡ Risk / Size Calculator</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" id="vest-rc-sync" title="Sync Entry, Leverage & Fee from active chart/ticket" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.14);color:#e2e8f0;border-radius:5px;padding:2px 6px;font-size:10px;font-weight:700;cursor:pointer;">↻ Sync</button>
+          <button type="button" id="vest-rc-close" title="Close" style="background:transparent;border:none;color:#94a3b8;font-size:15px;line-height:1;cursor:pointer;padding:0 3px;">×</button>
+        </div>
+      </div>
+      <div style="padding:10px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <button type="button" id="vest-rc-side-long" style="padding:5px;border-radius:6px;border:1px solid rgba(16,185,129,0.75);background:rgba(16,185,129,0.22);color:#6ee7b7;font-weight:800;font-size:11px;cursor:pointer;">LONG</button>
+          <button type="button" id="vest-rc-side-short" style="padding:5px;border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);color:#94a3b8;font-weight:800;font-size:11px;cursor:pointer;">SHORT</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:10px;color:#94a3b8;font-weight:600;">Entry Price
+            <input id="vest-rc-entry" type="number" step="any" placeholder="e.g. 1529.7" value="${initEntry}" style="background:#0f172a;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;font-weight:700;outline:none;width:100%;box-sizing:border-box;" />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:10px;color:#94a3b8;font-weight:600;">Stop Loss Price
+            <input id="vest-rc-sl" type="number" step="any" placeholder="e.g. 1498.3" style="background:#0f172a;border:1px solid rgba(248,113,113,0.45);color:#fecaca;border-radius:6px;padding:5px 7px;font-size:12px;font-weight:700;outline:none;width:100%;box-sizing:border-box;" />
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 0.7fr;gap:6px;">
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:10px;color:#94a3b8;font-weight:600;">Risk ($)
+            <input id="vest-rc-risk" type="number" step="any" value="5.00" style="background:#0f172a;border:1px solid rgba(192,132,252,0.5);color:#f3e8ff;border-radius:6px;padding:5px 7px;font-size:12px;font-weight:700;outline:none;width:100%;box-sizing:border-box;" />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:10px;color:#94a3b8;font-weight:600;">Fee %/side
+            <input id="vest-rc-fee" type="number" step="0.005" value="${initFeePct}" style="background:#0f172a;border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;border-radius:6px;padding:5px 7px;font-size:12px;outline:none;width:100%;box-sizing:border-box;" />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:3px;font-size:10px;color:#94a3b8;font-weight:600;">Lev (x)
+            <input id="vest-rc-lev" type="number" step="1" min="1" value="${initLev}" style="background:#0f172a;border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;border-radius:6px;padding:5px 7px;font-size:12px;outline:none;width:100%;box-sizing:border-box;" />
+          </label>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:#cbd5e1;cursor:pointer;">
+          <input id="vest-rc-inc-fees" type="checkbox" checked />
+          <span>Include round-trip fees in notional sizing</span>
+        </label>
+        <div id="vest-rc-warn" style="display:none;padding:5px 7px;border-radius:6px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.45);color:#fca5a5;font-size:10px;font-weight:600;"></div>
+        <div style="background:rgba(15,23,42,0.85);border:1px solid rgba(255,255,255,0.09);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:5px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="color:#94a3b8;font-size:10.5px;">Notional Size</span>
+            <div style="display:flex;align-items:center;gap:5px;">
+              <strong id="vest-rc-out-notional" style="color:#38bdf8;font-size:14px;">—</strong>
+              <button type="button" id="vest-rc-copy-notional" title="Copy notional" style="background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.45);color:#7dd3fc;border-radius:4px;padding:1px 5px;font-size:9.5px;font-weight:700;cursor:pointer;">Copy</button>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="color:#94a3b8;font-size:10.5px;">Contract Qty</span>
+            <div style="display:flex;align-items:center;gap:5px;">
+              <strong id="vest-rc-out-qty" style="color:#f8fafc;font-size:12px;">—</strong>
+              <button type="button" id="vest-rc-copy-qty" title="Copy quantity" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.16);color:#e2e8f0;border-radius:4px;padding:1px 5px;font-size:9.5px;font-weight:700;cursor:pointer;">Copy</button>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#cbd5e1;border-top:1px solid rgba(255,255,255,0.06);padding-top:4px;">
+            <span>Stop Dist</span><span id="vest-rc-out-dist">—</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#cbd5e1;">
+            <span>Est. RT Fee</span><span id="vest-rc-out-fee">—</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#cbd5e1;">
+            <span>Total Risk (w/ Fees)</span><strong id="vest-rc-out-totalrisk" style="color:#fda4af;">—</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#cbd5e1;">
+            <span>Margin Required</span><span id="vest-rc-out-margin">—</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(el);
+
+    let side = 'long';
+    const q = (s) => el.querySelector(s);
+    const setSideUi = (next) => {
+      side = next;
+      const longBtn = q('#vest-rc-side-long');
+      const shortBtn = q('#vest-rc-side-short');
+      if (longBtn) {
+        longBtn.style.borderColor = side === 'long' ? 'rgba(16,185,129,0.75)' : 'rgba(255,255,255,0.12)';
+        longBtn.style.background = side === 'long' ? 'rgba(16,185,129,0.22)' : 'rgba(255,255,255,0.04)';
+        longBtn.style.color = side === 'long' ? '#6ee7b7' : '#94a3b8';
+      }
+      if (shortBtn) {
+        shortBtn.style.borderColor = side === 'short' ? 'rgba(244,63,94,0.75)' : 'rgba(255,255,255,0.12)';
+        shortBtn.style.background = side === 'short' ? 'rgba(244,63,94,0.22)' : 'rgba(255,255,255,0.04)';
+        shortBtn.style.color = side === 'short' ? '#fda4af' : '#94a3b8';
+      }
+      recalc();
+    };
+
+    const recalc = () => {
+      const res = computeRiskCalculatorPosition({
+        side,
+        entryPrice: q('#vest-rc-entry').value,
+        slPrice: q('#vest-rc-sl').value,
+        riskUsd: q('#vest-rc-risk').value,
+        feePctPerSide: q('#vest-rc-fee').value,
+        includeFees: q('#vest-rc-inc-fees').checked,
+        leverage: q('#vest-rc-lev').value
+      });
+      const warnEl = q('#vest-rc-warn');
+      if (!res) {
+        q('#vest-rc-out-notional').textContent = '—';
+        q('#vest-rc-out-qty').textContent = '—';
+        q('#vest-rc-out-dist').textContent = '—';
+        q('#vest-rc-out-fee').textContent = '—';
+        q('#vest-rc-out-totalrisk').textContent = '—';
+        q('#vest-rc-out-margin').textContent = '—';
+        warnEl.style.display = 'none';
+        el.dataset.notional = '';
+        el.dataset.qty = '';
+        return;
+      }
+      el.dataset.notional = String(res.notionalUsd);
+      el.dataset.qty = String(res.qty);
+      q('#vest-rc-out-notional').textContent = `$${res.notionalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      q('#vest-rc-out-qty').textContent = String(res.qty);
+      q('#vest-rc-out-dist').textContent = `${res.stopDistPts} pts · ${res.stopDistPct.toFixed(2)}%`;
+      q('#vest-rc-out-fee').textContent = `$${res.estFeeUsd.toFixed(2)}`;
+      q('#vest-rc-out-totalrisk').textContent = `$${res.totalRiskWithFeesUsd.toFixed(2)}`;
+      q('#vest-rc-out-margin').textContent = `$${res.marginUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      if (res.wrongSide) {
+        warnEl.textContent = side === 'long'
+          ? '⚠ For LONG, Stop Loss should be below Entry.'
+          : '⚠ For SHORT, Stop Loss should be above Entry.';
+        warnEl.style.display = 'block';
+      } else {
+        warnEl.style.display = 'none';
+      }
+    };
+
+    q('#vest-rc-side-long').onclick = () => setSideUi('long');
+    q('#vest-rc-side-short').onclick = () => setSideUi('short');
+    q('#vest-rc-close').onclick = () => el.remove();
+    q('#vest-rc-sync').onclick = () => {
+      const p = typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null;
+      const ai = typeof scrapeOrderPanelAvailableAndEntry === 'function' ? scrapeOrderPanelAvailableAndEntry(p) : {};
+      const fc = normalizeFeeGuardConfig(settings && settings.feeGuard);
+      const fs = p && typeof parseOrderTicketFeeSnapshot === 'function'
+        ? parseOrderTicketFeeSnapshot(p.innerText || p.textContent || '', fc.fallbackFeePct)
+        : { feePct: fc.fallbackFeePct };
+      if (ai.entryPrice) q('#vest-rc-entry').value = ai.entryPrice;
+      if (ai.leverage) q('#vest-rc-lev').value = ai.leverage;
+      if (Number.isFinite(fs.feePct)) q('#vest-rc-fee').value = fs.feePct;
+      recalc();
+    };
+    ['#vest-rc-entry', '#vest-rc-sl', '#vest-rc-risk', '#vest-rc-fee', '#vest-rc-lev', '#vest-rc-inc-fees'].forEach(sel => {
+      const inp = q(sel);
+      if (inp) {
+        inp.addEventListener('input', recalc);
+        inp.addEventListener('change', recalc);
+      }
+    });
+
+    const copyVal = async (btn, val) => {
+      if (!val) return;
+      try { await navigator.clipboard.writeText(val); } catch (e) {}
+      const prev = btn.textContent;
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = prev; }, 1100);
+    };
+    q('#vest-rc-copy-notional').onclick = (e) => copyVal(e.currentTarget, el.dataset.notional);
+    q('#vest-rc-copy-qty').onclick = (e) => copyVal(e.currentTarget, el.dataset.qty);
+
+    // Draggable header
+    const hdr = q('#vest-rc-drag-hdr');
+    let dragOffX = 0, dragOffY = 0, dragging = false;
+    hdr.onpointerdown = (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+      dragging = true;
+      const r = el.getBoundingClientRect();
+      dragOffX = ev.clientX - r.left;
+      dragOffY = ev.clientY - r.top;
+      hdr.style.cursor = 'grabbing';
+      try { hdr.setPointerCapture(ev.pointerId); } catch (e) {}
+    };
+    hdr.onpointermove = (ev) => {
+      if (!dragging) return;
+      el.style.left = `${Math.max(4, Math.min(window.innerWidth - 60, ev.clientX - dragOffX))}px`;
+      el.style.top = `${Math.max(4, Math.min(window.innerHeight - 60, ev.clientY - dragOffY))}px`;
+      el.style.right = 'auto';
+    };
+    hdr.onpointerup = () => {
+      dragging = false;
+      hdr.style.cursor = 'grab';
+    };
+
+    recalc();
   }
 
   const ORDER_PASTE_SL_BTN_ID = 'vest-cortex-paste-sl-half-btn';
@@ -20430,6 +20694,24 @@
           <span class="vest-sdm-badge-pill ${((getActivePerpFirm()?.chartVisuals || getActivePerpFirm()?.hypernovaVisuals)?.enabled !== false) ? 'on' : ''}">${((getActivePerpFirm()?.chartVisuals || getActivePerpFirm()?.hypernovaVisuals)?.enabled !== false) ? 'ON' : 'OFF'}</span>
         </div>
         ` : ''}
+        <div class="vest-sdm-menu-item" id="vest-sdm-open-riskcalc-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(168,85,247,0.18), rgba(15,23,42,0.55)); border: 1px solid rgba(192,132,252,0.42);">
+          <div class="vest-sdm-item-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#c084fc;">
+              <rect x="4" y="2" width="16" height="20" rx="2"></rect>
+              <line x1="8" y1="6" x2="16" y2="6"></line>
+              <line x1="8" y1="10" x2="8.01" y2="10"></line>
+              <line x1="12" y1="10" x2="12.01" y2="10"></line>
+              <line x1="16" y1="10" x2="16.01" y2="10"></line>
+              <line x1="8" y1="14" x2="8.01" y2="14"></line>
+              <line x1="12" y1="14" x2="12.01" y2="14"></line>
+              <line x1="16" y1="14" x2="16.01" y2="14"></line>
+              <line x1="8" y1="18" x2="12" y2="18"></line>
+              <line x1="16" y1="18" x2="16.01" y2="18"></line>
+            </svg>
+            <span style="font-weight:700; color:#f3e8ff;">Risk / Size Calculator</span>
+          </div>
+          <span class="vest-sdm-badge-pill on">CALC</span>
+        </div>
         <div class="vest-sdm-menu-item" id="vest-sdm-open-pinescript-btn" style="padding: 8px 10px; background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(15,23,42,0.55)); border: 1px solid rgba(52,211,153,0.40);">
           <div class="vest-sdm-item-left">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:#34d399;">
@@ -20761,6 +21043,12 @@
     menuEl.querySelector('#vest-sdm-open-tradetimer-btn')?.addEventListener('click', () => {
       closeStudioDropdown();
       openStudioSettingsModal('tradetimer');
+    });
+
+    // Risk / Position Size Calculator -> opens draggable floating calculator on ANY charting host
+    menuEl.querySelector('#vest-sdm-open-riskcalc-btn')?.addEventListener('click', () => {
+      closeStudioDropdown();
+      openRiskCalculatorWidget();
     });
 
     // Pine Script Editor Button -> opens Settings Dialog directly on Pine Script Editor tab

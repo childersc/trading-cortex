@@ -194,4 +194,40 @@ console.log('=== Fee-Aware Order Entry & Net TP/SL Tests ===');
   console.log('  [PASS] Mobile bottom-left BE (+$1.50 net), 50% Close & FLAT thumb buttons verified');
 }
 
+// 5. Cross-Venue Risk / Position Size Calculator
+{
+  const fnRiskCalc = extractFunction(isolatedSrc, 'computeRiskCalculatorPosition');
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(fnRiskCalc, sandbox);
+
+  // User's ETH example: entry 1529.7, SL 1498.3, risk $5.00, ~0.045% fee/side (0.09% RT)
+  const r = sandbox.computeRiskCalculatorPosition({
+    side: 'long',
+    entryPrice: 1529.7,
+    slPrice: 1498.3,
+    riskUsd: 5.0,
+    feePctPerSide: 0.045,
+    includeFees: true,
+    leverage: 1
+  });
+  assert.ok(r && r.notionalUsd > 220 && r.notionalUsd < 245, `Expected fee-adjusted notional ~$233, got ${r && r.notionalUsd}`);
+  assert.ok(Math.abs(r.totalRiskWithFeesUsd - 5.0) <= 0.05, `Expected total risk w/ fees ~= $5.00, got ${r.totalRiskWithFeesUsd}`);
+  assert.strictEqual(r.wrongSide, false);
+
+  const rNoFees = sandbox.computeRiskCalculatorPosition({
+    side: 'long',
+    entryPrice: 1529.7,
+    slPrice: 1498.3,
+    riskUsd: 5.0,
+    feePctPerSide: 0.045,
+    includeFees: false,
+    leverage: 1
+  });
+  assert.ok(rNoFees.notionalUsd > r.notionalUsd, 'Fee-adjusted notional must be smaller than raw notional');
+  assert.strictEqual(isolatedSrc.includes('id="vest-sdm-open-riskcalc-btn"'), true);
+  assert.strictEqual(isolatedSrc.includes('function openRiskCalculatorWidget()'), true);
+  console.log('  [PASS] Cross-venue Risk / Size Calculator math & menu wiring verified');
+}
+
 console.log('ALL FEE-AWARE ORDER ENTRY TESTS PASSED!');
