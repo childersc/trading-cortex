@@ -2483,9 +2483,24 @@
       || panelText.match(/\b(\d+(?:\.\d+)?)\s*x\b/i);
     const leverage = levMatch ? Number(levMatch[1]) : 1;
 
-    // Entry price: Limit price input if present & positive, else Mark price / live telemetry
-    let entryPrice = null;
+    // Detect whether the order ticket is on Market mode
+    let isMarketOrder = true;
     if (panel) {
+      const limitActive = Array.from(panel.querySelectorAll('button, [role="tab"]')).some(b => {
+        const t = (b.innerText || b.textContent || '').trim();
+        if (!/^limit$/i.test(t)) return false;
+        return b.getAttribute('aria-selected') === 'true'
+          || b.getAttribute('data-state') === 'active'
+          || /\bactive\b/i.test(String(b.className || ''));
+      });
+      if (limitActive) isMarketOrder = false;
+    }
+
+    // Entry price:
+    // - Limit order: use Limit Price input if present & positive
+    // - Market order: grab current Mid Price (e.g. "Mid Price $48,555.00", "Mark / Mid 43,365.7"), else Mark / live telemetry
+    let entryPrice = null;
+    if (panel && !isMarketOrder) {
       const inputs = Array.from(panel.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])'));
       for (const el of inputs) {
         const outer = el.closest && el.closest('div') && el.closest('div').parentElement;
@@ -2497,7 +2512,14 @@
       }
     }
     if (!entryPrice) {
-      const markMatch = pageText.match(/Mark[\s:\r\n]*\$\s*([\d,]+(?:\.\d+)?)/i);
+      const midMatch = pageText.match(/(?:Mark\s*\/\s*)?Mid(?:\s+Price)?[\s:\r\n]*\$?\s*([\d,]+(?:\.\d+)?)/i);
+      if (midMatch) {
+        const v = Number(midMatch[1].replace(/,/g, ''));
+        if (Number.isFinite(v) && v > 0) entryPrice = v;
+      }
+    }
+    if (!entryPrice) {
+      const markMatch = pageText.match(/Mark(?:\s+Price)?[\s:\r\n]*\$?\s*([\d,]+(?:\.\d+)?)/i);
       if (markMatch) {
         const v = Number(markMatch[1].replace(/,/g, ''));
         if (Number.isFinite(v) && v > 0) entryPrice = v;
@@ -2507,7 +2529,7 @@
       entryPrice = Number(latestChartMarketTelemetry.price);
     }
 
-    return { availableUsd, leverage, entryPrice };
+    return { availableUsd, leverage, entryPrice, isMarketOrder };
   }
 
   function isMobileOrderEntryViewport() {
