@@ -2115,6 +2115,164 @@
         panel.appendChild(banner);
       }
     }
+
+    if (typeof updateHypernovaOrderSummaryRows === 'function') {
+      updateHypernovaOrderSummaryRows(panel, snap, cfg);
+    }
+  }
+
+  const HN_SUMMARY_BOX_ID = 'vest-cortex-hn-summary-extra';
+  const HN_SUMMARY_FONT_KEY = 'vest_cortex_hn_summary_font_px';
+
+  function getSavedHnSummaryFontPx() {
+    try {
+      const raw = Number(localStorage.getItem(HN_SUMMARY_FONT_KEY));
+      if (Number.isFinite(raw) && raw >= 10 && raw <= 20) return Math.round(raw);
+    } catch (e) {}
+    return 12;
+  }
+
+  function setSavedHnSummaryFontPx(px) {
+    const clamped = Math.max(10, Math.min(20, Math.round(Number(px) || 12)));
+    try { localStorage.setItem(HN_SUMMARY_FONT_KEY, String(clamped)); } catch (e) {}
+    return clamped;
+  }
+
+  function applyHnSummaryFontSize(container, px) {
+    if (!container) return;
+    const size = `${px}px`;
+    container.style.fontSize = size;
+    const children = container.querySelectorAll('div, span, strong');
+    for (const el of children) {
+      if (el.closest && el.closest('.vest-hn-sum-font-controls')) continue;
+      el.style.fontSize = size;
+    }
+  }
+
+  function computeHypernovaTicketTotalSlLoss(panel, snap) {
+    if (!panel || !snap) return null;
+    const rtFee = (Number.isFinite(snap.roundTripFeeUsd) && snap.roundTripFeeUsd >= 0) ? snap.roundTripFeeUsd : 0;
+    const panelText = String(panel.innerText || panel.textContent || '');
+
+    // 1. Direct "Risk $X.XX" readout on Hypernova's ticket (e.g., "Reward --   Risk $5.22   R:R --")
+    const riskMatch = panelText.match(/\bRisk\s*[:\s]*\$\s*([\d,]+(?:\.\d+)?)/i);
+    if (riskMatch) {
+      const priceRisk = Number(riskMatch[1].replace(/,/g, ''));
+      if (Number.isFinite(priceRisk) && priceRisk > 0) {
+        return { priceLossUsd: priceRisk, totalLossUsd: Number((priceRisk + rtFee).toFixed(2)), rtFeeUsd: rtFee };
+      }
+    }
+
+    // 2. Fallback: compute from SL price input + Entry/Mid price + Order Value
+    const slInput = typeof findOrderPanelSlPriceInput === 'function' ? findOrderPanelSlPriceInput(panel) : null;
+    const slVal = slInput ? Number(String(slInput.value || '').replace(/,/g, '')) : NaN;
+    if (Number.isFinite(slVal) && slVal > 0 && Number.isFinite(snap.orderValueUsd) && snap.orderValueUsd > 0) {
+      const ai = typeof scrapeOrderPanelAvailableAndEntry === 'function' ? scrapeOrderPanelAvailableAndEntry(panel) : {};
+      const entry = Number(ai && ai.entryPrice);
+      if (Number.isFinite(entry) && entry > 0) {
+        const qty = snap.orderValueUsd / entry;
+        const priceLoss = Math.abs(entry - slVal) * qty;
+        if (Number.isFinite(priceLoss) && priceLoss > 0) {
+          return { priceLossUsd: priceLoss, totalLossUsd: Number((priceLoss + rtFee).toFixed(2)), rtFeeUsd: rtFee };
+        }
+      }
+    }
+    return null;
+  }
+
+  function updateHypernovaOrderSummaryRows(panel, snap, cfg) {
+    if (!panel || typeof getChartVisualsHostFirmId !== 'function' || getChartVisualsHostFirmId() !== 'hypernova') {
+      return;
+    }
+
+    // Locate Hypernova's "Fee" row inside the order summary area
+    const leaves = Array.from(panel.querySelectorAll('span, div'));
+    const feeLabelEl = leaves.find(el => {
+      if (el.childElementCount > 0) return false;
+      if (el.closest && el.closest(`#${HN_SUMMARY_BOX_ID}, #${ORDER_FEE_BANNER_ID}`)) return false;
+      return /^fee$/i.test((el.textContent || '').trim());
+    });
+    if (!feeLabelEl || !feeLabelEl.parentElement || !feeLabelEl.parentElement.parentElement) return;
+    const feeRow = feeLabelEl.parentElement;
+    const summaryContainer = feeRow.parentElement;
+
+    const fontPx = getSavedHnSummaryFontPx();
+    let extraBox = document.getElementById(HN_SUMMARY_BOX_ID);
+    if (!extraBox) {
+      extraBox = document.createElement('div');
+      extraBox.id = HN_SUMMARY_BOX_ID;
+      extraBox.style.cssText = 'display:flex;flex-direction:column;gap:4px;margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.08);';
+      extraBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="color:#94a3b8;">Round Trip Fee</span>
+          <span id="vest-hn-sum-rt-fee" style="font-weight:700;color:#38bdf8;">—</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span style="color:#94a3b8;">Total Stop Loss</span>
+          <span id="vest-hn-sum-total-sl" style="font-weight:700;color:#f87171;">—</span>
+        </div>
+        <div class="vest-hn-sum-font-controls" style="display:flex;justify-content:flex-end;align-items:center;gap:4px;margin-top:2px;">
+          <span style="font-size:10px;color:#64748b;margin-right:2px;">Text</span>
+          <button type="button" id="vest-hn-sum-font-dec" title="Smaller text" style="background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;border-radius:4px;padding:0 6px;font-size:10px;font-weight:700;cursor:pointer;line-height:16px;">A-</button>
+          <span id="vest-hn-sum-font-val" style="font-size:10px;color:#94a3b8;min-width:24px;text-align:center;">${fontPx}px</span>
+          <button type="button" id="vest-hn-sum-font-inc" title="Larger text" style="background:rgba(255,255,255,0.07);border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;border-radius:4px;padding:0 6px;font-size:10px;font-weight:700;cursor:pointer;line-height:16px;">A+</button>
+        </div>
+      `;
+      if (feeRow.nextSibling) summaryContainer.insertBefore(extraBox, feeRow.nextSibling);
+      else summaryContainer.appendChild(extraBox);
+
+      const decBtn = extraBox.querySelector('#vest-hn-sum-font-dec');
+      const incBtn = extraBox.querySelector('#vest-hn-sum-font-inc');
+      const lblEl = extraBox.querySelector('#vest-hn-sum-font-val');
+      if (decBtn) {
+        decBtn.onclick = (e) => {
+          e.stopPropagation();
+          const next = setSavedHnSummaryFontPx(getSavedHnSummaryFontPx() - 1);
+          if (lblEl) lblEl.textContent = `${next}px`;
+          applyHnSummaryFontSize(summaryContainer, next);
+        };
+      }
+      if (incBtn) {
+        incBtn.onclick = (e) => {
+          e.stopPropagation();
+          const next = setSavedHnSummaryFontPx(getSavedHnSummaryFontPx() + 1);
+          if (lblEl) lblEl.textContent = `${next}px`;
+          applyHnSummaryFontSize(summaryContainer, next);
+        };
+      }
+    } else if (!summaryContainer.contains(extraBox)) {
+      if (feeRow.nextSibling) summaryContainer.insertBefore(extraBox, feeRow.nextSibling);
+      else summaryContainer.appendChild(extraBox);
+    }
+
+    const fmtUsd = (n) => `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: Number(n) < 0.1 ? 4 : 2 })}`;
+    const rtFeeEl = extraBox.querySelector('#vest-hn-sum-rt-fee');
+    if (rtFeeEl) {
+      if (snap && Number.isFinite(snap.roundTripFeeUsd) && snap.roundTripFeeUsd >= 0) {
+        const isHigh = Boolean(cfg && cfg.maxFeeUsd > 0 && snap.roundTripFeeUsd > cfg.maxFeeUsd);
+        rtFeeEl.textContent = fmtUsd(snap.roundTripFeeUsd);
+        rtFeeEl.style.color = isHigh ? '#f87171' : '#38bdf8';
+      } else {
+        rtFeeEl.textContent = '—';
+        rtFeeEl.style.color = '#94a3b8';
+      }
+    }
+
+    const totalSlEl = extraBox.querySelector('#vest-hn-sum-total-sl');
+    if (totalSlEl) {
+      const slCalc = computeHypernovaTicketTotalSlLoss(panel, snap);
+      if (slCalc && Number.isFinite(slCalc.totalLossUsd)) {
+        totalSlEl.textContent = `-${fmtUsd(slCalc.totalLossUsd)}`;
+        totalSlEl.title = `Stop Loss: -${fmtUsd(slCalc.priceLossUsd)} + Round-Trip Fee: -${fmtUsd(slCalc.rtFeeUsd)}`;
+        totalSlEl.style.color = '#f87171';
+      } else {
+        totalSlEl.textContent = '—';
+        totalSlEl.title = 'Enter a Stop Loss to see total loss including round-trip fees';
+        totalSlEl.style.color = '#94a3b8';
+      }
+    }
+
+    applyHnSummaryFontSize(summaryContainer, fontPx);
   }
 
   const RISK_CALC_WIDGET_ID = 'vest-cortex-risk-calc';
