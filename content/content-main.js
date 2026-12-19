@@ -22951,11 +22951,20 @@
     if (!ctx || !orderBlocks || orderBlocks.length === 0) return;
     const cfg = normalizeOrderBlocksConfig(config);
 
+    const maxMitigatedBars = (Number.isFinite(barIntervalSec) && barIntervalSec >= 180) ? 20 : 40;
+    const lastBarRef = (Array.isArray(bars) && bars.length > 0) ? bars[bars.length - 1] : null;
+    const lastBarIdx = lastBarRef
+      ? ((typeof lastBarRef.barIndex === 'number') ? lastBarRef.barIndex : (bars.length - 1))
+      : -1;
+
     ctx.save();
 
     for (let i = 0; i < orderBlocks.length; i++) {
       const ob = orderBlocks[i];
       if (ob.isInvalidated) continue;
+      if (ob.isMitigated && !ob.isMtf && lastBarIdx >= 0 && typeof ob.mitigatedBarIndex === 'number' && ob.mitigatedBarIndex >= 0) {
+        if ((lastBarIdx - ob.mitigatedBarIndex) >= maxMitigatedBars) continue;
+      }
 
       const dismissKey = buildOrderBlockDismissKey(symbolKey, ob, fallbackTfLabel);
       const savedOverride = (dismissKey && cfg.customOrderBlockOverrides && cfg.customOrderBlockOverrides[dismissKey]) || null;
