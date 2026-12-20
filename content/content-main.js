@@ -17404,8 +17404,90 @@
     } catch (e) {}
   }
 
+  function computeDblClickBarStopLossPrice(bar, side, tickSize, ticksOffset = 10) {
+    if (!bar || typeof bar !== 'object') return null;
+    const isShort = String(side || '').trim().toLowerCase() === 'short';
+    const rawEdge = isShort ? Number(bar.high) : Number(bar.low);
+    if (!Number.isFinite(rawEdge) || rawEdge <= 0) return null;
+    const tick = (Number.isFinite(Number(tickSize)) && Number(tickSize) > 0) ? Number(tickSize) : (rawEdge >= 1000 ? 0.1 : (rawEdge >= 10 ? 0.01 : 0.001));
+    let target = isShort ? (rawEdge + ticksOffset * tick) : (rawEdge - ticksOffset * tick);
+    if (!Number.isFinite(target) || target <= 0) return null;
+    const dec = tick >= 1 ? 0 : Math.min(8, Math.max(0, Math.ceil(-Math.log10(tick) - 1e-9)));
+    return Number(target.toFixed(dec));
+  }
+
+  function bindDblClickBarStopLoss(ownerDoc, model, mainSeries) {
+    if (!ownerDoc || typeof ownerDoc.addEventListener !== 'function') return;
+    ownerDoc.__cortexDblClickModel = model || ownerDoc.__cortexDblClickModel;
+    ownerDoc.__cortexDblClickSeries = mainSeries || ownerDoc.__cortexDblClickSeries;
+    if (ownerDoc.__cortexDblClickSlBound) return;
+    ownerDoc.__cortexDblClickSlBound = true;
+    ownerDoc.addEventListener('dblclick', (ev) => {
+      try {
+        if (ev.target && ev.target.closest && ev.target.closest('button, input, select, textarea, .vest-hn-entry-box, .vest-hn-tpsl-box, #vest-cortex-mobile-thumb-bar, #vest-cortex-settings-modal, #vest-studio-dropdown-menu')) {
+          return;
+        }
+        const pos = (typeof latestResolvedActiveChartPos === 'object' && latestResolvedActiveChartPos && Number.isFinite(latestResolvedActiveChartPos.entryPrice) && latestResolvedActiveChartPos.entryPrice > 0)
+          ? latestResolvedActiveChartPos
+          : null;
+        if (!pos || (pos.side !== 'long' && pos.side !== 'short')) return;
+        const bars = Array.isArray(latestAutoTrailChartBars) ? latestAutoTrailChartBars : null;
+        const m = ownerDoc.__cortexDblClickModel;
+        const ms = ownerDoc.__cortexDblClickSeries;
+        const canvasEl = latestHypernovaCanvasEl;
+        if (!bars || !bars.length || !m || !canvasEl || !canvasEl.getBoundingClientRect) return;
+
+        const rect = canvasEl.getBoundingClientRect();
+        if (ev.clientX < rect.left || ev.clientX > rect.right || ev.clientY < rect.top || ev.clientY > rect.bottom) return;
+        const localX = ev.clientX - rect.left;
+
+        let targetBar = null;
+        const ts = typeof m.timeScale === 'function' ? m.timeScale() : null;
+        if (ts && typeof ts.coordinateToIndex === 'function') {
+          const rawIdx = ts.coordinateToIndex(localX);
+          if (Number.isFinite(rawIdx)) {
+            const idx = Math.round(rawIdx);
+            targetBar = bars.find(b => b && b.barIndex === idx) || (idx >= 0 && idx < bars.length ? bars[idx] : null);
+          }
+        }
+        if (!targetBar && ts && typeof ts.coordinateToTime === 'function') {
+          const tVal = Number(ts.coordinateToTime(localX));
+          if (Number.isFinite(tVal) && tVal > 0) {
+            let bestDiff = Infinity;
+            for (const b of bars) {
+              if (!b || !Number.isFinite(b.timeSec)) continue;
+              const diff = Math.abs(b.timeSec - tVal);
+              if (diff < bestDiff) { bestDiff = diff; targetBar = b; }
+            }
+          }
+        }
+        if (!targetBar) return;
+
+        const tick = typeof resolveChartTickSizeForTpSl === 'function'
+          ? resolveChartTickSizeForTpSl(ms, pos, pos.entryPrice)
+          : null;
+        const slPrice = computeDblClickBarStopLossPrice(targetBar, pos.side, tick, 10);
+        if (!Number.isFinite(slPrice) || slPrice <= 0) return;
+
+        const prev = hypernovaManualTpSlBySymbol[pos.symbol] || {};
+        hypernovaManualTpSlBySymbol[pos.symbol] = {
+          ...prev,
+          entryPrice: pos.entryPrice,
+          slPrice,
+          slSetAt: Date.now()
+        };
+        postToTerminalHost({
+          type: 'VEST_TV_HYPERNOVA_SET_TP_SL',
+          payload: { symbol: pos.symbol, side: pos.side, type: 'sl', price: slPrice, entryPrice: pos.entryPrice, pnlText: '10t bar SL' }
+        });
+        scheduleIctSessionsRender(false);
+      } catch (err) {}
+    }, true);
+  }
+
   function renderHypernovaChartVisuals(ctx, targetCanvas, symbolKey, model, mainSeries, priceToY, yToPrice, cssWidth, cssHeight) {
     const earlyOwnerDoc = (ictSessionsCanvas && ictSessionsCanvas.ownerDocument) || (targetCanvas && targetCanvas.ownerDocument) || document;
+    bindDblClickBarStopLoss(earlyOwnerDoc, model, mainSeries);
     if (!isHypernovaMainWorldHost()) {
       syncMfpNativeChartLabelSuppression(earlyOwnerDoc, { enabled: false });
       removeHypernovaOverlayWidgets();
