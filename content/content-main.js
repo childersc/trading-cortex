@@ -18493,6 +18493,13 @@
           };
         };
 
+        const activeBeFirm = typeof getActivePerpFirmConfigMainWorld === 'function' ? getActivePerpFirmConfigMainWorld() : null;
+        const bePlusEnabled = !activeBeFirm || activeBeFirm.bePlusEnabled !== false;
+        const bePlusTargetUsd = (activeBeFirm && Number.isFinite(Number(activeBeFirm.bePlusTargetUsd))) ? Math.max(0, Number(activeBeFirm.bePlusTargetUsd)) : 1.5;
+        const bePlusFontSize = (activeBeFirm && Number.isFinite(Number(activeBeFirm.bePlusFontSize))) ? Math.max(8, Math.min(22, Math.round(Number(activeBeFirm.bePlusFontSize)))) : 10;
+        const bePlusAlign = (activeBeFirm && ['left', 'center', 'right'].includes(activeBeFirm.bePlusLabelAlign)) ? activeBeFirm.bePlusLabelAlign : 'left';
+        const bePlusColor = (activeBeFirm && /^#[0-9a-f]{6}$/i.test(String(activeBeFirm.bePlusColor || ''))) ? String(activeBeFirm.bePlusColor) : '#10b981';
+
         const mobBeBtn = mobileThumbBar.querySelector('.is-be');
         const computeActiveBePlusPrice = () => {
           const feeCfg = typeof getActiveFeeGuardConfigMainWorld === 'function' ? getActiveFeeGuardConfigMainWorld() : { fallbackFeePct: 0.035 };
@@ -18503,21 +18510,22 @@
             ? resolveChartTickSizeForTpSl(mainSeries, pos, pos.entryPrice)
             : null;
           return (typeof computeBreakevenPlusNetPrice === 'function'
-            ? computeBreakevenPlusNetPrice({ entryPrice: pos.entryPrice, sizeQty: pos.sizeQty, side: pos.side, netProfitUsd: 1.5, feeRate: fRate, tickSize: tick })
+            ? computeBreakevenPlusNetPrice({ entryPrice: pos.entryPrice, sizeQty: pos.sizeQty, side: pos.side, netProfitUsd: bePlusTargetUsd, feeRate: fRate, tickSize: tick })
             : null);
         };
 
-        // Draw live BE + $1.50 net profit guide line + small pill when a trade is open
+        // Draw live BE + Profit net guide line + customizable pill when a trade is open
         try {
-          const beGuidePrice = computeActiveBePlusPrice();
+          const beGuidePrice = bePlusEnabled ? computeActiveBePlusPrice() : null;
           const beGuideY = (beGuidePrice && typeof priceToY === 'function') ? priceToY(beGuidePrice) : null;
           if (ctx && Number.isFinite(beGuideY) && beGuideY >= 2 && beGuideY <= cssHeight - 2) {
             const bePxText = typeof formatHypernovaDisplayPrice === 'function'
               ? `$${formatHypernovaDisplayPrice(beGuidePrice)}`
               : `$${Number(beGuidePrice).toFixed(2)}`;
-            const beLabel = `BE +$1.50 · ${bePxText}`;
+            const beLabel = `BE +$${bePlusTargetUsd.toFixed(2)} · ${bePxText}`;
             ctx.save();
-            ctx.strokeStyle = 'rgba(16, 185, 129, 0.72)';
+            ctx.strokeStyle = bePlusColor;
+            ctx.globalAlpha = 0.78;
             ctx.lineWidth = 1.25;
             ctx.setLineDash([5, 4]);
             ctx.beginPath();
@@ -18525,14 +18533,17 @@
             ctx.lineTo(cssWidth, beGuideY);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.font = 'bold 10px Inter, system-ui, -apple-system, sans-serif';
+            ctx.globalAlpha = 1;
+            ctx.font = `bold ${bePlusFontSize}px Inter, system-ui, -apple-system, sans-serif`;
             const tw = ctx.measureText(beLabel).width;
-            const pillW = tw + 12;
-            const pillH = 18;
-            const pillX = 10;
+            const pillW = tw + Math.round(bePlusFontSize * 1.2);
+            const pillH = Math.max(18, Math.round(bePlusFontSize * 1.75));
+            const pillX = bePlusAlign === 'center'
+              ? Math.max(4, Math.round((cssWidth - pillW) / 2))
+              : (bePlusAlign === 'right' ? Math.max(4, Math.round(cssWidth - pillW - 10)) : 10);
             const pillY = Math.max(2, Math.min(cssHeight - pillH - 2, beGuideY - pillH / 2));
             ctx.fillStyle = 'rgba(6, 78, 59, 0.92)';
-            ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
+            ctx.strokeStyle = bePlusColor;
             ctx.lineWidth = 1;
             ctx.beginPath();
             if (typeof ctx.roundRect === 'function') {
@@ -18542,9 +18553,9 @@
             }
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = '#a7f3d0';
+            ctx.fillStyle = '#ecfdf5';
             ctx.textBaseline = 'middle';
-            ctx.fillText(beLabel, pillX + 6, pillY + pillH / 2);
+            ctx.fillText(beLabel, pillX + Math.round(bePlusFontSize * 0.6), pillY + pillH / 2);
             ctx.restore();
           }
         } catch (err) {}

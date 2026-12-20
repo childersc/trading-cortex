@@ -3621,6 +3621,11 @@
       orderEntryBgOpacity: 92,
       showTvBottomBar: true,
       hideMarksOnBars: false,
+      bePlusEnabled: true,
+      bePlusTargetUsd: 1.5,
+      bePlusFontSize: 10,
+      bePlusLabelAlign: "left",
+      bePlusColor: "#10b981",
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -3652,6 +3657,11 @@
       orderEntryBgOpacity: 92,
       showTvBottomBar: true,
       hideMarksOnBars: false,
+      bePlusEnabled: true,
+      bePlusTargetUsd: 1.5,
+      bePlusFontSize: 10,
+      bePlusLabelAlign: "left",
+      bePlusColor: "#10b981",
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -3684,6 +3694,11 @@
       showBottomTickerBar: true,
       showTvBottomBar: true,
       hideMarksOnBars: false,
+      bePlusEnabled: true,
+      bePlusTargetUsd: 1.5,
+      bePlusFontSize: 10,
+      bePlusLabelAlign: "left",
+      bePlusColor: "#10b981",
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -3714,6 +3729,11 @@
       orderEntryBgOpacity: 92,
       showTvBottomBar: true,
       hideMarksOnBars: false,
+      bePlusEnabled: true,
+      bePlusTargetUsd: 1.5,
+      bePlusFontSize: 10,
+      bePlusLabelAlign: "left",
+      bePlusColor: "#10b981",
       showTopBarAccountPnl: true,
       showTopBarDailyFloor: true,
       showTopBarProfitTargetRemaining: true,
@@ -3807,6 +3827,11 @@
         restoreSelectedAccount: typeof existing.restoreSelectedAccount === 'boolean' ? existing.restoreSelectedAccount : Boolean(def.restoreSelectedAccount),
         managePositionsPanel: existing.managePositionsPanel !== false,
         hideMarksOnBars: typeof existing.hideMarksOnBars === 'boolean' ? existing.hideMarksOnBars : Boolean(def.hideMarksOnBars),
+        bePlusEnabled: typeof existing.bePlusEnabled === 'boolean' ? existing.bePlusEnabled : (def.bePlusEnabled !== false),
+        bePlusTargetUsd: Number.isFinite(Number(existing.bePlusTargetUsd)) ? Math.max(0, Math.min(1000, Number(existing.bePlusTargetUsd))) : 1.5,
+        bePlusFontSize: Number.isFinite(Number(existing.bePlusFontSize)) ? Math.max(8, Math.min(22, Math.round(Number(existing.bePlusFontSize)))) : 10,
+        bePlusLabelAlign: ['left', 'center', 'right'].includes(existing.bePlusLabelAlign) ? existing.bePlusLabelAlign : 'left',
+        bePlusColor: /^#[0-9a-f]{6}$/i.test(String(existing.bePlusColor || '')) ? String(existing.bePlusColor) : '#10b981',
         defaultLeverage: String(existing.defaultLeverage || def.defaultLeverage || '10x'),
         notes: String(existing.notes || def.notes || ''),
         ...(supportsVisuals ? { chartVisuals: normalizedVisuals } : {}),
@@ -3860,6 +3885,11 @@
         restoreSelectedAccount: typeof item.restoreSelectedAccount === 'boolean' ? item.restoreSelectedAccount : false,
         managePositionsPanel: item.managePositionsPanel !== false,
         hideMarksOnBars: typeof item.hideMarksOnBars === 'boolean' ? item.hideMarksOnBars : false,
+        bePlusEnabled: item.bePlusEnabled !== false,
+        bePlusTargetUsd: Number.isFinite(Number(item.bePlusTargetUsd)) ? Math.max(0, Math.min(1000, Number(item.bePlusTargetUsd))) : 1.5,
+        bePlusFontSize: Number.isFinite(Number(item.bePlusFontSize)) ? Math.max(8, Math.min(22, Math.round(Number(item.bePlusFontSize)))) : 10,
+        bePlusLabelAlign: ['left', 'center', 'right'].includes(item.bePlusLabelAlign) ? item.bePlusLabelAlign : 'left',
+        bePlusColor: /^#[0-9a-f]{6}$/i.test(String(item.bePlusColor || '')) ? String(item.bePlusColor) : '#10b981',
         defaultLeverage: String(item.defaultLeverage || '10x'),
         notes: String(item.notes || '')
       });
@@ -21984,6 +22014,59 @@
                     Boolean(firm.hideMarksOnBars),
                     'Hide or show TradingView marks on bars for this perp exchange'
                   )}
+                  <div style="margin-top:10px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(16,185,129,0.32);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+                      <div>
+                        <div style="font-size:12px;font-weight:700;color:#ecfdf5;">BE + Profit Guide Line (After Round-Trip Fees)</div>
+                        <div style="font-size:10.5px;color:#94a3b8;">Customize target profit, pill position, color, and font size for this perp with a live mockup chart preview.</div>
+                      </div>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-hn-be-plus-enabled" ${firm.bePlusEnabled !== false ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 0.7fr;gap:8px;margin-bottom:10px;">
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Target Net Profit ($)
+                        <input type="number" id="vest-pf-hn-be-plus-usd" min="0" max="1000" step="0.25" value="${Number.isFinite(Number(firm.bePlusTargetUsd)) ? firm.bePlusTargetUsd : 1.5}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Pill Position
+                        <select id="vest-pf-hn-be-plus-align" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="left" ${(firm.bePlusLabelAlign || 'left') === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${firm.bePlusLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${firm.bePlusLabelAlign === 'right' ? 'selected' : ''}>Right</option>
+                        </select>
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Color
+                        <input type="color" id="vest-pf-hn-be-plus-color" value="${/^#[0-9a-f]{6}$/i.test(String(firm.bePlusColor || '')) ? firm.bePlusColor : '#10b981'}" style="width:100%;height:30px;padding:2px;background:#0b111e;border:1px solid rgba(255,255,255,0.14);border-radius:6px;cursor:pointer;" />
+                      </label>
+                    </div>
+                    <div style="margin-bottom:10px;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                        <span>Pill Font Size</span>
+                        <span id="vest-pf-hn-be-plus-font-val" style="color:#6ee7b7;font-weight:700;">${Number.isFinite(Number(firm.bePlusFontSize)) ? firm.bePlusFontSize : 10}px</span>
+                      </div>
+                      <input type="range" id="vest-pf-hn-be-plus-font-size" min="8" max="22" step="1" value="${Number.isFinite(Number(firm.bePlusFontSize)) ? firm.bePlusFontSize : 10}" style="width:100%;accent-color:#10b981;cursor:pointer;" />
+                    </div>
+                    <div id="vest-pf-hn-be-plus-preview" style="position:relative;height:78px;border-radius:8px;overflow:hidden;background:linear-gradient(180deg,#0b1220 0%,#0f172a 100%);border:1px solid rgba(255,255,255,0.09);">
+                      <svg viewBox="0 0 360 78" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.55;">
+                        <line x1="0" y1="20" x2="360" y2="20" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="40" x2="360" y2="40" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="60" x2="360" y2="60" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="34" y1="48" x2="34" y2="68" stroke="#ef4444" stroke-width="1.5"/><rect x="30" y="53" width="8" height="10" fill="#ef4444" rx="1"/>
+                        <line x1="62" y1="36" x2="62" y2="60" stroke="#10b981" stroke-width="1.5"/><rect x="58" y="42" width="8" height="13" fill="#10b981" rx="1"/>
+                        <line x1="90" y1="28" x2="90" y2="50" stroke="#10b981" stroke-width="1.5"/><rect x="86" y="33" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="118" y1="30" x2="118" y2="52" stroke="#ef4444" stroke-width="1.5"/><rect x="114" y="34" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="146" y1="22" x2="146" y2="45" stroke="#10b981" stroke-width="1.5"/><rect x="142" y="26" width="8" height="14" fill="#10b981" rx="1"/>
+                        <line x1="174" y1="16" x2="174" y2="38" stroke="#10b981" stroke-width="1.5"/><rect x="170" y="20" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="202" y1="19" x2="202" y2="42" stroke="#ef4444" stroke-width="1.5"/><rect x="198" y="24" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="230" y1="14" x2="230" y2="36" stroke="#10b981" stroke-width="1.5"/><rect x="226" y="18" width="8" height="13" fill="#10b981" rx="1"/>
+                      </svg>
+                      <div id="vest-pf-hn-be-plus-preview-line" style="position:absolute;left:0;right:0;top:50%;border-top:1.5px dashed ${/^#[0-9a-f]{6}$/i.test(String(firm.bePlusColor || '')) ? firm.bePlusColor : '#10b981'};opacity:0.85;"></div>
+                      <div id="vest-pf-hn-be-plus-preview-pill-wrap" style="position:absolute;inset:0;display:flex;align-items:center;padding:0 10px;justify-content:${firm.bePlusLabelAlign === 'center' ? 'center' : (firm.bePlusLabelAlign === 'right' ? 'flex-end' : 'flex-start')};pointer-events:none;">
+                        <span id="vest-pf-hn-be-plus-preview-pill" style="font-family:Inter,system-ui,-apple-system,sans-serif;font-weight:700;font-size:${Number.isFinite(Number(firm.bePlusFontSize)) ? firm.bePlusFontSize : 10}px;padding:2px 7px;border-radius:5px;background:rgba(6,78,59,0.92);color:#ecfdf5;border:1px solid ${/^#[0-9a-f]{6}$/i.test(String(firm.bePlusColor || '')) ? firm.bePlusColor : '#10b981'};white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);">BE +$${(Number.isFinite(Number(firm.bePlusTargetUsd)) ? Number(firm.bePlusTargetUsd) : 1.5).toFixed(2)} · $1,531.20</span>
+                      </div>
+                    </div>
+                  </div>
                   ${firm.id === 'hypernova' ? pfToggleRow(
                     `<input type="checkbox" id="vest-pf-hn-disable-chart-click-limit" ${firm.disableChartClickLimitSwitch ? 'checked' : ''} />`,
                     'Disable Chart-Click Limit Order Switch',
@@ -26542,6 +26625,16 @@
       if (hnShowTvBottomBarEl) firm.showTvBottomBar = Boolean(hnShowTvBottomBarEl.checked);
       const hnHideMarksOnBarsEl = overlay.querySelector('#vest-pf-hn-hide-marks-on-bars');
       if (hnHideMarksOnBarsEl) firm.hideMarksOnBars = Boolean(hnHideMarksOnBarsEl.checked);
+      const hnBePlusEnabledEl = overlay.querySelector('#vest-pf-hn-be-plus-enabled');
+      if (hnBePlusEnabledEl) firm.bePlusEnabled = Boolean(hnBePlusEnabledEl.checked);
+      const hnBePlusUsdEl = overlay.querySelector('#vest-pf-hn-be-plus-usd');
+      if (hnBePlusUsdEl) firm.bePlusTargetUsd = Math.max(0, Math.min(1000, Number(hnBePlusUsdEl.value) || 0));
+      const hnBePlusAlignEl = overlay.querySelector('#vest-pf-hn-be-plus-align');
+      if (hnBePlusAlignEl && ['left', 'center', 'right'].includes(hnBePlusAlignEl.value)) firm.bePlusLabelAlign = hnBePlusAlignEl.value;
+      const hnBePlusColorEl = overlay.querySelector('#vest-pf-hn-be-plus-color');
+      if (hnBePlusColorEl && /^#[0-9a-f]{6}$/i.test(hnBePlusColorEl.value)) firm.bePlusColor = hnBePlusColorEl.value;
+      const hnBePlusFontEl = overlay.querySelector('#vest-pf-hn-be-plus-font-size');
+      if (hnBePlusFontEl) firm.bePlusFontSize = Math.max(8, Math.min(22, Math.round(Number(hnBePlusFontEl.value) || 10)));
       const hnDisableChartClickLimitEl = overlay.querySelector('#vest-pf-hn-disable-chart-click-limit');
       if (hnDisableChartClickLimitEl) firm.disableChartClickLimitSwitch = Boolean(hnDisableChartClickLimitEl.checked);
       const hnAutoCloseMarketMenuEl = overlay.querySelector('#vest-pf-hn-auto-close-market-menu');
@@ -29166,6 +29259,11 @@
             'vest-pf-hn-show-bottom-ticker',
             'vest-pf-hn-show-tv-bottom-bar',
             'vest-pf-hn-hide-marks-on-bars',
+            'vest-pf-hn-be-plus-enabled',
+            'vest-pf-hn-be-plus-usd',
+            'vest-pf-hn-be-plus-align',
+            'vest-pf-hn-be-plus-color',
+            'vest-pf-hn-be-plus-font-size',
             'vest-pf-hn-disable-chart-click-limit',
             'vest-pf-hn-auto-close-market-menu',
             'vest-pf-hn-topbar-account-pnl',
@@ -29190,6 +29288,49 @@
               });
             }
           };
+
+          // Live mockup chart preview for BE + Profit Guide Line
+          const updateBePlusPreview = () => {
+            const en = Boolean(overlay.querySelector('#vest-pf-hn-be-plus-enabled')?.checked);
+            const usdRaw = Number(overlay.querySelector('#vest-pf-hn-be-plus-usd')?.value);
+            const usd = Number.isFinite(usdRaw) ? Math.max(0, Math.min(1000, usdRaw)) : 1.5;
+            const align = overlay.querySelector('#vest-pf-hn-be-plus-align')?.value || 'left';
+            const color = overlay.querySelector('#vest-pf-hn-be-plus-color')?.value || '#10b981';
+            const fontPx = Math.max(8, Math.min(22, Math.round(Number(overlay.querySelector('#vest-pf-hn-be-plus-font-size')?.value) || 10)));
+            const fontValEl = overlay.querySelector('#vest-pf-hn-be-plus-font-val');
+            if (fontValEl) fontValEl.textContent = `${fontPx}px`;
+            const lineEl = overlay.querySelector('#vest-pf-hn-be-plus-preview-line');
+            const wrapEl = overlay.querySelector('#vest-pf-hn-be-plus-preview-pill-wrap');
+            const pillEl = overlay.querySelector('#vest-pf-hn-be-plus-preview-pill');
+            if (lineEl) {
+              lineEl.style.display = en ? 'block' : 'none';
+              lineEl.style.borderTopColor = color;
+            }
+            if (wrapEl) {
+              wrapEl.style.display = en ? 'flex' : 'none';
+              wrapEl.style.justifyContent = align === 'center' ? 'center' : (align === 'right' ? 'flex-end' : 'flex-start');
+            }
+            if (pillEl) {
+              pillEl.style.fontSize = `${fontPx}px`;
+              pillEl.style.borderColor = color;
+              pillEl.textContent = `BE +$${usd.toFixed(2)} · $1,531.20`;
+            }
+          };
+          ['#vest-pf-hn-be-plus-enabled', '#vest-pf-hn-be-plus-usd', '#vest-pf-hn-be-plus-align', '#vest-pf-hn-be-plus-color', '#vest-pf-hn-be-plus-font-size'].forEach(sel => {
+            const inp = overlay.querySelector(sel);
+            if (inp) {
+              inp.addEventListener('input', () => {
+                updateBePlusPreview();
+                if (typeof syncCurrentFirmToDraft === 'function') syncCurrentFirmToDraft();
+                applyPerpFirmWorkspaceLive(true);
+              });
+              inp.addEventListener('change', () => {
+                updateBePlusPreview();
+                if (typeof syncCurrentFirmToDraft === 'function') syncCurrentFirmToDraft();
+                applyPerpFirmWorkspaceLive(true);
+              });
+            }
+          });
 
           let pfInputDebounceTimer = null;
           detailCard.querySelectorAll('input, select, textarea').forEach(el => {
