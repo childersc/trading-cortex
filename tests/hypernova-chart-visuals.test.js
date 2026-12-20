@@ -1153,8 +1153,8 @@ function extractBlock(src, startMarker, endMarker) {
   assert.strictEqual(def.profitTargetAlertEnabled, true, 'Profit target hit alert should default to ON');
   assert.strictEqual(def.tradeAlertChimeEnabled, true);
   assert.strictEqual(def.tradeAlertVoiceEnabled, true);
-  assert.strictEqual(def.stopOutAlertTemplate, '{platform} - {instrument} - Stop loss hit');
-  assert.strictEqual(def.profitTargetAlertTemplate, '{platform} - {instrument} - Profit target hit');
+  assert.strictEqual(def.stopOutAlertTemplate, '{platform} - {instrument} - Stop loss hit {pnl}');
+  assert.strictEqual(def.profitTargetAlertTemplate, '{platform} - {instrument} - Profit target hit {pnl}');
   assert.strictEqual(def.priceAlertsEnabled, true, 'On-chart price alerts should default to ON');
   assert.strictEqual(def.priceAlertTemplate, '{platform} - {instrument} - Price approached');
   assert.strictEqual(def.priceAlertApproachTicks, 3);
@@ -1182,7 +1182,7 @@ function extractBlock(src, startMarker, endMarker) {
   assert.strictEqual(clamped.priceAlertRearmSeconds, 0, 'Rearm seconds should clamp to min 0');
   assert.strictEqual(clamped.priceAlertColor, '#f59e0b', 'Invalid price alert color should fallback');
   assert.strictEqual(clamped.priceAlertLineStyle, 'dashed', 'Invalid price alert style should fallback');
-  assert.strictEqual(clamped.stopOutAlertTemplate, '{platform} - {instrument} - Stop loss hit', 'Blank template should fallback');
+  assert.strictEqual(clamped.stopOutAlertTemplate, '{platform} - {instrument} - Stop loss hit {pnl}', 'Blank template should fallback');
   assert.strictEqual(clamped.priceAlertTemplate, 'Custom {platform} {instrument}');
 
   // 12b. Spoken phrase formatting, chart alert normalization & trade outcome classifier (real VM execution from content-isolated.js)
