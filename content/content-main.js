@@ -18494,7 +18494,7 @@
         };
 
         const mobBeBtn = mobileThumbBar.querySelector('.is-be');
-        bindThumbAction(mobBeBtn, '+$1.50', () => {
+        const computeActiveBePlusPrice = () => {
           const feeCfg = typeof getActiveFeeGuardConfigMainWorld === 'function' ? getActiveFeeGuardConfigMainWorld() : { fallbackFeePct: 0.035 };
           const fRate = (liveOrderEntryFee && Number.isFinite(Number(liveOrderEntryFee.feeRate)) && Number(liveOrderEntryFee.feeRate) > 0)
             ? Number(liveOrderEntryFee.feeRate)
@@ -18502,9 +18502,55 @@
           const tick = typeof resolveChartTickSizeForTpSl === 'function'
             ? resolveChartTickSizeForTpSl(mainSeries, pos, pos.entryPrice)
             : null;
-          const targetPrice = (typeof computeBreakevenPlusNetPrice === 'function'
+          return (typeof computeBreakevenPlusNetPrice === 'function'
             ? computeBreakevenPlusNetPrice({ entryPrice: pos.entryPrice, sizeQty: pos.sizeQty, side: pos.side, netProfitUsd: 1.5, feeRate: fRate, tickSize: tick })
-            : null) || pos.entryPrice;
+            : null);
+        };
+
+        // Draw live BE + $1.50 net profit guide line + small pill when a trade is open
+        try {
+          const beGuidePrice = computeActiveBePlusPrice();
+          const beGuideY = (beGuidePrice && typeof priceToY === 'function') ? priceToY(beGuidePrice) : null;
+          if (ctx && Number.isFinite(beGuideY) && beGuideY >= 2 && beGuideY <= cssHeight - 2) {
+            const bePxText = typeof formatHypernovaDisplayPrice === 'function'
+              ? `$${formatHypernovaDisplayPrice(beGuidePrice)}`
+              : `$${Number(beGuidePrice).toFixed(2)}`;
+            const beLabel = `BE +$1.50 · ${bePxText}`;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.72)';
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(0, beGuideY);
+            ctx.lineTo(cssWidth, beGuideY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.font = 'bold 10px Inter, system-ui, -apple-system, sans-serif';
+            const tw = ctx.measureText(beLabel).width;
+            const pillW = tw + 12;
+            const pillH = 18;
+            const pillX = 10;
+            const pillY = Math.max(2, Math.min(cssHeight - pillH - 2, beGuideY - pillH / 2));
+            ctx.fillStyle = 'rgba(6, 78, 59, 0.92)';
+            ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            if (typeof ctx.roundRect === 'function') {
+              ctx.roundRect(pillX, pillY, pillW, pillH, 5);
+            } else {
+              ctx.rect(pillX, pillY, pillW, pillH);
+            }
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#a7f3d0';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(beLabel, pillX + 6, pillY + pillH / 2);
+            ctx.restore();
+          }
+        } catch (err) {}
+
+        bindThumbAction(mobBeBtn, '+$1.50', () => {
+          const targetPrice = computeActiveBePlusPrice() || pos.entryPrice;
           const prev = hypernovaManualTpSlBySymbol[pos.symbol] || {};
           hypernovaManualTpSlBySymbol[pos.symbol] = {
             ...prev,
