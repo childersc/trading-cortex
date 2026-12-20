@@ -17329,18 +17329,27 @@
       else if (isBelow) pillY = Math.max(4, cssHeight - pillH - 8);
       else pillY = Math.max(4, Math.min(cssHeight - pillH - 4, Math.round(rawY - pillH / 2)));
 
-      // Smart vertical anti-overlap nudge against existing pills (Current Price, sibling Breach/Pass pills)
-      for (let attempt = 0; attempt < 4; attempt++) {
+      // Smart horizontal side-by-side collision detection against existing pills
+      // (keeps colliding pills on the same price line next to each other instead of overlapping vertically!)
+      for (let attempt = 0; attempt < 6; attempt++) {
         const blocker = placedPillRects.find(r =>
-          pillX < (r.x + r.w + 4) && (pillX + measuredW + 4) > r.x &&
+          pillX < (r.x + r.w + 6) && (pillX + measuredW + 6) > r.x &&
           pillY < (r.y + r.h + 4) && (pillY + pillH + 4) > r.y
         );
         if (!blocker) break;
-        const preferBelow = rawY >= (blocker.y + blocker.h / 2);
-        const candA = preferBelow ? blocker.y + blocker.h + 4 : blocker.y - pillH - 4;
-        const candB = preferBelow ? blocker.y - pillH - 4 : blocker.y + blocker.h + 4;
-        if (candA >= 4 && candA + pillH <= cssHeight - 4) pillY = candA;
-        else pillY = Math.max(4, Math.min(cssHeight - pillH - 4, candB));
+        const candLeft = blocker.x - measuredW - 6;
+        const candRight = blocker.x + blocker.w + 6;
+        if (candLeft >= 4) {
+          pillX = candLeft;
+        } else if (candRight + measuredW <= cssWidth - 4) {
+          pillX = candRight;
+        } else {
+          const preferBelow = rawY >= (blocker.y + blocker.h / 2);
+          const candA = preferBelow ? blocker.y + blocker.h + 4 : blocker.y - pillH - 4;
+          const candB = preferBelow ? blocker.y - pillH - 4 : blocker.y + blocker.h + 4;
+          if (candA >= 4 && candA + pillH <= cssHeight - 4) pillY = candA;
+          else pillY = Math.max(4, Math.min(cssHeight - pillH - 4, candB));
+        }
       }
 
       pillEntry.pillEl.style.left = `${Math.round(pillX)}px`;
