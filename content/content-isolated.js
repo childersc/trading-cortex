@@ -13523,7 +13523,9 @@
     activeAcctMenuAnchorBtnId = (anchorBtn && anchorBtn.id) ? anchorBtn.id : '';
     if (anchorBtn && anchorBtn.classList) anchorBtn.classList.add('is-open');
 
+    const mobileAcctMenuOpenedAt = Date.now();
     mobileAcctMenuDismissHandler = (ev) => {
+      if (Date.now() - mobileAcctMenuOpenedAt < 250) return;
       const target = ev && ev.target;
       if (!target) return;
       if (menu.contains && menu.contains(target)) return;
