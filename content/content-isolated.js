@@ -2815,6 +2815,31 @@
     }
   }
 
+  function styleHypernovaNativeAcctBadges() {
+    try {
+      if (typeof getChartVisualsHostFirmId !== 'function' || getChartVisualsHostFirmId() !== 'hypernova') return;
+      const menus = document.querySelectorAll('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-radix-menu-content]');
+      if (!menus || !menus.length) return;
+      for (const menu of menus) {
+        const items = menu.querySelectorAll('span, div');
+        for (const el of items) {
+          if (el.childElementCount > 0) continue;
+          if (el.dataset && el.dataset.cortexHnAcctBadge === '1') continue;
+          const txt = (el.textContent || '').trim();
+          if (!/^[AFD]\d{1,4}$/.test(txt)) continue;
+          el.style.color = '#ffffff';
+          el.style.fontSize = '12px';
+          el.style.fontWeight = '800';
+          el.style.lineHeight = '1.2';
+          el.style.padding = '2px 6px';
+          el.style.borderRadius = '4px';
+          el.style.borderColor = '#93c5fd';
+          if (el.dataset) el.dataset.cortexHnAcctBadge = '1';
+        }
+      }
+    } catch (e) {}
+  }
+
   const failPricesInterval = setInterval(() => {
     if (!isExtensionValid()) {
       clearInterval(failPricesInterval);
@@ -2823,6 +2848,7 @@
     readAndBroadcastFailPrices();
     updateOrderEntryFeeBanner();
     updateOrderEntryPasteSlButton();
+    styleHypernovaNativeAcctBadges();
   }, 500);
 
   function readAndBroadcastEstimatedPnl() {
