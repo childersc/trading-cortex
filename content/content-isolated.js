@@ -13467,7 +13467,7 @@
           !new RegExp(`\\b${acctCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(rawAcctName)
         );
         const acctCodeBadgeHtml = showAcctCode
-          ? ` <span style="display:inline-block;margin-left:5px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:rgba(59,130,246,0.22);border:1px solid rgba(59,130,246,0.55);color:#93c5fd;vertical-align:middle;">${escapeHtml(acctCode)}</span>`
+          ? ` <span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:5px;font-size:12px;line-height:1.2;font-weight:800;letter-spacing:0.03em;background:#2563eb;border:1px solid #93c5fd;color:#ffffff;vertical-align:middle;box-shadow:0 1px 4px rgba(0,0,0,0.35);">${escapeHtml(acctCode)}</span>`
           : '';
         row.innerHTML = `
           <div class="vest-mobile-acct-item-main">
