@@ -13458,9 +13458,20 @@
         row.className = `vest-mobile-acct-item${acc.isActive ? ' is-active' : ''}`;
         row.setAttribute('role', 'menuitem');
         row.setAttribute('data-acct-key', acc.key || '');
+        const rawAcctName = String(acc.name || acc.shortLabel || '').trim();
+        const acctCode = String(acc.shortLabel || '').trim();
+        const showAcctCode = Boolean(
+          acctCode && rawAcctName &&
+          acctCode.toLowerCase() !== rawAcctName.toLowerCase() &&
+          !/^(account|switch|active)$/i.test(acctCode) &&
+          !new RegExp(`\\b${acctCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(rawAcctName)
+        );
+        const acctCodeBadgeHtml = showAcctCode
+          ? ` <span style="display:inline-block;margin-left:5px;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:rgba(59,130,246,0.22);border:1px solid rgba(59,130,246,0.55);color:#93c5fd;vertical-align:middle;">${escapeHtml(acctCode)}</span>`
+          : '';
         row.innerHTML = `
           <div class="vest-mobile-acct-item-main">
-            <span class="vest-mobile-acct-item-name">${escapeHtml(acc.name || acc.shortLabel)}</span>
+            <span class="vest-mobile-acct-item-name">${escapeHtml(rawAcctName)}${acctCodeBadgeHtml}</span>
             ${acc.meta ? `<span class="vest-mobile-acct-item-meta">${escapeHtml(acc.meta)}</span>` : ''}
           </div>
           ${acc.isActive
