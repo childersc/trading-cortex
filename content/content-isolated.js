@@ -2840,6 +2840,50 @@
     } catch (e) {}
   }
 
+  let hnUserUncheckedTpSl = false;
+  let hnAutoCheckedTpSlOnce = false;
+
+  function ensureHypernovaTpSlCheckedByDefault() {
+    try {
+      if (typeof getChartVisualsHostFirmId !== 'function' || getChartVisualsHostFirmId() !== 'hypernova') return;
+      const panel = typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null;
+      if (!panel) return;
+      const labels = Array.from(panel.querySelectorAll('label, span, div'));
+      const tpSlLbl = labels.find(el => {
+        if (el.childElementCount > 2) return false;
+        return /^tp\s*\/\s*sl$/i.test((el.textContent || '').trim());
+      });
+      if (!tpSlLbl) return;
+      const container = tpSlLbl.closest('label') || tpSlLbl.parentElement || tpSlLbl;
+      const cb = container.querySelector('input[type="checkbox"], button[role="checkbox"]')
+        || (container.parentElement && container.parentElement.querySelector('input[type="checkbox"], button[role="checkbox"]'));
+      if (!cb) return;
+
+      // Track manual uncheck so it stays unchecked until page refresh
+      if (!cb.__cortexTpSlWatchBound) {
+        cb.__cortexTpSlWatchBound = true;
+        const onUserToggle = () => {
+          setTimeout(() => {
+            const isChecked = cb.tagName === 'INPUT' ? Boolean(cb.checked) : (cb.getAttribute('aria-checked') === 'true' || cb.getAttribute('data-state') === 'checked');
+            if (!isChecked) hnUserUncheckedTpSl = true;
+            else hnUserUncheckedTpSl = false;
+          }, 0);
+        };
+        cb.addEventListener('click', onUserToggle, true);
+        if (tpSlLbl !== cb) tpSlLbl.addEventListener('click', onUserToggle, true);
+      }
+
+      if (hnUserUncheckedTpSl || hnAutoCheckedTpSlOnce) return;
+      const isChecked = cb.tagName === 'INPUT' ? Boolean(cb.checked) : (cb.getAttribute('aria-checked') === 'true' || cb.getAttribute('data-state') === 'checked');
+      if (isChecked) {
+        hnAutoCheckedTpSlOnce = true;
+        return;
+      }
+      hnAutoCheckedTpSlOnce = true;
+      cb.click();
+    } catch (e) {}
+  }
+
   const failPricesInterval = setInterval(() => {
     if (!isExtensionValid()) {
       clearInterval(failPricesInterval);
@@ -2849,6 +2893,7 @@
     updateOrderEntryFeeBanner();
     updateOrderEntryPasteSlButton();
     styleHypernovaNativeAcctBadges();
+    ensureHypernovaTpSlCheckedByDefault();
   }, 500);
 
   function readAndBroadcastEstimatedPnl() {
