@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Trading Cortex
 // @namespace    https://github.com/childersc/trading-cortex
-// @version      1.1.255
+// @version      1.1.256
 // @description  Smart chart memory, drawing tool persistence, ICT/SMC templates, and workspace enhancements for TradingView-powered exchanges. (Safari Mobile & Universal Userscript Edition)
 // @author       Trading Cortex
 // @updateURL    https://raw.githubusercontent.com/childersc/trading-cortex/dev/userscript/trading-cortex.meta.js
@@ -14,8 +14,7 @@
 // @match        https://myfundedperps.com/*
 // @match        https://*.kalshi.com/*
 // @match        https://kalshi.com/*
-// @match        https://*.hypernova.xyz/*
-// @match        https://hypernova.xyz/*
+// @match        https://app.hypernova.xyz/*
 // @exclude      https://trade.vestmarkets.com/*
 // @run-at       document-start
 // @inject-into  content

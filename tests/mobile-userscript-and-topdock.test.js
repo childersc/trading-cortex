@@ -580,7 +580,7 @@ function makeElement(tagName, opts = {}) {
     `// @version      ${manifest.version}`,
     '// @updateURL    https://raw.githubusercontent.com/childersc/trading-cortex/dev/userscript/trading-cortex.meta.js',
     '// @downloadURL  https://raw.githubusercontent.com/childersc/trading-cortex/dev/userscript/trading-cortex.user.js',
-    '// @match        https://*.hypernova.xyz/*',
+    '// @match        https://app.hypernova.xyz/*',
     '// @match        https://*.vestmarkets.com/*',
     '// @match        https://*.myfundedperpetuals.com/*',
     '// @match        https://*.kalshi.com/*',

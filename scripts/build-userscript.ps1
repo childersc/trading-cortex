@@ -100,8 +100,7 @@ $MetaBlock = @"
 // @match        https://myfundedperps.com/*
 // @match        https://*.kalshi.com/*
 // @match        https://kalshi.com/*
-// @match        https://*.hypernova.xyz/*
-// @match        https://hypernova.xyz/*
+// @match        https://app.hypernova.xyz/*
 // @exclude      https://trade.vestmarkets.com/*
 // @run-at       document-start
 // @inject-into  content
