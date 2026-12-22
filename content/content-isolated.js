@@ -2884,6 +2884,111 @@
     } catch (e) {}
   }
 
+  const HN_OE_MEMORY_KEY = 'vest_cortex_hn_oe_memory_v1';
+  let hnLastOeSymbol = '';
+  let hnLastOeAccount = '';
+  let hnOeRestorePendingUntil = 0;
+
+  function loadHnOeMemoryMap() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(HN_OE_MEMORY_KEY) || '{}');
+      return raw && typeof raw === 'object' ? raw : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function saveHnOeMemoryMap(map) {
+    try {
+      localStorage.setItem(HN_OE_MEMORY_KEY, JSON.stringify(map));
+    } catch (e) {}
+  }
+
+  function getHypernovaOrderPanelFields(panel) {
+    if (!panel) return { tpInput: null, slInput: null, amountInput: null };
+    const inputs = Array.from(panel.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])'));
+    let tpInput = null;
+    let slInput = null;
+    let amountInput = null;
+    for (const el of inputs) {
+      const wrap = el.closest ? el.closest('div') : null;
+      const outer = wrap && wrap.parentElement ? wrap.parentElement : wrap;
+      const txt = (outer && (outer.innerText || outer.textContent) || '').trim();
+      if (/^TP\b|Take\s*Profit/i.test(txt)) {
+        const rowInputs = outer ? Array.from(outer.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])')) : [el];
+        tpInput = rowInputs[rowInputs.length - 1] || el;
+      } else if (/^SL\b|Stop\s*Loss/i.test(txt)) {
+        const rowInputs = outer ? Array.from(outer.querySelectorAll('input:not([type="checkbox"]):not([type="radio"]):not([type="range"])')) : [el];
+        slInput = rowInputs[rowInputs.length - 1] || el;
+      } else if (!amountInput && (/^Amount\b|^Size\b/i.test(txt) || /\bUSD\b/i.test(txt))) {
+        amountInput = el;
+      }
+    }
+    return { tpInput, slInput, amountInput };
+  }
+
+  function syncHypernovaPerInstrumentOrderPanelMemory() {
+    try {
+      if (typeof getChartVisualsHostFirmId !== 'function' || getChartVisualsHostFirmId() !== 'hypernova') return;
+      const panel = typeof findActiveOrderTicketPanel === 'function' ? findActiveOrderTicketPanel() : null;
+      if (!panel) return;
+      const sym = typeof normalizeHypernovaBaseSymbol === 'function'
+        ? normalizeHypernovaBaseSymbol(currentInstrument || '')
+        : String(currentInstrument || '').toUpperCase().trim();
+      if (!sym) return;
+
+      const acctBadgeEl = Array.from(document.querySelectorAll('button, [role="button"]')).find(b => {
+        const t = (b.textContent || '').trim();
+        return /^[AFD]\d{1,4}$/.test(t);
+      });
+      const acctKey = acctBadgeEl ? (acctBadgeEl.textContent || '').trim() : '';
+
+      const map = loadHnOeMemoryMap();
+      const { tpInput, slInput, amountInput } = getHypernovaOrderPanelFields(panel);
+      const ae = document.activeElement;
+      const isEditing = Boolean(ae && (ae === tpInput || ae === slInput || ae === amountInput));
+
+      const changedContext = Boolean((hnLastOeSymbol && hnLastOeSymbol !== sym) || (hnLastOeAccount && acctKey && hnLastOeAccount !== acctKey));
+      if (changedContext) {
+        hnOeRestorePendingUntil = Date.now() + 2500;
+      }
+      hnLastOeSymbol = sym;
+      if (acctKey) hnLastOeAccount = acctKey;
+
+      const saved = map[sym];
+      const now = Date.now();
+      if (saved && !isEditing && now <= hnOeRestorePendingUntil) {
+        if (tpInput && !String(tpInput.value || '').trim() && saved.tpPrice) {
+          setReactControlledInputValue(tpInput, saved.tpPrice);
+        }
+        if (slInput && !String(slInput.value || '').trim() && saved.slPrice) {
+          setReactControlledInputValue(slInput, saved.slPrice);
+        }
+        if (amountInput && (!String(amountInput.value || '').trim() || Number(amountInput.value) === 0) && saved.amount) {
+          setReactControlledInputValue(amountInput, saved.amount);
+        }
+        return;
+      }
+
+      // Save non-empty values for the active instrument
+      const curTp = tpInput ? String(tpInput.value || '').trim() : '';
+      const curSl = slInput ? String(slInput.value || '').trim() : '';
+      const curAmt = amountInput ? String(amountInput.value || '').trim() : '';
+      if (curTp || curSl || (curAmt && Number(curAmt) > 0)) {
+        const nextRec = {
+          tpPrice: curTp || (saved && saved.tpPrice) || '',
+          slPrice: curSl || (saved && saved.slPrice) || '',
+          amount: (curAmt && Number(curAmt) > 0) ? curAmt : ((saved && saved.amount) || ''),
+          ts: now
+        };
+        if (!saved || saved.tpPrice !== nextRec.tpPrice || saved.slPrice !== nextRec.slPrice || saved.amount !== nextRec.amount) {
+          map[sym] = nextRec;
+          saveHnOeMemoryMap(map);
+        }
+      }
+    } catch (e) {}
+  }
+
   const failPricesInterval = setInterval(() => {
     if (!isExtensionValid()) {
       clearInterval(failPricesInterval);
@@ -2894,6 +2999,7 @@
     updateOrderEntryPasteSlButton();
     styleHypernovaNativeAcctBadges();
     ensureHypernovaTpSlCheckedByDefault();
+    syncHypernovaPerInstrumentOrderPanelMemory();
   }, 500);
 
   function readAndBroadcastEstimatedPnl() {
