@@ -22352,6 +22352,7 @@
                         <span id="vest-pf-hn-atr-trail-preview-pill" style="font-family:Inter,system-ui,-apple-system,sans-serif;font-weight:700;font-size:${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px;padding:2px 7px;border-radius:5px;background:rgba(15,23,42,0.92);color:#fef3c7;border:1px solid ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);">ATR(${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14} × ${(Number.isFinite(Number(firm.atrTrailMultiplier)) ? Number(firm.atrTrailMultiplier) : 2.0).toFixed(1)}) · $1,518.40</span>
                       </div>
                     </div>
+                  </div>
                   ${firm.id === 'hypernova' ? pfToggleRow(
                     `<input type="checkbox" id="vest-pf-hn-disable-chart-click-limit" ${firm.disableChartClickLimitSwitch ? 'checked' : ''} />`,
                     'Disable Chart-Click Limit Order Switch',
