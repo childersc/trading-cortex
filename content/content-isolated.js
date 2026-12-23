@@ -26439,6 +26439,72 @@
             masterToggleId: 'vest-arb-master-enabled',
             isEnabled: Boolean(arb.enabled),
             renderSettings: () => renderAccountsRiskSettingsHtml(arb)
+          },
+          {
+            id: 'atrtrail',
+            title: 'ATR Trail (Chandelier Hold Guide)',
+            desc: 'Volatility-based trailing line that ratchets in your trade\'s favor using live ATR so pullbacks don\'t shake you out early',
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17l6-6 4 4 8-8"/><line x1="3" y1="20" x2="21" y2="20" stroke-dasharray="3 2"/></svg>`,
+            accentColor: '#f59e0b',
+            bgTint: 'rgba(245, 158, 11, 0.14)',
+            masterToggleId: 'vest-atrtrail-master-enabled',
+            isEnabled: (() => {
+              const af = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : null;
+              return !af || af.atrTrailEnabled !== false;
+            })(),
+            renderSettings: () => {
+              const af = typeof getActivePerpFirm === 'function' ? getActivePerpFirm() : {};
+              const period = Number.isFinite(Number(af.atrTrailPeriod)) ? af.atrTrailPeriod : 14;
+              const mult = Number.isFinite(Number(af.atrTrailMultiplier)) ? Number(af.atrTrailMultiplier) : 2.0;
+              const color = /^#[0-9a-f]{6}$/i.test(String(af.atrTrailColor || '')) ? af.atrTrailColor : '#f59e0b';
+              const thick = Number.isFinite(Number(af.atrTrailThickness)) ? Number(af.atrTrailThickness) : 2;
+              const style = ['solid', 'dashed', 'dotted'].includes(af.atrTrailStyle) ? af.atrTrailStyle : 'solid';
+              const align = ['left', 'center', 'right'].includes(af.atrTrailLabelAlign) ? af.atrTrailLabelAlign : 'right';
+              const fontPx = Number.isFinite(Number(af.atrTrailFontSize)) ? Number(af.atrTrailFontSize) : 11;
+              const ratchet = af.atrTrailRatchetOnly !== false;
+              return `
+                <div style="padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(245,158,11,0.35);">
+                  <div style="font-size:11px;color:#fcd34d;margin-bottom:10px;">Changes apply directly to the active exchange (${af.name || 'HyperNova'}) and update live on your chart when a position is open.</div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr 0.7fr;gap:8px;margin-bottom:10px;">
+                    <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">ATR Period
+                      <input type="number" data-atr-field="atrTrailPeriod" min="2" max="100" step="1" value="${period}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                    </label>
+                    <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Multiplier (×)
+                      <input type="number" data-atr-field="atrTrailMultiplier" min="0.5" max="10" step="0.1" value="${mult}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                    </label>
+                    <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Line Style
+                      <select data-atr-field="atrTrailStyle" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                        <option value="solid" ${style === 'solid' ? 'selected' : ''}>Solid</option>
+                        <option value="dashed" ${style === 'dashed' ? 'selected' : ''}>Dashed</option>
+                        <option value="dotted" ${style === 'dotted' ? 'selected' : ''}>Dotted</option>
+                      </select>
+                    </label>
+                    <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Color
+                      <input type="color" data-atr-field="atrTrailColor" value="${color}" style="width:100%;height:30px;padding:2px;background:#0b111e;border:1px solid rgba(255,255,255,0.14);border-radius:6px;cursor:pointer;" />
+                    </label>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px;align-items:end;">
+                    <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Thickness (${thick}px)
+                      <input type="range" data-atr-field="atrTrailThickness" min="1" max="6" step="0.5" value="${thick}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                    </label>
+                    <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Pill Font Size (${fontPx}px)
+                      <input type="range" data-atr-field="atrTrailFontSize" min="8" max="22" step="1" value="${fontPx}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                    </label>
+                    <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Pill Position
+                      <select data-atr-field="atrTrailLabelAlign" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                        <option value="left" ${align === 'left' ? 'selected' : ''}>Left</option>
+                        <option value="center" ${align === 'center' ? 'selected' : ''}>Center</option>
+                        <option value="right" ${align === 'right' ? 'selected' : ''}>Right</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:#e2e8f0;cursor:pointer;">
+                    <input type="checkbox" data-atr-field="atrTrailRatchetOnly" ${ratchet ? 'checked' : ''} style="accent-color:#f59e0b;" />
+                    <span>Ratchet only (never move backwards against the trade during pullbacks)</span>
+                  </label>
+                </div>
+              `;
+            }
           }
         ];
 
