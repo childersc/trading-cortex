@@ -19285,7 +19285,9 @@
     const minimizedCount = typeof getActiveMinimizedWindowOrder === 'function'
       ? getActiveMinimizedWindowOrder().length
       : 0;
-    const chartBottomMount = findChartBottomDockMountPoint();
+    // On HyperNova, dock the minimized windows bar at the top (under the "Active Assessment" header)
+    // instead of below the chart viewport.
+    const chartBottomMount = isHypernovaHost() ? null : findChartBottomDockMountPoint();
 
     // Primary mode on any chart page: Cortex pill floats freely (draggable, default top-middle),
     // and minimized windows dock right below the chart viewport (hidden when 0 minimized!)
