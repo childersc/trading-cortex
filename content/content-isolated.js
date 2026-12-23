@@ -4009,6 +4009,15 @@
         bePlusFontSize: Number.isFinite(Number(existing.bePlusFontSize)) ? Math.max(8, Math.min(22, Math.round(Number(existing.bePlusFontSize)))) : 10,
         bePlusLabelAlign: ['left', 'center', 'right'].includes(existing.bePlusLabelAlign) ? existing.bePlusLabelAlign : 'left',
         bePlusColor: /^#[0-9a-f]{6}$/i.test(String(existing.bePlusColor || '')) ? String(existing.bePlusColor) : '#10b981',
+        atrTrailEnabled: typeof existing.atrTrailEnabled === 'boolean' ? existing.atrTrailEnabled : true,
+        atrTrailPeriod: Number.isFinite(Number(existing.atrTrailPeriod)) ? Math.max(2, Math.min(100, Math.round(Number(existing.atrTrailPeriod)))) : 14,
+        atrTrailMultiplier: Number.isFinite(Number(existing.atrTrailMultiplier)) ? Math.max(0.5, Math.min(10, Number(existing.atrTrailMultiplier))) : 2.0,
+        atrTrailColor: /^#[0-9a-f]{6}$/i.test(String(existing.atrTrailColor || '')) ? String(existing.atrTrailColor) : '#f59e0b',
+        atrTrailThickness: Number.isFinite(Number(existing.atrTrailThickness)) ? Math.max(1, Math.min(6, Number(existing.atrTrailThickness))) : 2,
+        atrTrailStyle: ['solid', 'dashed', 'dotted'].includes(existing.atrTrailStyle) ? existing.atrTrailStyle : 'solid',
+        atrTrailLabelAlign: ['left', 'center', 'right'].includes(existing.atrTrailLabelAlign) ? existing.atrTrailLabelAlign : 'right',
+        atrTrailFontSize: Number.isFinite(Number(existing.atrTrailFontSize)) ? Math.max(8, Math.min(22, Math.round(Number(existing.atrTrailFontSize)))) : 11,
+        atrTrailRatchetOnly: existing.atrTrailRatchetOnly !== false,
         defaultLeverage: String(existing.defaultLeverage || def.defaultLeverage || '10x'),
         notes: String(existing.notes || def.notes || ''),
         ...(supportsVisuals ? { chartVisuals: normalizedVisuals } : {}),
@@ -4067,6 +4076,15 @@
         bePlusFontSize: Number.isFinite(Number(item.bePlusFontSize)) ? Math.max(8, Math.min(22, Math.round(Number(item.bePlusFontSize)))) : 10,
         bePlusLabelAlign: ['left', 'center', 'right'].includes(item.bePlusLabelAlign) ? item.bePlusLabelAlign : 'left',
         bePlusColor: /^#[0-9a-f]{6}$/i.test(String(item.bePlusColor || '')) ? String(item.bePlusColor) : '#10b981',
+        atrTrailEnabled: item.atrTrailEnabled !== false,
+        atrTrailPeriod: Number.isFinite(Number(item.atrTrailPeriod)) ? Math.max(2, Math.min(100, Math.round(Number(item.atrTrailPeriod)))) : 14,
+        atrTrailMultiplier: Number.isFinite(Number(item.atrTrailMultiplier)) ? Math.max(0.5, Math.min(10, Number(item.atrTrailMultiplier))) : 2.0,
+        atrTrailColor: /^#[0-9a-f]{6}$/i.test(String(item.atrTrailColor || '')) ? String(item.atrTrailColor) : '#f59e0b',
+        atrTrailThickness: Number.isFinite(Number(item.atrTrailThickness)) ? Math.max(1, Math.min(6, Number(item.atrTrailThickness))) : 2,
+        atrTrailStyle: ['solid', 'dashed', 'dotted'].includes(item.atrTrailStyle) ? item.atrTrailStyle : 'solid',
+        atrTrailLabelAlign: ['left', 'center', 'right'].includes(item.atrTrailLabelAlign) ? item.atrTrailLabelAlign : 'right',
+        atrTrailFontSize: Number.isFinite(Number(item.atrTrailFontSize)) ? Math.max(8, Math.min(22, Math.round(Number(item.atrTrailFontSize)))) : 11,
+        atrTrailRatchetOnly: item.atrTrailRatchetOnly !== false,
         defaultLeverage: String(item.defaultLeverage || '10x'),
         notes: String(item.notes || '')
       });
@@ -22259,6 +22277,81 @@
                       </div>
                     </div>
                   </div>
+                  <div style="margin-top:10px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(245,158,11,0.35);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+                      <div>
+                        <div style="font-size:12px;font-weight:700;color:#fef3c7;">ATR Trail Line (Chandelier Hold Guide)</div>
+                        <div style="font-size:10.5px;color:#94a3b8;">Ratchets in your trade's favor using live ATR so pullbacks don't shake you out early.</div>
+                      </div>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-hn-atr-trail-enabled" ${firm.atrTrailEnabled !== false ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 0.7fr;gap:8px;margin-bottom:10px;">
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">ATR Period
+                        <input type="number" id="vest-pf-hn-atr-trail-period" min="2" max="100" step="1" value="${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Multiplier (×)
+                        <input type="number" id="vest-pf-hn-atr-trail-mult" min="0.5" max="10" step="0.1" value="${Number.isFinite(Number(firm.atrTrailMultiplier)) ? firm.atrTrailMultiplier : 2.0}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Line Style
+                        <select id="vest-pf-hn-atr-trail-style" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="solid" ${(firm.atrTrailStyle || 'solid') === 'solid' ? 'selected' : ''}>Solid</option>
+                          <option value="dashed" ${firm.atrTrailStyle === 'dashed' ? 'selected' : ''}>Dashed</option>
+                          <option value="dotted" ${firm.atrTrailStyle === 'dotted' ? 'selected' : ''}>Dotted</option>
+                        </select>
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Color
+                        <input type="color" id="vest-pf-hn-atr-trail-color" value="${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'}" style="width:100%;height:30px;padding:2px;background:#0b111e;border:1px solid rgba(255,255,255,0.14);border-radius:6px;cursor:pointer;" />
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;align-items:end;">
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Line Thickness</span>
+                          <span id="vest-pf-hn-atr-trail-thick-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-thickness" min="1" max="6" step="0.5" value="${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Pill Font Size</span>
+                          <span id="vest-pf-hn-atr-trail-font-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-font-size" min="8" max="22" step="1" value="${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Pill Position
+                        <select id="vest-pf-hn-atr-trail-align" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="left" ${firm.atrTrailLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${firm.atrTrailLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${(firm.atrTrailLabelAlign || 'right') === 'right' ? 'selected' : ''}>Right</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:#e2e8f0;margin-bottom:10px;cursor:pointer;">
+                      <input type="checkbox" id="vest-pf-hn-atr-trail-ratchet" ${firm.atrTrailRatchetOnly !== false ? 'checked' : ''} style="accent-color:#f59e0b;" />
+                      <span>Ratchet only (never move backwards against the trade during pullbacks)</span>
+                    </label>
+                    <div id="vest-pf-hn-atr-trail-preview" style="position:relative;height:78px;border-radius:8px;overflow:hidden;background:linear-gradient(180deg,#0b1220 0%,#0f172a 100%);border:1px solid rgba(255,255,255,0.09);">
+                      <svg viewBox="0 0 360 78" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.55;">
+                        <line x1="0" y1="20" x2="360" y2="20" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="40" x2="360" y2="40" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="60" x2="360" y2="60" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="34" y1="48" x2="34" y2="68" stroke="#ef4444" stroke-width="1.5"/><rect x="30" y="53" width="8" height="10" fill="#ef4444" rx="1"/>
+                        <line x1="62" y1="36" x2="62" y2="60" stroke="#10b981" stroke-width="1.5"/><rect x="58" y="42" width="8" height="13" fill="#10b981" rx="1"/>
+                        <line x1="90" y1="28" x2="90" y2="50" stroke="#10b981" stroke-width="1.5"/><rect x="86" y="33" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="118" y1="30" x2="118" y2="52" stroke="#ef4444" stroke-width="1.5"/><rect x="114" y="34" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="146" y1="22" x2="146" y2="45" stroke="#10b981" stroke-width="1.5"/><rect x="142" y="26" width="8" height="14" fill="#10b981" rx="1"/>
+                        <line x1="174" y1="16" x2="174" y2="38" stroke="#10b981" stroke-width="1.5"/><rect x="170" y="20" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="202" y1="19" x2="202" y2="42" stroke="#ef4444" stroke-width="1.5"/><rect x="198" y="24" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="230" y1="14" x2="230" y2="36" stroke="#10b981" stroke-width="1.5"/><rect x="226" y="18" width="8" height="13" fill="#10b981" rx="1"/>
+                      </svg>
+                      <div id="vest-pf-hn-atr-trail-preview-line" style="position:absolute;left:0;right:0;top:58%;border-top:${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px ${firm.atrTrailStyle || 'solid'} ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};opacity:0.92;"></div>
+                      <div id="vest-pf-hn-atr-trail-preview-pill-wrap" style="position:absolute;inset:0;display:flex;align-items:center;padding:6px 10px 0;justify-content:${firm.atrTrailLabelAlign === 'left' ? 'flex-start' : (firm.atrTrailLabelAlign === 'center' ? 'center' : 'flex-end')};pointer-events:none;">
+                        <span id="vest-pf-hn-atr-trail-preview-pill" style="font-family:Inter,system-ui,-apple-system,sans-serif;font-weight:700;font-size:${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px;padding:2px 7px;border-radius:5px;background:rgba(15,23,42,0.92);color:#fef3c7;border:1px solid ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);">ATR(${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14} × ${(Number.isFinite(Number(firm.atrTrailMultiplier)) ? Number(firm.atrTrailMultiplier) : 2.0).toFixed(1)}) · $1,518.40</span>
+                      </div>
+                    </div>
                   ${firm.id === 'hypernova' ? pfToggleRow(
                     `<input type="checkbox" id="vest-pf-hn-disable-chart-click-limit" ${firm.disableChartClickLimitSwitch ? 'checked' : ''} />`,
                     'Disable Chart-Click Limit Order Switch',
@@ -22759,6 +22852,81 @@
                       </div>
                     </div>
                   </div>
+                  <div style="margin-top:10px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(245,158,11,0.35);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+                      <div>
+                        <div style="font-size:12px;font-weight:700;color:#fef3c7;">ATR Trail Line (Chandelier Hold Guide)</div>
+                        <div style="font-size:10.5px;color:#94a3b8;">Ratchets in your trade's favor using live ATR so pullbacks don't shake you out early.</div>
+                      </div>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-hn-atr-trail-enabled" ${firm.atrTrailEnabled !== false ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 0.7fr;gap:8px;margin-bottom:10px;">
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">ATR Period
+                        <input type="number" id="vest-pf-hn-atr-trail-period" min="2" max="100" step="1" value="${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Multiplier (×)
+                        <input type="number" id="vest-pf-hn-atr-trail-mult" min="0.5" max="10" step="0.1" value="${Number.isFinite(Number(firm.atrTrailMultiplier)) ? firm.atrTrailMultiplier : 2.0}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Line Style
+                        <select id="vest-pf-hn-atr-trail-style" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="solid" ${(firm.atrTrailStyle || 'solid') === 'solid' ? 'selected' : ''}>Solid</option>
+                          <option value="dashed" ${firm.atrTrailStyle === 'dashed' ? 'selected' : ''}>Dashed</option>
+                          <option value="dotted" ${firm.atrTrailStyle === 'dotted' ? 'selected' : ''}>Dotted</option>
+                        </select>
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Color
+                        <input type="color" id="vest-pf-hn-atr-trail-color" value="${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'}" style="width:100%;height:30px;padding:2px;background:#0b111e;border:1px solid rgba(255,255,255,0.14);border-radius:6px;cursor:pointer;" />
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;align-items:end;">
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Line Thickness</span>
+                          <span id="vest-pf-hn-atr-trail-thick-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-thickness" min="1" max="6" step="0.5" value="${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Pill Font Size</span>
+                          <span id="vest-pf-hn-atr-trail-font-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-font-size" min="8" max="22" step="1" value="${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Pill Position
+                        <select id="vest-pf-hn-atr-trail-align" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="left" ${firm.atrTrailLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${firm.atrTrailLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${(firm.atrTrailLabelAlign || 'right') === 'right' ? 'selected' : ''}>Right</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:#e2e8f0;margin-bottom:10px;cursor:pointer;">
+                      <input type="checkbox" id="vest-pf-hn-atr-trail-ratchet" ${firm.atrTrailRatchetOnly !== false ? 'checked' : ''} style="accent-color:#f59e0b;" />
+                      <span>Ratchet only (never move backwards against the trade during pullbacks)</span>
+                    </label>
+                    <div id="vest-pf-hn-atr-trail-preview" style="position:relative;height:78px;border-radius:8px;overflow:hidden;background:linear-gradient(180deg,#0b1220 0%,#0f172a 100%);border:1px solid rgba(255,255,255,0.09);">
+                      <svg viewBox="0 0 360 78" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.55;">
+                        <line x1="0" y1="20" x2="360" y2="20" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="40" x2="360" y2="40" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="60" x2="360" y2="60" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="34" y1="48" x2="34" y2="68" stroke="#ef4444" stroke-width="1.5"/><rect x="30" y="53" width="8" height="10" fill="#ef4444" rx="1"/>
+                        <line x1="62" y1="36" x2="62" y2="60" stroke="#10b981" stroke-width="1.5"/><rect x="58" y="42" width="8" height="13" fill="#10b981" rx="1"/>
+                        <line x1="90" y1="28" x2="90" y2="50" stroke="#10b981" stroke-width="1.5"/><rect x="86" y="33" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="118" y1="30" x2="118" y2="52" stroke="#ef4444" stroke-width="1.5"/><rect x="114" y="34" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="146" y1="22" x2="146" y2="45" stroke="#10b981" stroke-width="1.5"/><rect x="142" y="26" width="8" height="14" fill="#10b981" rx="1"/>
+                        <line x1="174" y1="16" x2="174" y2="38" stroke="#10b981" stroke-width="1.5"/><rect x="170" y="20" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="202" y1="19" x2="202" y2="42" stroke="#ef4444" stroke-width="1.5"/><rect x="198" y="24" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="230" y1="14" x2="230" y2="36" stroke="#10b981" stroke-width="1.5"/><rect x="226" y="18" width="8" height="13" fill="#10b981" rx="1"/>
+                      </svg>
+                      <div id="vest-pf-hn-atr-trail-preview-line" style="position:absolute;left:0;right:0;top:58%;border-top:${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px ${firm.atrTrailStyle || 'solid'} ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};opacity:0.92;"></div>
+                      <div id="vest-pf-hn-atr-trail-preview-pill-wrap" style="position:absolute;inset:0;display:flex;align-items:center;padding:6px 10px 0;justify-content:${firm.atrTrailLabelAlign === 'left' ? 'flex-start' : (firm.atrTrailLabelAlign === 'center' ? 'center' : 'flex-end')};pointer-events:none;">
+                        <span id="vest-pf-hn-atr-trail-preview-pill" style="font-family:Inter,system-ui,-apple-system,sans-serif;font-weight:700;font-size:${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px;padding:2px 7px;border-radius:5px;background:rgba(15,23,42,0.92);color:#fef3c7;border:1px solid ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);">ATR(${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14} × ${(Number.isFinite(Number(firm.atrTrailMultiplier)) ? Number(firm.atrTrailMultiplier) : 2.0).toFixed(1)}) · $1,518.40</span>
+                      </div>
+                    </div>
                 </div>
 
                 ${firm.id === 'hypernova' ? `
@@ -22842,6 +23010,81 @@
                       </div>
                     </div>
                   </div>
+                  <div style="margin-top:10px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(245,158,11,0.35);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+                      <div>
+                        <div style="font-size:12px;font-weight:700;color:#fef3c7;">ATR Trail Line (Chandelier Hold Guide)</div>
+                        <div style="font-size:10.5px;color:#94a3b8;">Ratchets in your trade's favor using live ATR so pullbacks don't shake you out early.</div>
+                      </div>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-hn-atr-trail-enabled" ${firm.atrTrailEnabled !== false ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 0.7fr;gap:8px;margin-bottom:10px;">
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">ATR Period
+                        <input type="number" id="vest-pf-hn-atr-trail-period" min="2" max="100" step="1" value="${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Multiplier (×)
+                        <input type="number" id="vest-pf-hn-atr-trail-mult" min="0.5" max="10" step="0.1" value="${Number.isFinite(Number(firm.atrTrailMultiplier)) ? firm.atrTrailMultiplier : 2.0}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Line Style
+                        <select id="vest-pf-hn-atr-trail-style" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="solid" ${(firm.atrTrailStyle || 'solid') === 'solid' ? 'selected' : ''}>Solid</option>
+                          <option value="dashed" ${firm.atrTrailStyle === 'dashed' ? 'selected' : ''}>Dashed</option>
+                          <option value="dotted" ${firm.atrTrailStyle === 'dotted' ? 'selected' : ''}>Dotted</option>
+                        </select>
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Color
+                        <input type="color" id="vest-pf-hn-atr-trail-color" value="${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'}" style="width:100%;height:30px;padding:2px;background:#0b111e;border:1px solid rgba(255,255,255,0.14);border-radius:6px;cursor:pointer;" />
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;align-items:end;">
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Line Thickness</span>
+                          <span id="vest-pf-hn-atr-trail-thick-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-thickness" min="1" max="6" step="0.5" value="${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Pill Font Size</span>
+                          <span id="vest-pf-hn-atr-trail-font-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-font-size" min="8" max="22" step="1" value="${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Pill Position
+                        <select id="vest-pf-hn-atr-trail-align" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="left" ${firm.atrTrailLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${firm.atrTrailLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${(firm.atrTrailLabelAlign || 'right') === 'right' ? 'selected' : ''}>Right</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:#e2e8f0;margin-bottom:10px;cursor:pointer;">
+                      <input type="checkbox" id="vest-pf-hn-atr-trail-ratchet" ${firm.atrTrailRatchetOnly !== false ? 'checked' : ''} style="accent-color:#f59e0b;" />
+                      <span>Ratchet only (never move backwards against the trade during pullbacks)</span>
+                    </label>
+                    <div id="vest-pf-hn-atr-trail-preview" style="position:relative;height:78px;border-radius:8px;overflow:hidden;background:linear-gradient(180deg,#0b1220 0%,#0f172a 100%);border:1px solid rgba(255,255,255,0.09);">
+                      <svg viewBox="0 0 360 78" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.55;">
+                        <line x1="0" y1="20" x2="360" y2="20" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="40" x2="360" y2="40" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="60" x2="360" y2="60" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="34" y1="48" x2="34" y2="68" stroke="#ef4444" stroke-width="1.5"/><rect x="30" y="53" width="8" height="10" fill="#ef4444" rx="1"/>
+                        <line x1="62" y1="36" x2="62" y2="60" stroke="#10b981" stroke-width="1.5"/><rect x="58" y="42" width="8" height="13" fill="#10b981" rx="1"/>
+                        <line x1="90" y1="28" x2="90" y2="50" stroke="#10b981" stroke-width="1.5"/><rect x="86" y="33" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="118" y1="30" x2="118" y2="52" stroke="#ef4444" stroke-width="1.5"/><rect x="114" y="34" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="146" y1="22" x2="146" y2="45" stroke="#10b981" stroke-width="1.5"/><rect x="142" y="26" width="8" height="14" fill="#10b981" rx="1"/>
+                        <line x1="174" y1="16" x2="174" y2="38" stroke="#10b981" stroke-width="1.5"/><rect x="170" y="20" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="202" y1="19" x2="202" y2="42" stroke="#ef4444" stroke-width="1.5"/><rect x="198" y="24" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="230" y1="14" x2="230" y2="36" stroke="#10b981" stroke-width="1.5"/><rect x="226" y="18" width="8" height="13" fill="#10b981" rx="1"/>
+                      </svg>
+                      <div id="vest-pf-hn-atr-trail-preview-line" style="position:absolute;left:0;right:0;top:58%;border-top:${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px ${firm.atrTrailStyle || 'solid'} ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};opacity:0.92;"></div>
+                      <div id="vest-pf-hn-atr-trail-preview-pill-wrap" style="position:absolute;inset:0;display:flex;align-items:center;padding:6px 10px 0;justify-content:${firm.atrTrailLabelAlign === 'left' ? 'flex-start' : (firm.atrTrailLabelAlign === 'center' ? 'center' : 'flex-end')};pointer-events:none;">
+                        <span id="vest-pf-hn-atr-trail-preview-pill" style="font-family:Inter,system-ui,-apple-system,sans-serif;font-weight:700;font-size:${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px;padding:2px 7px;border-radius:5px;background:rgba(15,23,42,0.92);color:#fef3c7;border:1px solid ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);">ATR(${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14} × ${(Number.isFinite(Number(firm.atrTrailMultiplier)) ? Number(firm.atrTrailMultiplier) : 2.0).toFixed(1)}) · $1,518.40</span>
+                      </div>
+                    </div>
                 </div>
 
                 <!-- Collapsible Sub-Card: In-Trade Breach Trade Line -->
@@ -22931,6 +23174,81 @@
                       </div>
                     </div>
                   </div>
+                  <div style="margin-top:10px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(245,158,11,0.35);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+                      <div>
+                        <div style="font-size:12px;font-weight:700;color:#fef3c7;">ATR Trail Line (Chandelier Hold Guide)</div>
+                        <div style="font-size:10.5px;color:#94a3b8;">Ratchets in your trade's favor using live ATR so pullbacks don't shake you out early.</div>
+                      </div>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-hn-atr-trail-enabled" ${firm.atrTrailEnabled !== false ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 0.7fr;gap:8px;margin-bottom:10px;">
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">ATR Period
+                        <input type="number" id="vest-pf-hn-atr-trail-period" min="2" max="100" step="1" value="${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Multiplier (×)
+                        <input type="number" id="vest-pf-hn-atr-trail-mult" min="0.5" max="10" step="0.1" value="${Number.isFinite(Number(firm.atrTrailMultiplier)) ? firm.atrTrailMultiplier : 2.0}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Line Style
+                        <select id="vest-pf-hn-atr-trail-style" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="solid" ${(firm.atrTrailStyle || 'solid') === 'solid' ? 'selected' : ''}>Solid</option>
+                          <option value="dashed" ${firm.atrTrailStyle === 'dashed' ? 'selected' : ''}>Dashed</option>
+                          <option value="dotted" ${firm.atrTrailStyle === 'dotted' ? 'selected' : ''}>Dotted</option>
+                        </select>
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Color
+                        <input type="color" id="vest-pf-hn-atr-trail-color" value="${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'}" style="width:100%;height:30px;padding:2px;background:#0b111e;border:1px solid rgba(255,255,255,0.14);border-radius:6px;cursor:pointer;" />
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;align-items:end;">
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Line Thickness</span>
+                          <span id="vest-pf-hn-atr-trail-thick-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-thickness" min="1" max="6" step="0.5" value="${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Pill Font Size</span>
+                          <span id="vest-pf-hn-atr-trail-font-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-font-size" min="8" max="22" step="1" value="${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Pill Position
+                        <select id="vest-pf-hn-atr-trail-align" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="left" ${firm.atrTrailLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${firm.atrTrailLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${(firm.atrTrailLabelAlign || 'right') === 'right' ? 'selected' : ''}>Right</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:#e2e8f0;margin-bottom:10px;cursor:pointer;">
+                      <input type="checkbox" id="vest-pf-hn-atr-trail-ratchet" ${firm.atrTrailRatchetOnly !== false ? 'checked' : ''} style="accent-color:#f59e0b;" />
+                      <span>Ratchet only (never move backwards against the trade during pullbacks)</span>
+                    </label>
+                    <div id="vest-pf-hn-atr-trail-preview" style="position:relative;height:78px;border-radius:8px;overflow:hidden;background:linear-gradient(180deg,#0b1220 0%,#0f172a 100%);border:1px solid rgba(255,255,255,0.09);">
+                      <svg viewBox="0 0 360 78" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.55;">
+                        <line x1="0" y1="20" x2="360" y2="20" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="40" x2="360" y2="40" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="60" x2="360" y2="60" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="34" y1="48" x2="34" y2="68" stroke="#ef4444" stroke-width="1.5"/><rect x="30" y="53" width="8" height="10" fill="#ef4444" rx="1"/>
+                        <line x1="62" y1="36" x2="62" y2="60" stroke="#10b981" stroke-width="1.5"/><rect x="58" y="42" width="8" height="13" fill="#10b981" rx="1"/>
+                        <line x1="90" y1="28" x2="90" y2="50" stroke="#10b981" stroke-width="1.5"/><rect x="86" y="33" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="118" y1="30" x2="118" y2="52" stroke="#ef4444" stroke-width="1.5"/><rect x="114" y="34" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="146" y1="22" x2="146" y2="45" stroke="#10b981" stroke-width="1.5"/><rect x="142" y="26" width="8" height="14" fill="#10b981" rx="1"/>
+                        <line x1="174" y1="16" x2="174" y2="38" stroke="#10b981" stroke-width="1.5"/><rect x="170" y="20" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="202" y1="19" x2="202" y2="42" stroke="#ef4444" stroke-width="1.5"/><rect x="198" y="24" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="230" y1="14" x2="230" y2="36" stroke="#10b981" stroke-width="1.5"/><rect x="226" y="18" width="8" height="13" fill="#10b981" rx="1"/>
+                      </svg>
+                      <div id="vest-pf-hn-atr-trail-preview-line" style="position:absolute;left:0;right:0;top:58%;border-top:${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px ${firm.atrTrailStyle || 'solid'} ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};opacity:0.92;"></div>
+                      <div id="vest-pf-hn-atr-trail-preview-pill-wrap" style="position:absolute;inset:0;display:flex;align-items:center;padding:6px 10px 0;justify-content:${firm.atrTrailLabelAlign === 'left' ? 'flex-start' : (firm.atrTrailLabelAlign === 'center' ? 'center' : 'flex-end')};pointer-events:none;">
+                        <span id="vest-pf-hn-atr-trail-preview-pill" style="font-family:Inter,system-ui,-apple-system,sans-serif;font-weight:700;font-size:${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px;padding:2px 7px;border-radius:5px;background:rgba(15,23,42,0.92);color:#fef3c7;border:1px solid ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);">ATR(${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14} × ${(Number.isFinite(Number(firm.atrTrailMultiplier)) ? Number(firm.atrTrailMultiplier) : 2.0).toFixed(1)}) · $1,518.40</span>
+                      </div>
+                    </div>
                 </div>` : ''}
               </div>
             </div>
@@ -26827,6 +27145,24 @@
       if (hnBePlusColorEl && /^#[0-9a-f]{6}$/i.test(hnBePlusColorEl.value)) firm.bePlusColor = hnBePlusColorEl.value;
       const hnBePlusFontEl = overlay.querySelector('#vest-pf-hn-be-plus-font-size');
       if (hnBePlusFontEl) firm.bePlusFontSize = Math.max(8, Math.min(22, Math.round(Number(hnBePlusFontEl.value) || 10)));
+      const hnAtrTrailEnabledEl = overlay.querySelector('#vest-pf-hn-atr-trail-enabled');
+      if (hnAtrTrailEnabledEl) firm.atrTrailEnabled = Boolean(hnAtrTrailEnabledEl.checked);
+      const hnAtrTrailPeriodEl = overlay.querySelector('#vest-pf-hn-atr-trail-period');
+      if (hnAtrTrailPeriodEl) firm.atrTrailPeriod = Math.max(2, Math.min(100, Math.round(Number(hnAtrTrailPeriodEl.value) || 14)));
+      const hnAtrTrailMultEl = overlay.querySelector('#vest-pf-hn-atr-trail-mult');
+      if (hnAtrTrailMultEl) firm.atrTrailMultiplier = Math.max(0.5, Math.min(10, Number(hnAtrTrailMultEl.value) || 2.0));
+      const hnAtrTrailColorEl = overlay.querySelector('#vest-pf-hn-atr-trail-color');
+      if (hnAtrTrailColorEl && /^#[0-9a-f]{6}$/i.test(hnAtrTrailColorEl.value)) firm.atrTrailColor = hnAtrTrailColorEl.value;
+      const hnAtrTrailThickEl = overlay.querySelector('#vest-pf-hn-atr-trail-thickness');
+      if (hnAtrTrailThickEl) firm.atrTrailThickness = Math.max(1, Math.min(6, Number(hnAtrTrailThickEl.value) || 2));
+      const hnAtrTrailStyleEl = overlay.querySelector('#vest-pf-hn-atr-trail-style');
+      if (hnAtrTrailStyleEl && ['solid', 'dashed', 'dotted'].includes(hnAtrTrailStyleEl.value)) firm.atrTrailStyle = hnAtrTrailStyleEl.value;
+      const hnAtrTrailAlignEl = overlay.querySelector('#vest-pf-hn-atr-trail-align');
+      if (hnAtrTrailAlignEl && ['left', 'center', 'right'].includes(hnAtrTrailAlignEl.value)) firm.atrTrailLabelAlign = hnAtrTrailAlignEl.value;
+      const hnAtrTrailFontEl = overlay.querySelector('#vest-pf-hn-atr-trail-font-size');
+      if (hnAtrTrailFontEl) firm.atrTrailFontSize = Math.max(8, Math.min(22, Math.round(Number(hnAtrTrailFontEl.value) || 11)));
+      const hnAtrTrailRatchetEl = overlay.querySelector('#vest-pf-hn-atr-trail-ratchet');
+      if (hnAtrTrailRatchetEl) firm.atrTrailRatchetOnly = Boolean(hnAtrTrailRatchetEl.checked);
       const hnDisableChartClickLimitEl = overlay.querySelector('#vest-pf-hn-disable-chart-click-limit');
       if (hnDisableChartClickLimitEl) firm.disableChartClickLimitSwitch = Boolean(hnDisableChartClickLimitEl.checked);
       const hnAutoCloseMarketMenuEl = overlay.querySelector('#vest-pf-hn-auto-close-market-menu');
@@ -29518,6 +29854,55 @@
               });
               inp.addEventListener('change', () => {
                 updateBePlusPreview();
+                if (typeof syncCurrentFirmToDraft === 'function') syncCurrentFirmToDraft();
+                applyPerpFirmWorkspaceLive(true);
+              });
+            }
+          });
+
+          // Live mockup chart preview for ATR Trail Line
+          const updateAtrTrailPreview = () => {
+            const en = Boolean(overlay.querySelector('#vest-pf-hn-atr-trail-enabled')?.checked);
+            const period = Math.max(2, Math.min(100, Math.round(Number(overlay.querySelector('#vest-pf-hn-atr-trail-period')?.value) || 14)));
+            const multRaw = Number(overlay.querySelector('#vest-pf-hn-atr-trail-mult')?.value);
+            const mult = Number.isFinite(multRaw) ? Math.max(0.5, Math.min(10, multRaw)) : 2.0;
+            const style = overlay.querySelector('#vest-pf-hn-atr-trail-style')?.value || 'solid';
+            const color = overlay.querySelector('#vest-pf-hn-atr-trail-color')?.value || '#f59e0b';
+            const thickRaw = Number(overlay.querySelector('#vest-pf-hn-atr-trail-thickness')?.value);
+            const thick = Number.isFinite(thickRaw) ? Math.max(1, Math.min(6, thickRaw)) : 2;
+            const fontPx = Math.max(8, Math.min(22, Math.round(Number(overlay.querySelector('#vest-pf-hn-atr-trail-font-size')?.value) || 11)));
+            const align = overlay.querySelector('#vest-pf-hn-atr-trail-align')?.value || 'right';
+            const thickValEl = overlay.querySelector('#vest-pf-hn-atr-trail-thick-val');
+            if (thickValEl) thickValEl.textContent = `${thick}px`;
+            const fontValEl = overlay.querySelector('#vest-pf-hn-atr-trail-font-val');
+            if (fontValEl) fontValEl.textContent = `${fontPx}px`;
+            const lineEl = overlay.querySelector('#vest-pf-hn-atr-trail-preview-line');
+            const wrapEl = overlay.querySelector('#vest-pf-hn-atr-trail-preview-pill-wrap');
+            const pillEl = overlay.querySelector('#vest-pf-hn-atr-trail-preview-pill');
+            if (lineEl) {
+              lineEl.style.display = en ? 'block' : 'none';
+              lineEl.style.borderTop = `${thick}px ${style} ${color}`;
+            }
+            if (wrapEl) {
+              wrapEl.style.display = en ? 'flex' : 'none';
+              wrapEl.style.justifyContent = align === 'left' ? 'flex-start' : (align === 'center' ? 'center' : 'flex-end');
+            }
+            if (pillEl) {
+              pillEl.style.fontSize = `${fontPx}px`;
+              pillEl.style.borderColor = color;
+              pillEl.textContent = `ATR(${period} × ${mult.toFixed(1)}) · $1,518.40`;
+            }
+          };
+          ['#vest-pf-hn-atr-trail-enabled', '#vest-pf-hn-atr-trail-period', '#vest-pf-hn-atr-trail-mult', '#vest-pf-hn-atr-trail-style', '#vest-pf-hn-atr-trail-color', '#vest-pf-hn-atr-trail-thickness', '#vest-pf-hn-atr-trail-font-size', '#vest-pf-hn-atr-trail-align', '#vest-pf-hn-atr-trail-ratchet'].forEach(sel => {
+            const inp = overlay.querySelector(sel);
+            if (inp) {
+              inp.addEventListener('input', () => {
+                updateAtrTrailPreview();
+                if (typeof syncCurrentFirmToDraft === 'function') syncCurrentFirmToDraft();
+                applyPerpFirmWorkspaceLive(true);
+              });
+              inp.addEventListener('change', () => {
+                updateAtrTrailPreview();
                 if (typeof syncCurrentFirmToDraft === 'function') syncCurrentFirmToDraft();
                 applyPerpFirmWorkspaceLive(true);
               });
@@ -38075,6 +38460,81 @@ if (activeTab === 'diagnostics') {
                       </div>
                     </div>
                   </div>
+                  <div style="margin-top:10px;padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(245,158,11,0.35);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+                      <div>
+                        <div style="font-size:12px;font-weight:700;color:#fef3c7;">ATR Trail Line (Chandelier Hold Guide)</div>
+                        <div style="font-size:10.5px;color:#94a3b8;">Ratchets in your trade's favor using live ATR so pullbacks don't shake you out early.</div>
+                      </div>
+                      <label class="vest-tvs-switch">
+                        <input type="checkbox" id="vest-pf-hn-atr-trail-enabled" ${firm.atrTrailEnabled !== false ? 'checked' : ''} />
+                        <span class="vest-tvs-switch-slider"></span>
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 0.7fr;gap:8px;margin-bottom:10px;">
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">ATR Period
+                        <input type="number" id="vest-pf-hn-atr-trail-period" min="2" max="100" step="1" value="${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Multiplier (×)
+                        <input type="number" id="vest-pf-hn-atr-trail-mult" min="0.5" max="10" step="0.1" value="${Number.isFinite(Number(firm.atrTrailMultiplier)) ? firm.atrTrailMultiplier : 2.0}" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;" />
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Line Style
+                        <select id="vest-pf-hn-atr-trail-style" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="solid" ${(firm.atrTrailStyle || 'solid') === 'solid' ? 'selected' : ''}>Solid</option>
+                          <option value="dashed" ${firm.atrTrailStyle === 'dashed' ? 'selected' : ''}>Dashed</option>
+                          <option value="dotted" ${firm.atrTrailStyle === 'dotted' ? 'selected' : ''}>Dotted</option>
+                        </select>
+                      </label>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Color
+                        <input type="color" id="vest-pf-hn-atr-trail-color" value="${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'}" style="width:100%;height:30px;padding:2px;background:#0b111e;border:1px solid rgba(255,255,255,0.14);border-radius:6px;cursor:pointer;" />
+                      </label>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px;align-items:end;">
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Line Thickness</span>
+                          <span id="vest-pf-hn-atr-trail-thick-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-thickness" min="1" max="6" step="0.5" value="${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <div>
+                        <div style="display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:#cbd5e1;font-weight:600;margin-bottom:4px;">
+                          <span>Pill Font Size</span>
+                          <span id="vest-pf-hn-atr-trail-font-val" style="color:#fcd34d;font-weight:700;">${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px</span>
+                        </div>
+                        <input type="range" id="vest-pf-hn-atr-trail-font-size" min="8" max="22" step="1" value="${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}" style="width:100%;accent-color:#f59e0b;cursor:pointer;" />
+                      </div>
+                      <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Pill Position
+                        <select id="vest-pf-hn-atr-trail-align" style="background:#0b111e;border:1px solid rgba(255,255,255,0.14);color:#f8fafc;border-radius:6px;padding:5px 7px;font-size:12px;">
+                          <option value="left" ${firm.atrTrailLabelAlign === 'left' ? 'selected' : ''}>Left</option>
+                          <option value="center" ${firm.atrTrailLabelAlign === 'center' ? 'selected' : ''}>Center</option>
+                          <option value="right" ${(firm.atrTrailLabelAlign || 'right') === 'right' ? 'selected' : ''}>Right</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:#e2e8f0;margin-bottom:10px;cursor:pointer;">
+                      <input type="checkbox" id="vest-pf-hn-atr-trail-ratchet" ${firm.atrTrailRatchetOnly !== false ? 'checked' : ''} style="accent-color:#f59e0b;" />
+                      <span>Ratchet only (never move backwards against the trade during pullbacks)</span>
+                    </label>
+                    <div id="vest-pf-hn-atr-trail-preview" style="position:relative;height:78px;border-radius:8px;overflow:hidden;background:linear-gradient(180deg,#0b1220 0%,#0f172a 100%);border:1px solid rgba(255,255,255,0.09);">
+                      <svg viewBox="0 0 360 78" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.55;">
+                        <line x1="0" y1="20" x2="360" y2="20" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="40" x2="360" y2="40" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="0" y1="60" x2="360" y2="60" stroke="rgba(148,163,184,0.12)" stroke-width="1"/>
+                        <line x1="34" y1="48" x2="34" y2="68" stroke="#ef4444" stroke-width="1.5"/><rect x="30" y="53" width="8" height="10" fill="#ef4444" rx="1"/>
+                        <line x1="62" y1="36" x2="62" y2="60" stroke="#10b981" stroke-width="1.5"/><rect x="58" y="42" width="8" height="13" fill="#10b981" rx="1"/>
+                        <line x1="90" y1="28" x2="90" y2="50" stroke="#10b981" stroke-width="1.5"/><rect x="86" y="33" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="118" y1="30" x2="118" y2="52" stroke="#ef4444" stroke-width="1.5"/><rect x="114" y="34" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="146" y1="22" x2="146" y2="45" stroke="#10b981" stroke-width="1.5"/><rect x="142" y="26" width="8" height="14" fill="#10b981" rx="1"/>
+                        <line x1="174" y1="16" x2="174" y2="38" stroke="#10b981" stroke-width="1.5"/><rect x="170" y="20" width="8" height="12" fill="#10b981" rx="1"/>
+                        <line x1="202" y1="19" x2="202" y2="42" stroke="#ef4444" stroke-width="1.5"/><rect x="198" y="24" width="8" height="11" fill="#ef4444" rx="1"/>
+                        <line x1="230" y1="14" x2="230" y2="36" stroke="#10b981" stroke-width="1.5"/><rect x="226" y="18" width="8" height="13" fill="#10b981" rx="1"/>
+                      </svg>
+                      <div id="vest-pf-hn-atr-trail-preview-line" style="position:absolute;left:0;right:0;top:58%;border-top:${Number.isFinite(Number(firm.atrTrailThickness)) ? firm.atrTrailThickness : 2}px ${firm.atrTrailStyle || 'solid'} ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};opacity:0.92;"></div>
+                      <div id="vest-pf-hn-atr-trail-preview-pill-wrap" style="position:absolute;inset:0;display:flex;align-items:center;padding:6px 10px 0;justify-content:${firm.atrTrailLabelAlign === 'left' ? 'flex-start' : (firm.atrTrailLabelAlign === 'center' ? 'center' : 'flex-end')};pointer-events:none;">
+                        <span id="vest-pf-hn-atr-trail-preview-pill" style="font-family:Inter,system-ui,-apple-system,sans-serif;font-weight:700;font-size:${Number.isFinite(Number(firm.atrTrailFontSize)) ? firm.atrTrailFontSize : 11}px;padding:2px 7px;border-radius:5px;background:rgba(15,23,42,0.92);color:#fef3c7;border:1px solid ${/^#[0-9a-f]{6}$/i.test(String(firm.atrTrailColor || '')) ? firm.atrTrailColor : '#f59e0b'};white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.45);">ATR(${Number.isFinite(Number(firm.atrTrailPeriod)) ? firm.atrTrailPeriod : 14} × ${(Number.isFinite(Number(firm.atrTrailMultiplier)) ? Number(firm.atrTrailMultiplier) : 2.0).toFixed(1)}) · $1,518.40</span>
+                      </div>
+                    </div>
                   <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
                     <select class="vest-ed-select vest-tm-quick-group-select" data-id="${escapeHtml(t.id)}" title="Assign template to a menu group" style="height:28px; padding:0 8px; font-size:11px; max-width:125px; background:#0b0e14; color:#cbd5e1; border:1px solid #334155; border-radius:6px;">
                       <option value="">No Group</option>

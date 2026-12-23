@@ -18651,6 +18651,133 @@
           }
         } catch (err) {}
 
+        // Draw live configurable ATR Trail (Chandelier ratchet) guide line when a trade is open
+        try {
+          const atrEnabled = !activeBeFirm || activeBeFirm.atrTrailEnabled !== false;
+          const atrPeriod = (activeBeFirm && Number.isFinite(Number(activeBeFirm.atrTrailPeriod)))
+            ? Math.max(2, Math.min(100, Math.round(Number(activeBeFirm.atrTrailPeriod))))
+            : 14;
+          const atrMult = (activeBeFirm && Number.isFinite(Number(activeBeFirm.atrTrailMultiplier)))
+            ? Math.max(0.5, Math.min(10, Number(activeBeFirm.atrTrailMultiplier)))
+            : 2.0;
+          const atrColor = (activeBeFirm && /^#[0-9a-f]{6}$/i.test(String(activeBeFirm.atrTrailColor || '')))
+            ? String(activeBeFirm.atrTrailColor)
+            : '#f59e0b';
+          const atrThick = (activeBeFirm && Number.isFinite(Number(activeBeFirm.atrTrailThickness)))
+            ? Math.max(1, Math.min(6, Number(activeBeFirm.atrTrailThickness)))
+            : 2;
+          const atrStyle = (activeBeFirm && ['solid', 'dashed', 'dotted'].includes(activeBeFirm.atrTrailStyle))
+            ? activeBeFirm.atrTrailStyle
+            : 'solid';
+          const atrAlign = (activeBeFirm && ['left', 'center', 'right'].includes(activeBeFirm.atrTrailLabelAlign))
+            ? activeBeFirm.atrTrailLabelAlign
+            : 'right';
+          const atrFontSize = (activeBeFirm && Number.isFinite(Number(activeBeFirm.atrTrailFontSize)))
+            ? Math.max(8, Math.min(22, Math.round(Number(activeBeFirm.atrTrailFontSize))))
+            : 11;
+          const atrRatchetOnly = !activeBeFirm || activeBeFirm.atrTrailRatchetOnly !== false;
+
+          if (atrEnabled && ctx && typeof priceToY === 'function' && pos && pos.symbol) {
+            const bars = (typeof latestAutoTrailChartBars !== 'undefined' && Array.isArray(latestAutoTrailChartBars))
+              ? latestAutoTrailChartBars
+              : [];
+            let atrPrice = null;
+            if (bars.length >= 2) {
+              const slice = bars.slice(-(atrPeriod + 1));
+              const trs = [];
+              for (let i = 1; i < slice.length; i++) {
+                const cur = slice[i];
+                const prev = slice[i - 1];
+                const h = Number(cur && cur.high);
+                const l = Number(cur && cur.low);
+                const pc = Number(prev && prev.close);
+                if (!Number.isFinite(h) || !Number.isFinite(l)) continue;
+                const tr = Number.isFinite(pc)
+                  ? Math.max(h - l, Math.abs(h - pc), Math.abs(l - pc))
+                  : (h - l);
+                if (Number.isFinite(tr) && tr >= 0) trs.push(tr);
+              }
+              if (trs.length > 0) {
+                let atrVal = trs.reduce((a, b) => a + b, 0) / trs.length;
+                if (trs.length > atrPeriod) {
+                  atrVal = trs.slice(0, atrPeriod).reduce((a, b) => a + b, 0) / atrPeriod;
+                  for (let i = atrPeriod; i < trs.length; i++) {
+                    atrVal = ((atrVal * (atrPeriod - 1)) + trs[i]) / atrPeriod;
+                  }
+                }
+                const lastBar = slice[slice.length - 1];
+                const isShortPos = String(pos.side || '').toLowerCase() === 'short';
+                const windowBars = bars.slice(-Math.min(bars.length, atrPeriod));
+                let anchorPx = Number(lastBar && lastBar.close);
+                if (isShortPos) {
+                  const lows = windowBars.map(b => Number(b && b.low)).filter(Number.isFinite);
+                  if (lows.length > 0) anchorPx = Math.min(...lows);
+                  atrPrice = anchorPx + (atrVal * atrMult);
+                } else {
+                  const highs = windowBars.map(b => Number(b && b.high)).filter(Number.isFinite);
+                  if (highs.length > 0) anchorPx = Math.max(...highs);
+                  atrPrice = anchorPx - (atrVal * atrMult);
+                }
+              }
+            }
+            if (Number.isFinite(atrPrice) && atrPrice > 0) {
+              if (!window.__vestCortexAtrRatchetState) window.__vestCortexAtrRatchetState = {};
+              const rKey = `${pos.symbol}::${pos.side}::${Number(pos.entryPrice || 0).toFixed(4)}::${atrPeriod}::${atrMult}`;
+              const isShortPos = String(pos.side || '').toLowerCase() === 'short';
+              if (atrRatchetOnly && Number.isFinite(window.__vestCortexAtrRatchetState[rKey])) {
+                atrPrice = isShortPos
+                  ? Math.min(window.__vestCortexAtrRatchetState[rKey], atrPrice)
+                  : Math.max(window.__vestCortexAtrRatchetState[rKey], atrPrice);
+              }
+              window.__vestCortexAtrRatchetState[rKey] = atrPrice;
+
+              const atrY = priceToY(atrPrice);
+              if (Number.isFinite(atrY) && atrY >= 2 && atrY <= cssHeight - 2) {
+                const atrPxText = typeof formatHypernovaDisplayPrice === 'function'
+                  ? `$${formatHypernovaDisplayPrice(atrPrice)}`
+                  : `$${Number(atrPrice).toFixed(2)}`;
+                const atrLabel = `ATR(${atrPeriod} × ${atrMult.toFixed(1)}) · ${atrPxText}`;
+                ctx.save();
+                ctx.strokeStyle = atrColor;
+                ctx.globalAlpha = 0.9;
+                ctx.lineWidth = atrThick;
+                if (atrStyle === 'dashed') ctx.setLineDash([7, 4]);
+                else if (atrStyle === 'dotted') ctx.setLineDash([2, 4]);
+                else ctx.setLineDash([]);
+                ctx.beginPath();
+                ctx.moveTo(0, atrY);
+                ctx.lineTo(cssWidth, atrY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.globalAlpha = 1;
+                ctx.font = `bold ${atrFontSize}px Inter, system-ui, -apple-system, sans-serif`;
+                const tw = ctx.measureText(atrLabel).width;
+                const pillW = tw + Math.round(atrFontSize * 1.2);
+                const pillH = Math.max(18, Math.round(atrFontSize * 1.75));
+                const pillX = atrAlign === 'center'
+                  ? Math.max(4, Math.round((cssWidth - pillW) / 2))
+                  : (atrAlign === 'left' ? 10 : Math.max(4, Math.round(cssWidth - pillW - 10)));
+                const pillY = Math.max(2, Math.min(cssHeight - pillH - 2, atrY - pillH / 2));
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+                ctx.strokeStyle = atrColor;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                if (typeof ctx.roundRect === 'function') {
+                  ctx.roundRect(pillX, pillY, pillW, pillH, 5);
+                } else {
+                  ctx.rect(pillX, pillY, pillW, pillH);
+                }
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#fef3c7';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(atrLabel, pillX + Math.round(atrFontSize * 0.6), pillY + pillH / 2);
+                ctx.restore();
+              }
+            }
+          }
+        } catch (err) {}
+
         bindThumbAction(mobBeBtn, '+$1.50', () => {
           const targetPrice = computeActiveBePlusPrice() || pos.entryPrice;
           const prev = hypernovaManualTpSlBySymbol[pos.symbol] || {};
