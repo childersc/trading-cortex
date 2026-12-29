@@ -28090,6 +28090,122 @@
 
     latestAutoTrailChartBars = bars;
     latestAutoTrailBarIntervalSec = barIntervalSec;
+
+    // Optional Glass / 3D Chrome Candles overlay (smoky chrome body + glowing cyan live candle + reflection)
+    try {
+      const gcRaw = localStorage.getItem('vest_cortex_glass_candles_v1');
+      if (gcRaw && Array.isArray(bars) && bars.length > 0 && typeof barToX === 'function' && typeof priceToY === 'function') {
+        const gc = JSON.parse(gcRaw);
+        if (gc && gc.enabled) {
+          const accent = /^#[0-9a-f]{6}$/i.test(String(gc.accentColor || '')) ? gc.accentColor : '#22d3ee';
+          const glowLive = gc.glowLiveCandle !== false;
+          const showRefl = gc.showReflection !== false;
+          const bw = Math.max(3, Math.min(28, (Number(barSpacing) || 8) * 0.68));
+          const half = bw / 2;
+          const lastIdx = bars.length - 1;
+          ctx.save();
+          for (let i = Math.max(0, bars.length - 220); i <= lastIdx; i++) {
+            const b = bars[i];
+            if (!b) continue;
+            const x = barToX(i);
+            if (!Number.isFinite(x) || x < -bw || x > cssWidth + bw) continue;
+            const yO = priceToY(Number(b.open));
+            const yC = priceToY(Number(b.close));
+            const yH = priceToY(Number(b.high));
+            const yL = priceToY(Number(b.low));
+            if (![yO, yC, yH, yL].every(Number.isFinite)) continue;
+            const top = Math.min(yO, yC);
+            const bot = Math.max(yO, yC);
+            const bodyH = Math.max(2, bot - top);
+            const isActive = glowLive && i === lastIdx;
+
+            // Wick (metallic silver or glowing accent)
+            ctx.save();
+            if (isActive) {
+              ctx.shadowColor = accent;
+              ctx.shadowBlur = 10;
+              ctx.strokeStyle = accent;
+            } else {
+              const wg = ctx.createLinearGradient(x, yH, x, yL);
+              wg.addColorStop(0, 'rgba(226,232,240,0.85)');
+              wg.addColorStop(0.5, 'rgba(148,163,184,0.65)');
+              wg.addColorStop(1, 'rgba(203,213,225,0.75)');
+              ctx.strokeStyle = wg;
+            }
+            ctx.lineWidth = Math.max(1, Math.min(2, bw * 0.14));
+            ctx.beginPath();
+            ctx.moveTo(x, yH);
+            ctx.lineTo(x, yL);
+            ctx.stroke();
+            ctx.restore();
+
+            // Smoky 3D glass body
+            ctx.save();
+            if (isActive) {
+              ctx.shadowColor = accent;
+              ctx.shadowBlur = 18;
+            }
+            const bg = ctx.createLinearGradient(x - half, top, x + half, bot);
+            if (isActive) {
+              bg.addColorStop(0, 'rgba(34,211,238,0.34)');
+              bg.addColorStop(0.5, 'rgba(8,47,73,0.86)');
+              bg.addColorStop(1, 'rgba(34,211,238,0.28)');
+            } else {
+              bg.addColorStop(0, 'rgba(30,41,59,0.92)');
+              bg.addColorStop(0.5, 'rgba(10,14,22,0.94)');
+              bg.addColorStop(1, 'rgba(51,65,85,0.84)');
+            }
+            ctx.fillStyle = bg;
+            ctx.beginPath();
+            if (typeof ctx.roundRect === 'function') ctx.roundRect(x - half, top, bw, bodyH, 1.5);
+            else ctx.rect(x - half, top, bw, bodyH);
+            ctx.fill();
+
+            // Crisp metallic / glowing bevel border
+            const borderGrad = ctx.createLinearGradient(x - half, top, x + half, bot);
+            if (isActive) {
+              borderGrad.addColorStop(0, '#ecfeff');
+              borderGrad.addColorStop(0.5, accent);
+              borderGrad.addColorStop(1, '#cffafe');
+            } else {
+              borderGrad.addColorStop(0, 'rgba(248,250,252,0.88)');
+              borderGrad.addColorStop(0.4, 'rgba(148,163,184,0.45)');
+              borderGrad.addColorStop(1, 'rgba(226,232,240,0.72)');
+            }
+            ctx.strokeStyle = borderGrad;
+            ctx.lineWidth = isActive ? 1.5 : 1.1;
+            ctx.stroke();
+
+            // Top specular highlight glint
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = isActive ? 'rgba(236,254,255,0.92)' : 'rgba(255,255,255,0.68)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x - half + 1.5, top + 1.2);
+            ctx.lineTo(x + half - 1.5, top + 1.2);
+            ctx.stroke();
+            ctx.restore();
+
+            // Optional subtle floor reflection near bottom edge
+            if (showRefl) {
+              const reflY = cssHeight - 26;
+              const rg = ctx.createRadialGradient(x, reflY + 8, 1, x, reflY + 8, Math.max(8, bw * 1.1));
+              if (isActive) {
+                rg.addColorStop(0, 'rgba(34,211,238,0.28)');
+                rg.addColorStop(1, 'rgba(34,211,238,0)');
+              } else {
+                rg.addColorStop(0, 'rgba(203,213,225,0.14)');
+                rg.addColorStop(1, 'rgba(203,213,225,0)');
+              }
+              ctx.fillStyle = rg;
+              ctx.fillRect(x - bw, reflY - 2, bw * 2, 24);
+            }
+          }
+          ctx.restore();
+        }
+      }
+    } catch (e) {}
+
     let vestActiveTpSlPillRects = [];
     if (hypernovaVisualsEnabled) {
       try {

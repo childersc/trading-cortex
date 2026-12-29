@@ -26441,6 +26441,46 @@
             renderSettings: () => renderAccountsRiskSettingsHtml(arb)
           },
           {
+            id: 'glasscandles',
+            title: 'Glass / 3D Chrome Candles',
+            desc: 'Smoky translucent 3D chrome candlesticks with beveled metallic highlights, glowing cyan live candle, and subtle bottom reflection',
+            icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="7" y1="3" x2="7" y2="21"/><rect x="4.5" y="7" width="5" height="9" rx="1"/><line x1="17" y1="4" x2="17" y2="20"/><rect x="14.5" y="6" width="5" height="10" rx="1" stroke="#22d3ee"/></svg>`,
+            accentColor: '#22d3ee',
+            bgTint: 'rgba(34, 211, 238, 0.14)',
+            masterToggleId: 'vest-glasscandles-master-enabled',
+            isEnabled: (() => {
+              try {
+                const raw = JSON.parse(localStorage.getItem('vest_cortex_glass_candles_v1') || '{}');
+                return Boolean(raw && raw.enabled);
+              } catch (e) { return false; }
+            })(),
+            renderSettings: () => {
+              let gc = { enabled: false, accentColor: '#22d3ee', glowLiveCandle: true, showReflection: true };
+              try {
+                const raw = JSON.parse(localStorage.getItem('vest_cortex_glass_candles_v1') || '{}');
+                if (raw && typeof raw === 'object') gc = { ...gc, ...raw };
+              } catch (e) {}
+              return `
+                <div style="padding:12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(34,211,238,0.32);">
+                  <div style="font-size:11px;color:#67e8f9;margin-bottom:10px;">Smoky chrome glass bars rendered live on the chart overlay. Saves immediately per browser.</div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;align-items:center;">
+                    <label style="font-size:10.5px;color:#cbd5e1;font-weight:600;display:flex;flex-direction:column;gap:4px;">Active Glow Color
+                      <input type="color" data-gc-field="accentColor" value="${/^#[0-9a-f]{6}$/i.test(String(gc.accentColor || '')) ? gc.accentColor : '#22d3ee'}" style="width:100%;height:30px;padding:2px;background:#0b111e;border:1px solid rgba(255,255,255,0.14);border-radius:6px;cursor:pointer;" onchange="(function(el){try{var k='vest_cortex_glass_candles_v1',d=JSON.parse(localStorage.getItem(k)||'{}');d.accentColor=el.value;localStorage.setItem(k,JSON.stringify(d));}catch(e){}})(this)" />
+                    </label>
+                    <label style="display:flex;align-items:center;gap:7px;font-size:11px;color:#e2e8f0;cursor:pointer;margin-top:14px;">
+                      <input type="checkbox" ${gc.glowLiveCandle !== false ? 'checked' : ''} style="accent-color:#22d3ee;" onchange="(function(el){try{var k='vest_cortex_glass_candles_v1',d=JSON.parse(localStorage.getItem(k)||'{}');d.glowLiveCandle=!!el.checked;localStorage.setItem(k,JSON.stringify(d));}catch(e){}})(this)" />
+                      <span>Glow live candle</span>
+                    </label>
+                    <label style="display:flex;align-items:center;gap:7px;font-size:11px;color:#e2e8f0;cursor:pointer;margin-top:14px;">
+                      <input type="checkbox" ${gc.showReflection !== false ? 'checked' : ''} style="accent-color:#22d3ee;" onchange="(function(el){try{var k='vest_cortex_glass_candles_v1',d=JSON.parse(localStorage.getItem(k)||'{}');d.showReflection=!!el.checked;localStorage.setItem(k,JSON.stringify(d));}catch(e){}})(this)" />
+                      <span>Floor reflection</span>
+                    </label>
+                  </div>
+                </div>
+              `;
+            }
+          },
+          {
             id: 'atrtrail',
             title: 'ATR Trail (Chandelier Hold Guide)',
             desc: 'Volatility-based trailing line that ratchets in your trade\'s favor using live ATR so pullbacks don\'t shake you out early',
