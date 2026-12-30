@@ -7902,7 +7902,8 @@
       const headerCells = headerRow
         ? Array.from(headerRow.children).map(c => (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase())
         : [];
-      const idxPos = headerCells.findIndex(h => /position|size|qty/.test(h));
+      const idxPos = headerCells.findIndex(h => /position|size|qty|quantity/.test(h));
+      const idxVal = headerCells.findIndex(h => /\bvalue\b|notional/.test(h));
       const idxMark = headerCells.findIndex(h => /current\s*price|mark/.test(h));
       const idxEntry = headerCells.findIndex(h => /entry/.test(h));
       const idxPnl = headerCells.findIndex(h => /\bpnl\b|profit/.test(h));
@@ -7917,6 +7918,7 @@
 
         const cols = Array.from(row.children);
         const posCol = idxPos >= 0 ? cols[idxPos] : cols[1];
+        const valCol = idxVal >= 0 ? cols[idxVal] : null;
         const markCol = idxMark >= 0 ? cols[idxMark] : cols[2];
         const entryCol = idxEntry >= 0 ? cols[idxEntry] : cols[3];
         const pnlCol = idxPnl >= 0 ? cols[idxPnl] : cols[6];
@@ -7938,11 +7940,23 @@
           : [];
         let sizeQty = NaN;
         let notionalUsd = NaN;
+        if (valCol) {
+          const valText = (valCol.innerText || valCol.textContent || '').trim();
+          const parsedVal = Math.abs(parseHypernovaNumber(valText));
+          if (Number.isFinite(parsedVal) && parsedVal > 0) notionalUsd = parsedVal;
+        }
         for (const pl of posLines) {
           if (pl.includes('$') && !Number.isFinite(notionalUsd)) {
             notionalUsd = Math.abs(parseHypernovaNumber(pl));
           } else if (!pl.includes('$') && !Number.isFinite(sizeQty)) {
             sizeQty = Math.abs(parseHypernovaNumber(pl));
+          }
+        }
+        if (Number.isFinite(notionalUsd) && notionalUsd > 0 && entryPrice > 0) {
+          // Guard against Kalshi Pro sub-satoshi / unit-scaled quantity mismatches (e.g. 0.000344 BTC parsed 10,000x too high as 3.44)
+          const impliedQty = notionalUsd / entryPrice;
+          if (!Number.isFinite(sizeQty) || sizeQty <= 0 || sizeQty > impliedQty * 10 || sizeQty < impliedQty * 0.1) {
+            sizeQty = impliedQty;
           }
         }
         if (!Number.isFinite(sizeQty) && Number.isFinite(notionalUsd) && entryPrice > 0) sizeQty = notionalUsd / entryPrice;
